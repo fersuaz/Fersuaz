@@ -139,6 +139,11 @@ export function createTerritorio({ data, users, audit, now = () => new Date() })
   async function zonaActor(actor) {
     if (rol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas'])) return null;
     if (esRep(actor)) return (await zonaDe(actor.id)) ?? { provincias: [], municipios: {} };
+    // La dependiente ve los establecimientos de la provincia de su farmacia (para decir dónde se prescribió).
+    if (actor.role === 'dependiente' && actor.farmaciaId) {
+      const f = await data.get('farmacias', String(actor.farmaciaId));
+      if (f?.provincia) return { provincias: [f.provincia], municipios: {} };
+    }
     return { provincias: [], municipios: {} };
   }
   async function provinciasDe(actor) {

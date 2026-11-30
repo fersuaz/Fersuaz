@@ -93,6 +93,16 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     }
     return lineas;
   }
+  /** Establecimiento elegido (opcional al subir): debe existir y estar activo. */
+  async function establecimientoDe(e, id) {
+    if (id == null || id === '') return null;
+    const x = await data.get('establecimientos', String(id));
+    if (!x || x.estado === 'inactivo') { e.establecimientoId = 'Ese establecimiento no está registrado. Elígelo de la lista.'; return null; }
+    return x;
+  }
+  /** Lo que falta para aprobar: medicamentos, médico y establecimiento (para los KPI por lugar, médico y quien cargó). */
+  const faltaParaAprobar = (x) => [!(x.items?.length) && 'los medicamentos', !x.medicoId && 'el médico', !x.establecimientoId && 'el establecimiento'].filter(Boolean);
+  const textoFalta = (f) => (f.length > 1 ? `${f.slice(0, -1).join(', ')} y ${f.at(-1)}` : f[0]);
   /** Costo a farmacia de una unidad: precio de la caja ÷ unidades por caja (null si no aplica). */
   const precioUnidad = (m) => precioPorUnidad(m?.precio, m?.unidadesPorCaja);
   async function medicamentoActivo(id) {
@@ -434,8 +444,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const dhash = input.foto && esDhash(input.fotoDhash) ? input.fotoDhash : null;
       if (!esFechaISO(input.fecha)) e.fecha = 'Elige la fecha del voucher.';
       else if (input.fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
-      // La dependiente puede enviarlo solo con la foto; los representantes ponen todos los detalles.
-      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: esDependiente(actor) });
+      // Medicamentos, médico y establecimiento son opcionales al subir: la revisión los completa antes de aprobar.
+      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true });
+      const establecimiento = await establecimientoDe(e, input.establecimientoId);
       if (Object.keys(e).length) invalido(e);
       const previos = (await data.list('vouchers', { dependienteId: dep.id })).filter((v) => v.estado !== 'anulado');
       if (referencia && previos.some((v) => (v.referencia ?? '').toLowerCase() === referencia.toLowerCase())) {
@@ -449,7 +460,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const v = await data.insert('vouchers', {
         dependienteId: dep.id, farmacia: await nombreFarmacia(dep), referencia, fecha: input.fecha, foto, fotoHuella: huella, fotoDhash: dhash,
         items: lineas, total: round2(lineas.reduce((s, l) => s + l.monto, 0)), estado: 'pendiente', registradoPor: actor.id,
-        medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null,
+        medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null, establecimientoId: establecimiento?.id ?? null,
       });
       await audit({ actorId: actor.id, action: 'voucher_cargado', entity: 'voucher', entityId: v.id, after: { total: v.total, dependienteId: dep.id, ...(dep.id !== actor.id ? { cargadoPor: actor.fullName } : {}) } });
       return v;
@@ -461,7 +472,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         // provincia y municipio de la farmacia de cada dependiente, para filtrar por zona
         const farmaciaDe = Object.fromEntries(us.filter((u) => u.farmaciaId).map((u) => [u.id, u.farmaciaId]));
         const fs = Object.fromEntries((await data.list('farmacias')).map((f) => [f.id, f]));
-        return vs.map((v) => { const f = fs[farmaciaDe[v.dependienteId]]; return { ...v, dependiente: n[v.dependienteId] ?? '', cargadoPor: v.registradoPor && v.registradoPor !== v.dependienteId ? n[v.registradoPor] ?? '' : null, provincia: f?.provincia ?? null, municipio: f?.municipio ?? null }; });
+        const est = Object.fromEntries((await data.list('establecimientos')).map((x) => [x.id, x.nombre]));
+        return vs.map((v) => { const f = fs[farmaciaDe[v.dependienteId]]; return { ...v, establecimiento: est[v.establecimientoId] ?? null, dependiente: n[v.dependienteId] ?? '', cargadoPor: v.registradoPor && v.registradoPor !== v.dependienteId ? n[v.registradoPor] ?? '' : null, provincia: f?.provincia ?? null, municipio: f?.municipio ?? null }; });
       };
       if (esDependiente(actor)) return conNombres(await data.list('vouchers', { dependienteId: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       if (cargaPorDependiente(actor)) return conNombres(await data.list('vouchers', { registradoPor: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
@@ -477,7 +489,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (await periodoCerrado(v.dependienteId, v.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.');
       const m = normalizeName(motivo);
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
-      if (aprobar && !(v.items?.length)) throw new HttpError(409, 'Este voucher llegó sin medicamentos: agrégalos antes de aprobarlo.', { items: 'Agrega los medicamentos.' });
+      if (aprobar && faltaParaAprobar(v).length) throw new HttpError(409, `Antes de aprobar este voucher, pon ${textoFalta(faltaParaAprobar(v))} (botón Corregir datos).`, { items: 'Completa los datos.' });
       const estado = aprobar ? 'aprobado' : 'rechazado';
       // Al aprobar, el motivo es una nota opcional. Al rechazar, `corregible` deja que el usuario lo corrija y lo reenvíe
       // dentro del mes; si no lo hace, se elimina al cerrar el mes (ver limpiarRechazados).
@@ -485,18 +497,31 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       await audit({ actorId: actor.id, action: `voucher_${estado}`, entity: 'voucher', entityId: id, before: { estado: v.estado }, after: { estado, motivo: m || null, corregible: !aprobar && Boolean(corregible) } });
       return out;
     },
-    /** La revisión completa (o corrige) los medicamentos y el médico de un voucher pendiente antes de aprobarlo. */
+    /**
+     * La revisión corrige o completa un voucher pendiente: medicamentos, médico y establecimiento (cada uno opcional
+     * en la llamada: lo que no se manda no cambia). Queda en la auditoría con lo que había antes.
+     */
     async completar(actor, id, input = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');
       const v = await data.get('vouchers', String(id));
       if (!v) throw new HttpError(404, 'El voucher no existe.');
-      if (v.estado !== 'pendiente') throw new HttpError(409, 'Solo se completan vouchers pendientes.');
-      const e = {};
-      const { lineas, medico } = await contenidoVoucher(input, e);
+      if (v.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen vouchers pendientes.');
+      const e = {}; const patch = {};
+      if (input.items !== undefined) {
+        const { lineas } = await contenidoVoucher({ items: input.items }, e);
+        patch.items = lineas; patch.total = round2(lineas.reduce((s, l) => s + l.monto, 0));
+      }
+      if (input.medicoId !== undefined) {
+        const { medico } = await contenidoVoucher({ items: [], medicoId: input.medicoId }, e, { opcional: true });
+        patch.medicoId = medico?.id ?? null; patch.medico = medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null;
+      }
+      if (input.establecimientoId !== undefined) patch.establecimientoId = (await establecimientoDe(e, input.establecimientoId))?.id ?? null;
       if (Object.keys(e).length) invalido(e);
-      const patch = { items: lineas, total: round2(lineas.reduce((s, l) => s + l.monto, 0)), ...(input.medicoId !== undefined ? { medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null } : {}) };
+      if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
       const out = await data.update('vouchers', v.id, patch);
-      await audit({ actorId: actor.id, action: 'voucher_completado', entity: 'voucher', entityId: v.id, before: { items: v.items?.length ?? 0, total: v.total }, after: { items: lineas.length, total: patch.total } });
+      await audit({ actorId: actor.id, action: 'voucher_corregido_en_revision', entity: 'voucher', entityId: v.id,
+        before: { items: (v.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: v.total, medicoId: v.medicoId ?? null, establecimientoId: v.establecimientoId ?? null },
+        after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: out.total, medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
       return out;
     },
     /** Aprobar o rechazar varios a la vez. Cada uno pasa por las mismas reglas que uno solo. */
@@ -523,12 +548,14 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const e = {};
       if (!esFechaISO(input.fecha)) e.fecha = 'Elige la fecha del voucher.';
       else if (input.fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
-      const { lineas, medico } = await contenidoVoucher(input, e);
+      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true });
+      const establecimiento = input.establecimientoId !== undefined ? await establecimientoDe(e, input.establecimientoId) : undefined;
       if (Object.keys(e).length) invalido(e);
       if (await periodoCerrado(v.dependienteId, input.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.', { fecha: 'El período de esa fecha ya se cerró.' });
       const out = await data.update('vouchers', v.id, {
         fecha: input.fecha, items: lineas, total: round2(lineas.reduce((s, l) => s + l.monto, 0)), estado: 'pendiente', corregible: false, motivo: null,
         medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null,
+        ...(establecimiento !== undefined ? { establecimientoId: establecimiento?.id ?? null } : {}),
         correcciones: (v.correcciones ?? 0) + 1,
       });
       await audit({ actorId: actor.id, action: 'voucher_corregido', entity: 'voucher', entityId: v.id, before: { estado: 'rechazado', motivo: v.motivo, fecha: v.fecha, total: v.total }, after: { estado: 'pendiente', fecha: out.fecha, total: out.total } });
@@ -598,8 +625,10 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         op = input.operativoId && (await data.get('operativos', input.operativoId));
         if (!op || op.promotoraId !== actor.id) e.operativoId = 'Elige uno de tus operativos.';
         else fecha = op.fecha;
-        med = input.medicoId && (await data.get('medicos', input.medicoId));
-        if (!med) e.medicoId = 'Elige el médico que prescribió.';
+        // Médico, establecimiento y medicamentos son opcionales al subir: la revisión los completa antes de aprobar.
+        if (input.medicoId) { med = await data.get('medicos', String(input.medicoId)); if (!med || med.estado === 'inactivo') e.medicoId = 'Ese médico no está registrado. Elígelo de la lista o agrégalo.'; }
+        const est = await establecimientoDe(e, input.establecimientoId);
+        if (est) lugar = { establecimientoId: est.id };
       } else {
         const ficha = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
         if (!ficha) throw new HttpError(409, 'Tu cuenta de médico no tiene ficha. Pide a la gerencia que la revise.');
@@ -612,8 +641,6 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         else med = ficha;
       }
       const items = Array.isArray(input.items) ? input.items : [];
-      // El médico puede enviar la receta solo con la foto; la promotora pone todos los detalles.
-      if (!items.length && promotora) e.items = 'Agrega al menos un medicamento.';
       // Paciente: el teléfono lo identifica. Si ya existe, se usa el mismo (no se duplica su contacto).
       // También se puede elegir por nombre un paciente ya registrado (su teléfono queda guardado, no se reescribe).
       let paciente = null; let tel = null;
@@ -645,7 +672,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       }
       const r = await data.insert('recetas', {
         promotoraId: promotora ? actor.id : null, cargadoPor: actor.id, operativoId: op?.id ?? null, establecimientoId: lugar?.establecimientoId ?? null,
-        medicoId: med.id, fecha, provincia: op?.provincia ?? lugar.provincia, municipio: op?.municipio ?? lugar.municipio,
+        medicoId: med?.id ?? null, fecha, provincia: op?.provincia ?? lugar.provincia, municipio: op?.municipio ?? lugar.municipio,
         items: lineas, adjunto, pacienteId: paciente?.id ?? null, fotoHuella: huella, fotoDhash: dhash, estado: 'pendiente',
       });
       await audit({ actorId: actor.id, action: 'receta_registrada', entity: 'receta', entityId: r.id, after: { items: lineas.length, pacienteNuevo, por: promotora ? 'promotora' : 'medico' } });
@@ -660,24 +687,36 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Esta receta ya fue revisada.');
       const m = normalizeName(motivo);
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
-      if (aprobar && !(r.items?.length)) throw new HttpError(409, 'Esta receta llegó sin medicamentos: agrégalos antes de aprobarla.', { items: 'Agrega los medicamentos.' });
+      if (aprobar && faltaParaAprobar(r).length) throw new HttpError(409, `Antes de aprobar esta receta, pon ${textoFalta(faltaParaAprobar(r))} (botón Corregir datos).`, { items: 'Completa los datos.' });
       const estado = aprobar ? 'aprobada' : 'rechazada';
       const out = await data.update('recetas', r.id, { estado, decididoPor: actor.id, decididoAt: now().toISOString(), motivo: aprobar ? null : m, nota: aprobar ? (m || null) : null, corregible: !aprobar && Boolean(corregible) });
       await audit({ actorId: actor.id, action: `receta_${estado}`, entity: 'receta', entityId: r.id, before: { estado: r.estado ?? 'pendiente' }, after: { estado, motivo: m || null } });
       return out;
     },
-    /** La revisión completa (o corrige) los medicamentos de una receta pendiente antes de aprobarla. */
+    /** La revisión corrige o completa una receta pendiente: medicamentos, médico y establecimiento (lo que no se manda no cambia). */
     async completarReceta(actor, id, input = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor']), 'No tienes permiso para revisar recetas.');
       const r = await data.get('recetas', String(id));
       if (!r) throw new HttpError(404, 'La receta no existe.');
-      if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se completan recetas pendientes.');
-      const items = Array.isArray(input.items) ? input.items : [];
-      const e = {}; if (!items.length) e.items = 'Agrega al menos un medicamento.';
-      const lineas = await lineasReceta(items, e);
+      if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen recetas pendientes.');
+      const e = {}; const patch = {};
+      if (input.items !== undefined) {
+        const items = Array.isArray(input.items) ? input.items : [];
+        if (!items.length) e.items = 'Agrega al menos un medicamento.';
+        patch.items = await lineasReceta(items, e);
+      }
+      if (input.medicoId !== undefined) {
+        const m = input.medicoId ? await data.get('medicos', String(input.medicoId)) : null;
+        if (input.medicoId && (!m || m.estado === 'inactivo')) e.medicoId = 'Ese médico no está registrado. Elígelo de la lista o agrégalo.';
+        patch.medicoId = m?.id ?? null;
+      }
+      if (input.establecimientoId !== undefined) patch.establecimientoId = (await establecimientoDe(e, input.establecimientoId))?.id ?? null;
       if (Object.keys(e).length) invalido(e);
-      const out = await data.update('recetas', r.id, { items: lineas });
-      await audit({ actorId: actor.id, action: 'receta_completada', entity: 'receta', entityId: r.id, before: { items: r.items?.length ?? 0 }, after: { items: lineas.length } });
+      if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
+      const out = await data.update('recetas', r.id, patch);
+      await audit({ actorId: actor.id, action: 'receta_corregida_en_revision', entity: 'receta', entityId: r.id,
+        before: { items: (r.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: r.medicoId ?? null, establecimientoId: r.establecimientoId ?? null },
+        after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
       return out;
     },
     async decidirRecetasLote(actor, { ids, aprobar, motivo, corregible } = {}) {

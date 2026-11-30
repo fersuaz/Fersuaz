@@ -6,6 +6,7 @@ import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { createApp } from '../src/server.js';
 import { hashPassword } from '../src/security.js';
+import { completarRevision } from './ayuda/revision.js';
 import { agruparMovimiento } from '../src/movimiento.js';
 
 const foto = (n) => ({ tipo: 'image/jpeg', nombre: `voucher-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n]).toString('base64') });
@@ -80,6 +81,7 @@ test('vouchers y recetas por foto: sin número, sin fotos repetidas; promotora c
 
     // Reporte por territorio (solo recetas aprobadas)
     assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.ger)).body.filas[0]?.recetadas ?? 0, 0, 'pendiente: aún no cuenta');
+    await completarRevision(data, call, tok.ger, 'recetas', r1.body.receta.id);
     assert.equal((await call('POST', `/api/recetas/${r1.body.receta.id}/aprobar`, { motivo: 'Todo coincide' }, tok.ger)).status, 200);
     assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.pro)).status, 403);
     const rpt = (await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.ger)).body;
