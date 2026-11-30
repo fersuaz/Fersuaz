@@ -48,7 +48,8 @@ export function modalidades(perfil) {
 /** Empareja un nombre de medicamento viejo con el catálogo: exacto, con presentación, o prefijo único. */
 export function emparejadorMedicamentos(catalogo) {
   const exactos = new Map();
-  const add = (k, m) => { if (!k) return; exactos.set(k, exactos.has(k) && exactos.get(k).id !== m.id ? null : m); };
+  // Un nombre repetido en el catálogo (dos o más productos) queda ambiguo (null) y no se empareja solo.
+  const add = (k, m) => { if (!k) return; const prev = exactos.get(k); exactos.set(k, prev === undefined ? m : prev && prev.id === m.id ? prev : null); };
   for (const m of catalogo) { add(norm(m.nombre), m); if (m.presentacion) add(norm(`${m.nombre} ${m.presentacion}`), m); }
   return (nombre) => {
     const k = norm(nombre); if (!k) return null;
