@@ -186,7 +186,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
   const altas = createAltaRepresentantes({ store, t, v, data });
-  const inicio = createInicio({ data, users: store, v, c, t, now: now ?? (() => new Date()) });
+  const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
 
   // Registro automático desde Google Maps (recorre municipios y guarda lo que falte)
   const barrido = createBarrido({

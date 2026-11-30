@@ -5119,6 +5119,126 @@ async function inicioDependiente(r) {
   ];
 }
 
+// ---------------------------------------------------------------- panel de gestión: pulso del mes, avance y mapa
+const ICONO_PULSO = {
+  receta: '<path d="M7 3.5h10v17H7z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
+  caja: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
+  venta: '<path d="M4 18h16"/><path d="M6 15l4-4 3 3 5-6"/><path d="M15 8h3v3"/>',
+  medico: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+};
+const iconoPulso = (k) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'pulso-ico'); s.innerHTML = ICONO_PULSO[k]; return s; };
+
+/** Comparación en palabras con el mes anterior: más, menos o igual. */
+function comparacion(cambio, mesAnt) {
+  const nom = nombreMesLargo(mesAnt).split(' ')[0];
+  if (cambio == null) return h('span', { class: 'pulso-cmp neutro' }, `Sin datos de ${nom} para comparar`);
+  if (cambio === 0) return h('span', { class: 'pulso-cmp neutro' }, `Igual que ${nom}`);
+  const sube = cambio > 0;
+  return h('span', { class: `pulso-cmp ${sube ? 'sube' : 'baja'}` }, h('span', { 'aria-hidden': 'true' }, sube ? '▲ ' : '▼ '), `${fmtN.format(Math.abs(cambio))} % ${sube ? 'más' : 'menos'} que ${nom}`);
+}
+
+function pulsoDelMes(c, mes, mesAnt) {
+  const carta = (ico, titulo, valor, cambio, nota, enlace) => h('a', { class: 'pulso-carta', href: enlace }, iconoPulso(ico),
+    h('span', { class: 'pulso-tit' }, titulo), h('strong', { class: 'pulso-num' }, valor), comparacion(cambio, mesAnt), nota ? h('span', { class: 'pulso-nota' }, nota) : null);
+  const k = `#kpis?desde=${mes}&hasta=${mes}`;
+  return h('section', { class: 'pulso', 'aria-labelledby': 'pulso-t' },
+    h('h2', { id: 'pulso-t', class: 'pulso-h' }, `Así va ${nombreMesLargo(mes)}`),
+    h('div', { class: 'pulso-grid' },
+      carta('receta', 'Recetas aprobadas', fmtN.format(c.recetas), c.cambios.recetas, null, `${k}&fuente=recetas`),
+      carta('caja', 'Cajas recetadas', fmtN.format(c.cajasRecetadas), c.cambios.cajasRecetadas, `${RD(c.volumenRecetado)} en volumen`, `${k}&fuente=recetas`),
+      carta('venta', 'Vendido en farmacias', RD(c.ventas), c.cambios.ventas, `${fmtN.format(c.cajasVendidas)} cajas en vouchers aprobados`, `${k}&fuente=vouchers`),
+      carta('medico', 'Médicos que recetaron', fmtN.format(c.medicos), c.cambios.medicos, null, k)));
+}
+
+const ESTADO_AVANCE = { bien: ['Vamos bien', '✓'], atencion: ['Atención', '!'], empujar: ['Hay que empujar', '↑'], sin_meta: ['Sin meta', '–'] };
+const estadoDe = (p) => (p == null ? 'sin_meta' : p >= 80 ? 'bien' : p >= 50 ? 'atencion' : 'empujar');
+/** Una fila de avance: qué es, barra, porcentaje y el estado en palabras (no solo color). */
+function filaAvance({ titulo, valor, total, texto, porcentaje, enlace, ayuda }) {
+  const p = porcentaje ?? (total ? Math.round((valor / total) * 100) : null);
+  const e = estadoDe(p); const [et, simb] = ESTADO_AVANCE[e];
+  const cuerpo = [
+    h('div', { class: 'av-cab' }, h('span', { class: 'av-tit' }, titulo), h('span', { class: `av-estado ${e}` }, h('span', { 'aria-hidden': 'true', class: 'av-simb' }, simb), et)),
+    h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.min(100, p ?? 0)), 'aria-label': `${titulo}: ${p == null ? 'sin meta' : `${p} %`}` },
+      h('span', { class: `av-fill ${e}`, style: `--w:${Math.min(100, p ?? 0)}%` })),
+    h('div', { class: 'av-pie' }, h('span', {}, texto), h('strong', {}, p == null ? '' : `${fmtN.format(p)} %`)),
+    ayuda ? h('small', { class: 'hint' }, ayuda) : null,
+  ];
+  return h('li', {}, enlace ? h('a', { class: 'av-fila', href: enlace }, cuerpo) : h('div', { class: 'av-fila' }, cuerpo));
+}
+
+function vamosBien(r) {
+  const k = r.catalogo; const m = r.metas; const lugares = r.cobertura.reduce((s, x) => s + x.lugares, 0); const prog = r.cobertura.reduce((s, x) => s + x.programados, 0);
+  const repsTot = r.equipo.porPosicion.reduce((s, x) => s + x.valor, 0);
+  const filas = [
+    m?.ventasEquipos ? filaAvance({ titulo: 'Ventas del equipo contra su meta', valor: m.ventasEquipos.total, total: m.ventasEquipos.meta, texto: `${RD(m.ventasEquipos.total)} de ${RD(m.ventasEquipos.meta)}`, enlace: '#metas' })
+      : filaAvance({ titulo: 'Ventas del equipo contra su meta', porcentaje: null, texto: 'Aún no hay meta de ventas del equipo', enlace: '#metas', ayuda: 'Ponla en Metas para ver el avance aquí.' }),
+    filaAvance({ titulo: 'Metas de los representantes (promedio)', porcentaje: m?.promedio ?? null, texto: m?.promedio != null ? `${fmtN.format(m.representantes.filter((x) => x.promedio != null).length)} representante(s) con meta` : 'Sin metas definidas', enlace: '#metas' }),
+    filaAvance({ titulo: 'Lugares con visita programada', valor: prog, total: lugares, texto: lugares ? `${fmtN.format(prog)} de ${fmtN.format(lugares)} lugares de sus zonas` : 'Sin lugares en las zonas', porcentaje: lugares ? undefined : null, enlace: `#cronogramas?mes=${r.mes}` }),
+    filaAvance({ titulo: 'Representantes con zona asignada', valor: repsTot - r.equipo.sinZona, total: repsTot, texto: `${fmtN.format(repsTot - r.equipo.sinZona)} de ${fmtN.format(repsTot)}`, porcentaje: repsTot ? undefined : null, enlace: '#representantes' }),
+    filaAvance({ titulo: 'Lugares ubicados en el mapa', valor: k.farmacias + k.centros - k.sinUbicacion, total: k.farmacias + k.centros, texto: `${fmtN.format(k.farmacias + k.centros - k.sinUbicacion)} de ${fmtN.format(k.farmacias + k.centros)} farmacias y centros`, enlace: '#establecimientos?sec=auto' }),
+    filaAvance({ titulo: 'Hoteles verificados', valor: k.hotelesVerificados, total: k.hoteles, texto: `${fmtN.format(k.hotelesVerificados)} de ${fmtN.format(k.hoteles)}`, porcentaje: k.hoteles ? undefined : null, enlace: '#hoteles' }),
+  ];
+  return h('section', { class: 'tg tg-2 avance', 'aria-labelledby': 'av-t' }, h('header', {}, h('h2', { id: 'av-t' }, '¿Vamos bien?'), h('p', {}, '80 % o más: vamos bien. De 50 a 79 %: atención. Menos de 50 %: hay que empujar.')), h('ul', { class: 'av-lista' }, filas));
+}
+
+/** Mapa de provincias: un solo color, más oscuro donde hay más. Toca una provincia para ver su detalle. */
+async function mapaProvincias(r) {
+  const { MAPA_RD } = await import('./mapa-rd.js');
+  const c = r.comercial; const k = r.catalogo;
+  const porNombre = (xs) => new Map(xs.map((x) => [x.nombre, x]));
+  const com = porNombre(c?.provincias ?? []); const cat = porNombre(k.provincias);
+  const MEDIDAS = [
+    ['cajas', 'Cajas recetadas', (p) => com.get(p)?.cajasRecetadas ?? 0, fmtN.format],
+    ['ventas', 'Ventas', (p) => com.get(p)?.ventas ?? 0, RD],
+    ['medicos', 'Médicos que recetaron', (p) => com.get(p)?.medicos ?? 0, fmtN.format],
+    ['lugares', 'Farmacias y centros', (p) => cat.get(p)?.valor ?? 0, fmtN.format],
+  ];
+  const caja = h('div', { class: 'mapa-caja' });
+  const RAMPA = ['#DCE8F2', '#A9C7DE', '#6F9EC4', '#2F6E9E', '#003463'];
+  const pintar = (clave) => {
+    const [, etq, val, fmt] = MEDIDAS.find((x) => x[0] === clave);
+    const valores = MAPA_RD.provincias.map((p) => val(p.nombre)); const max = Math.max(...valores, 0);
+    const paso = (v) => (v <= 0 || !max ? -1 : Math.min(4, Math.floor((v / max) * 5 - 1e-9)));
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', `0 0 ${MAPA_RD.ancho} ${MAPA_RD.alto}`); svg.setAttribute('class', 'mapa-rd'); svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', `Mapa de provincias: ${etq}`);
+    const tip = h('div', { class: 'mapa-tip', role: 'status', hidden: true });
+    const mostrar = (p, v, ev) => {
+      const x = com.get(p.nombre); const l = cat.get(p.nombre);
+      tip.replaceChildren(h('strong', {}, p.nombre), h('span', {}, `${etq}: ${fmt(v)}`), x ? h('span', {}, `${fmtN.format(x.recetas)} receta(s), ${RD(x.ventas)} vendido`) : null, l ? h('span', {}, `${fmtN.format(l.farmacias)} farmacias, ${fmtN.format(l.centros)} centros`) : null);
+      tip.hidden = false;
+      const b = caja.getBoundingClientRect(); const pt = ev?.clientX != null ? [ev.clientX - b.left, ev.clientY - b.top] : [(p.x / MAPA_RD.ancho) * b.width, (p.y / MAPA_RD.alto) * b.height];
+      tip.style.left = `${Math.min(Math.max(pt[0], 90), b.width - 90)}px`; tip.style.top = `${Math.max(pt[1] - 12, 10)}px`;
+    };
+    for (const p of MAPA_RD.provincias) {
+      const v = val(p.nombre); const s = paso(v);
+      const a = document.createElementNS(ns, 'a'); a.setAttribute('href', `#kpis?desde=${r.mes}&hasta=${r.mes}&provincia=${encodeURIComponent(p.nombre)}`);
+      a.setAttribute('aria-label', `${p.nombre}: ${etq} ${fmt(v)}`);
+      const path = document.createElementNS(ns, 'path'); path.setAttribute('d', p.d); path.setAttribute('fill', s < 0 ? '#EEF3F8' : RAMPA[s]); path.setAttribute('class', 'mapa-prov');
+      a.append(path);
+      a.addEventListener('pointermove', (ev) => mostrar(p, v, ev)); a.addEventListener('focus', () => mostrar(p, v)); a.addEventListener('pointerleave', () => { tip.hidden = true; }); a.addEventListener('blur', () => { tip.hidden = true; });
+      svg.append(a);
+    }
+    // Cada tono cubre (max·i/5, max·(i+1)/5]; se muestran solo los tramos que pueden tener valores.
+    const rangos = RAMPA.map((col, i) => { const lo = Math.floor((max * i) / 5) + 1; const hi = Math.floor((max * (i + 1)) / 5);
+      return max && lo <= hi ? h('li', {}, h('span', { class: 'sw', style: `background:${col}` }), lo === hi ? fmt(lo) : `${fmt(lo)} a ${fmt(hi)}`) : null; }).filter(Boolean);
+    const top = MAPA_RD.provincias.map((p) => ({ nombre: p.nombre, valor: val(p.nombre) })).filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor);
+    caja.replaceChildren(
+      h('div', { class: 'mapa-lienzo' }, svg, tip),
+      h('div', { class: 'mapa-lado' },
+        h('ul', { class: 'mapa-leyenda', 'aria-label': 'Leyenda' }, h('li', {}, h('span', { class: 'sw', style: 'background:#EEF3F8;border:1px solid #9FB6CA' }), 'Nada todavía'), ...rangos),
+        h('h3', { class: 'mapa-sub' }, 'Las 5 provincias con más'),
+        barras(top.slice(0, 5), { fmt, enlace: (x) => `#kpis?desde=${r.mes}&hasta=${r.mes}&provincia=${encodeURIComponent(x.nombre)}`, vacio: `Sin ${etq.toLowerCase()} este mes.` })));
+    tabla.replaceChildren(h('summary', {}, 'Ver como tabla'), h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Provincia'), h('th', { scope: 'col' }, etq))),
+      h('tbody', {}, top.map((x) => h('tr', {}, h('td', {}, x.nombre), h('td', {}, fmt(x.valor)))))));
+  };
+  const tabla = h('details', { class: 'tg-tabla' });
+  let actual = c ? 'cajas' : 'lugares';
+  const seg = h('div', { class: 'mapa-medida' });
+  const pintarSeg = () => seg.replaceChildren(segmentos('Qué mostrar en el mapa', MEDIDAS.map(([id, l]) => [id, l]), actual, (id) => { actual = id; pintarSeg(); pintar(id); }));
+  pintarSeg(); pintar(actual);
+  return h('section', { class: 'tg tg-3 mapa-tg', 'aria-labelledby': 'mapa-t' }, h('header', {}, h('h2', { id: 'mapa-t' }, '¿Dónde se mueve?'), h('p', {}, `Más oscuro, más movimiento en ${nombreMesLargo(r.mes)}. Toca una provincia para ver su detalle.`)), seg, caja, tabla);
+}
+
 async function inicioGestion(r) {
   const k = r.catalogo; const e = r.equipo; const v = r.viaticos;
   const alertas = [
@@ -5131,6 +5251,16 @@ async function inicioGestion(r) {
   const viajes = v ? v.porRepresentante.filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor) : [];
   return [
     encabezadoInicio(r, filtroMes(r.mes, 'inicio', null, { futuro: true })),
+    r.comercial ? pulsoDelMes(r.comercial, r.mes, r.mesAnterior) : null,
+    alertas.length ? h('div', { class: 'aviso alertas-inicio' }, h('strong', {}, 'Para atender: '), h('ul', {}, alertas.map((a) => h('li', {}, a)))) : null,
+    h('div', { class: 'tablero' },
+      vamosBien(r),
+      r.comercial ? tg('Medicamentos que más se mueven', 'Cajas recetadas y vendidas este mes', barrasDobles(r.comercial.medicamentos, [['recetadas', 'Recetadas'], ['vendidas', 'Vendidas']], { enlace: () => `#kpis?desde=${r.mes}&hasta=${r.mes}` }),
+        r.comercial.medicamentos.map((x) => [x.nombre, fmtN.format(x.recetadas), fmtN.format(x.vendidas)]), { ancho: 2, cols: ['Medicamento', 'Recetadas', 'Vendidas'] }) : null,
+      await mapaProvincias(r),
+      r.metas?.representantes?.length ? h('section', { class: 'tg tg-2 avance', 'aria-labelledby': 'rep-t' }, h('header', {}, h('h2', { id: 'rep-t' }, 'Cómo va cada representante'), h('p', {}, 'Promedio de sus metas del mes')),
+        h('ul', { class: 'av-lista' }, r.metas.representantes.map((x) => filaAvance({ titulo: `${x.nombre}${x.posicion ? `, ${x.posicion}` : ''}`, porcentaje: x.promedio, texto: x.promedio == null ? 'Sin meta definida' : 'De sus metas', enlace: `#metas?rep=${x.id}` })))) : null),
+    h('h2', { class: 'inicio-seccion' }, 'Tu equipo y tus lugares'),
     h('dl', { class: 'rejilla kpis' },
       kpi('Equipo activo', fmtN.format(e.activos), `${fmtN.format(e.porPosicion.reduce((s, x) => s + x.valor, 0))} representantes`),
       kpi('Farmacias', fmtN.format(k.farmacias), null, { enlace: '#catalogo?ver=farmacias' }),
@@ -5138,7 +5268,6 @@ async function inicioGestion(r) {
       kpi('Hoteles verificados', `${fmtN.format(k.hotelesVerificados)} de ${fmtN.format(k.hoteles)}`, null, { enlace: '#hoteles' }),
       kpi('Días programados', fmtN.format(r.cronogramas.dias), `${fmtN.format(r.cronogramas.representantesConDias)} representante(s)`, { enlace: '#cronogramas' }),
       v ? kpi('Viáticos solicitados', RD(v.totales.total), `${RD(v.totales.entregado)} entregados`, { destacada: true, enlace: `#viaticos?mes=${r.mes}` }) : null),
-    alertas.length ? h('div', { class: 'aviso alertas-inicio' }, h('strong', {}, 'Para atender: '), h('ul', {}, alertas.map((a) => h('li', {}, a)))) : null,
     h('div', { class: 'tablero' },
       tg('Lugares por provincia', 'Toca una provincia para ver sus farmacias', barrasDobles(k.provincias.slice(0, 12), [['farmacias', 'Farmacias'], ['centros', 'Centros de salud']], { enlace: (x) => `#catalogo?ver=farmacias&provincia=${encodeURIComponent(x.nombre)}` }),
         k.provincias.map((x) => [x.nombre, fmtN.format(x.farmacias), fmtN.format(x.centros)]), { ancho: 2, cols: ['Provincia', 'Farmacias', 'Centros'] }),
@@ -5149,7 +5278,6 @@ async function inicioGestion(r) {
         : h('p', { class: 'tg-vacio' }, 'Aún no hay representantes activos.'), r.cobertura.map((x) => [x.nombre, `${fmtN.format(x.programados)} de ${fmtN.format(x.lugares)}`, pct(x.cobertura)]), { ancho: 2, cols: ['Representante', 'Programados', 'Cobertura'] }),
       tg('Viáticos por representante', v ? `Presupuestos de ${nombreMes(r.mes)}` : 'Solo para gestión y finanzas', v ? barras(viajes, { fmt: RD, enlace: () => `#viaticos?mes=${r.mes}`, vacio: 'Nadie ha solicitado viáticos este mes.' }) : h('p', { class: 'tg-vacio' }, 'Sin acceso.'), viajes.map((x) => [x.nombre, RD(x.valor), EST_P[x.estado] ?? x.estado]), { ancho: 2, cols: ['Representante', 'Presupuesto', 'Estado'] }),
       tg('Equipo por rol', `${fmtN.format(e.activos)} cuentas activas`, barras(e.porRol.map((x) => ({ nombre: ROLES[x.nombre] ?? x.nombre, valor: x.valor }))), e.porRol.map((x) => [ROLES[x.nombre] ?? x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      tg('Ubicación en el mapa', 'Lugares con coordenadas para calcular km', medidor(k.farmacias + k.centros - k.sinUbicacion, k.farmacias + k.centros, { etiqueta: 'Con ubicación', fmt: (n) => `${fmtN.format(n)} de ${fmtN.format(k.farmacias + k.centros)}` }), null, { ancho: 1 }),
       h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, 'Accesos rápidos'), h('p', {}, 'Lo que más se usa para mover el trabajo del mes.'),
         h('div', { class: 'accesos' }, [['#cronogramas', 'Programar cronogramas'], ['#representantes', 'Zonas de representantes'], ['#establecimientos?sec=auto', 'Registrar centros de salud'], ['#hoteles', 'Verificar hoteles'], [`#viaticos?mes=${r.mes}`, 'Presupuestos de viáticos']].map(([href, t]) => h('a', { class: 'btn', href }, t))))),
   ];
