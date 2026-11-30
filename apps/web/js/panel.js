@@ -442,7 +442,7 @@ async function prepararFoto(file) {
 // Médico de una foto (voucher o receta): se elige de la lista; si no está, se escribe nombre, apellido y
 // especialidad, y queda registrado para todos. La próxima vez solo se elige.
 const NUEVO_MED = '__nuevo';
-function selectorMedico(catalogo, { requerido = false, ubicacion = () => ({}), preferir = null, yo: textoYo = null } = {}) {
+function selectorMedico(catalogo, { requerido = false, ubicacion = () => ({}), preferir = null, yo: textoYo = null, vacio = null } = {}) {
   const etiq = (m) => `${m.nombre}${m.especialidad ? `, ${m.especialidad}` : ''}${m.municipio ? ` (${m.municipio})` : ''}`;
   const ordenados = () => {
     const p = preferir?.() ?? {};
@@ -452,7 +452,7 @@ function selectorMedico(catalogo, { requerido = false, ubicacion = () => ({}), p
   const sel = h('select', { 'aria-label': 'Médico que prescribió', 'data-medicos': '1' });
   const llenar = () => {
     const v = sel.value;
-    sel.replaceChildren(h('option', { value: '' }, textoYo ?? (requerido ? 'Elige el médico' : 'Elige el médico (opcional)')), h('option', { value: NUEVO_MED }, '+ No está en la lista: agregar médico'), ...ordenados().map((m) => h('option', { value: m.id }, etiq(m))));
+    sel.replaceChildren(h('option', { value: '' }, textoYo ?? vacio ?? (requerido ? 'Elige el médico' : 'Elige el médico (opcional)')), h('option', { value: NUEVO_MED }, '+ No está en la lista: agregar médico'), ...ordenados().map((m) => h('option', { value: m.id }, etiq(m))));
     sel.value = v;
   };
   llenar();
@@ -649,7 +649,7 @@ function cargaMasiva(cfg) {
     // Las que entraron se quitan de la lista después de un momento; quedan solo las que hay que corregir.
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
-  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, 'Los medicamentos son opcionales: puedes enviar solo la foto. La revisión los agrega antes de aprobar.') : null;
+  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.') : null;
   return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
 }
 
@@ -664,15 +664,17 @@ V.voucher = async () => {
   let cm;
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
-    nombre: 'voucher', meds, conPrecio: true, etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: !carga,
+    nombre: 'voucher', meds, conPrecio: true, etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
     extras: () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
       const med = selectorMedico(catMed, { ubicacion: () => (selDep ? { dependienteId: selDep.querySelector('select').value } : {}), preferir: depElegida });
-      return { nodos: h('div', { class: 'cm-extras cm-extras-med' }, ...med.nodos), valores: () => ({ medico: med }), valido: () => med.valido() };
+      const est = selectorEstablecimiento({ preferir: depElegida });
+      enlazarMedicoEst(med, est, catMed);
+      return { nodos: h('div', { class: 'cm-extras cm-extras-med' }, ...med.nodos, ...est.nodos), valores: () => ({ medico: med, establecimientoId: est.valor() }), valido: () => med.valido() };
     },
     arriba: selDep ? h('div', { class: 'form-fila' }, selDep) : null,
     antes: async (n) => { if (selDep && !selDep.querySelector('select').value) { aviso('Elige la dependiente de la farmacia.', 'error'); selDep.querySelector('select').focus(); return false; } return true; },
-    enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, medicoId: await extras.medico.valor() }),
+    enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, medicoId: await extras.medico.valor(), establecimientoId: extras.establecimientoId }),
   });
   return vista('Cargar vouchers', `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, cm.el);
 };
@@ -753,7 +755,8 @@ function lineasMeds({ meds, conPrecio, items = [], alCambiar = () => {} }) {
     const precio = conPrecio ? h('input', { inputmode: 'decimal', value: it.precio ?? (it.monto && it.cantidad ? (it.monto / it.cantidad).toFixed(2) : ''), 'aria-label': 'Precio RD$ c/u', 'data-p': '1' }) : null;
     const forma = formaLinea({ prec: precio, valor: it.forma, alCambiar: recalc });
     forma.ajustar(activos.find((x) => x.id === sel.value), { proponer: false });
-    sel.addEventListener('change', () => { forma.ajustar(activos.find((x) => x.id === sel.value)); recalc(); });
+    // Otro medicamento: se propone su precio del catálogo (se puede cambiar).
+    sel.addEventListener('change', () => { const m = activos.find((x) => x.id === sel.value); if (precio && m) { precio.value = ''; delete precio.dataset.sugerido; } forma.ajustar(m); recalc(); });
     const el = h('div', { class: `cv-linea${conPrecio ? '' : ' sin-precio'}` },
       h('label', {}, h('span', {}, 'Medicamento'), sel), forma.el, h('label', {}, h('span', {}, conPrecio ? 'Cantidad' : 'Cantidad indicada'), cant), precio ? h('label', {}, h('span', {}, 'Precio RD$ c/u'), precio) : null,
       h('button', { type: 'button', class: 'btn-enlace', onclick: () => { if (lineas.children.length > 1) { el.remove(); recalc(); } } }, 'Quitar'));
@@ -770,33 +773,125 @@ function lineasMeds({ meds, conPrecio, items = [], alCambiar = () => {} }) {
 /** Texto de una línea: "Tableta, 2 cajas" o "Tableta, 10 unidades". */
 const cantLinea = (i) => { const n = Number(i.unidades ?? i.cantidad) || 0; return i.forma === 'unidad' ? `${fmtN.format(n)} unidad${n === 1 ? '' : 'es'}` : `${fmtN.format(n)} caja${n === 1 ? '' : 's'}`; };
 const medsTexto = (items) => (items?.length ? items.map((i) => `${i.medicamento}: ${cantLinea(i)}`).join('; ') : 'Sin medicamentos');
+/** Establecimientos visibles (los de la zona de quien entra; todos para la gestión). Se cargan una sola vez. */
+const establecimientos = () => (cache.ests ??= api('GET', '/api/territorio/establecimientos').then((x) => x.items).catch(() => { cache.ests = null; return []; }));
 /**
- * La revisión completa los medicamentos de un voucher o receta que llegó solo con la foto (o los corrige).
- * Devuelve true si se guardó.
+ * Lista de establecimientos para elegir dónde se prescribió (primero los del municipio y la provincia que se
+ * prefieren). `requerido` solo cambia el texto: la API decide qué es obligatorio.
  */
-async function completarMeds({ titulo, ruta, conPrecio, items = [], foto = null }) {
-  const meds = await medicamentos();
-  const ed = lineasMeds({ meds, conPrecio, items });
+function selectorEstablecimiento({ preferir = () => ({}), valor = null, requerido = false, etiqueta = 'Establecimiento' } = {}) {
+  const sel = h('select', { 'aria-label': etiqueta, 'data-est': '1' }, h('option', { value: '' }, 'Cargando establecimientos…'));
+  let lista = [];
+  const llenar = () => {
+    const v = sel.value || valor || '';
+    const p = preferir() ?? {};
+    const peso = (x) => (p.municipio && x.municipio === p.municipio ? 0 : p.provincia && x.provincia === p.provincia ? 1 : 2);
+    const xs = lista.slice().sort((a, b) => peso(a) - peso(b) || a.nombre.localeCompare(b.nombre, 'es'));
+    sel.replaceChildren(h('option', { value: '' }, requerido ? 'Elige el establecimiento' : 'Elige el establecimiento (opcional)'), ...xs.map((x) => h('option', { value: x.id }, `${x.nombre} (${x.municipio})`)));
+    sel.value = v;
+  };
+  establecimientos().then((xs) => { lista = xs; llenar(); });
+  sel.addEventListener('focus', () => { if (lista.length) llenar(); });
+  return { nodos: [h('label', { class: 'est-elegir' }, h('span', {}, etiqueta), sel)], sel, valor: () => sel.value || null, poner: (id) => { valor = id; if (lista.some((x) => x.id === id)) sel.value = id; } };
+}
+/** Al elegir un médico que trabaja en un establecimiento conocido, se propone ese establecimiento si no hay otro. */
+function enlazarMedicoEst(med, est, catMed) {
+  med.nodos[0].querySelector('select')?.addEventListener('change', (e) => {
+    const m = catMed.items.find((x) => x.id === e.target.value);
+    const id = m?.establecimientoId ?? m?.lugares?.[0]?.establecimientoId;
+    if (id && !est.valor()) est.poner(id);
+  });
+}
+async function catalogoMedicos() {
+  const cat = await (cache.catMed ??= api('GET', '/api/catalogo/medicos').catch(() => { cache.catMed = null; return { items: [], especialidades: [] }; }));
+  return { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };
+}
+/**
+ * Lo que la revisión completa o corrige antes de aprobar: medicamentos, médico y establecimiento.
+ * tipo: 'vouchers' | 'recetas'. `guardar()` manda solo lo que cambió y devuelve el registro actualizado.
+ */
+function editorRevision({ tipo, x, meds, catMed }) {
+  const conPrecio = tipo === 'vouchers';
+  const ed = lineasMeds({ meds: meds.filter((m) => m.activo !== false), conPrecio, items: x.items ?? [] });
+  const med = selectorMedico(catMed, { vacio: 'Elige el médico', ubicacion: () => ({ provincia: x.provincia, municipio: x.municipio }), preferir: () => ({ provincia: x.provincia, municipio: x.municipio }) });
+  if (x.medicoId) med.nodos[0].querySelector('select').value = x.medicoId;
+  const est = selectorEstablecimiento({ preferir: () => ({ provincia: x.provincia, municipio: x.municipio }), valor: x.establecimientoId, requerido: true });
+  enlazarMedicoEst(med, est, catMed);
   const err = h('div', { role: 'alert' });
+  let cambiado = false;
+  const el = h('div', { class: 'rev-editor' },
+    h('div', { class: 'rev-datos' }, ...med.nodos, ...est.nodos),
+    h('h3', { class: 'rev-sub' }, 'Medicamentos'), ed.el,
+    h('div', { class: 'acciones rev-pie' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { ed.agregar(); cambiado = true; } }, 'Agregar medicamento'), conPrecio ? h('span', {}, 'Total ', ed.totalEl) : null),
+    err);
+  el.addEventListener('input', () => { cambiado = true; });
+  el.addEventListener('change', () => { cambiado = true; });
+  // Lo que falta para aprobar, según lo que hay en pantalla
+  const falta = () => {
+    const vals = ed.valores().filter((l) => l.medicamentoId);
+    return [!vals.length && 'los medicamentos', !med.nodos[0].querySelector('select').value && 'el médico', !est.valor() && 'el establecimiento'].filter(Boolean);
+  };
+  async function guardar() {
+    err.replaceChildren();
+    const lineas = ed.valores();
+    const conMed = lineas.filter((l) => l.medicamentoId);
+    if (conMed.length && conMed.length !== lineas.length) { err.append(h('div', { class: 'aviso error' }, 'Elige el medicamento en cada fila o quita las filas vacías.')); return null; }
+    const v = med.valido(); if (v) { err.append(h('div', { class: 'aviso error' }, v)); return null; }
+    try {
+      const body = { medicoId: await med.valor(), establecimientoId: est.valor(), ...(conMed.length ? { items: conMed } : {}) };
+      avisosEnPausa = true;
+      const out = (await api('POST', `/api/${tipo}/${x.id}/completar`, body)).item;
+      avisosEnPausa = false; cambiado = false;
+      return out;
+    } catch (e) { avisosEnPausa = false; err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); return null; }
+  }
+  return { el, guardar, falta, cambiado: () => cambiado };
+}
+const textoFalta = (f) => (f.length > 1 ? `${f.slice(0, -1).join(', ')} y ${f.at(-1)}` : f[0]);
+/** Lo que le falta a un registro para poder aprobarse (medicamentos, médico, establecimiento). */
+const faltaDe = (x) => [!(x.items?.length) && 'medicamentos', !x.medicoId && 'médico', !x.establecimientoId && 'establecimiento'].filter(Boolean);
+/** Cuadro para corregir o completar los datos de un voucher o receta pendiente, con su foto. Devuelve true si se guardó. */
+async function corregirRevision({ tipo, x, foto = null }) {
+  const [meds, catMed] = await Promise.all([medicamentos(), catalogoMedicos()]);
+  const ed = editorRevision({ tipo, x, meds, catMed });
   // La foto se ve dentro del mismo cuadro para copiar lo que dice sin cerrarlo.
   const fotoEl = foto ? h('div', { class: 'completar-foto' }, h('span', { class: 'hint' }, 'Cargando la foto…')) : null;
-  if (foto) cargarAdjunto(foto).then((x) => fotoEl.replaceChildren(h('a', { href: x.url, target: '_blank', rel: 'noopener' }, h('img', { src: x.url, alt: 'Foto cargada' })))).catch(() => fotoEl.replaceChildren(h('span', { class: 'hint' }, 'No se pudo cargar la foto.')));
-  const d = $('#dialogo'); $('#dialogo-titulo').textContent = titulo;
-  $('#dialogo-cuerpo').replaceChildren(
-    h('p', { class: 'hint' }, items.length ? 'Corrige los medicamentos según la foto.' : 'Llegó sin medicamentos. Agrégalos según la foto; después podrás aprobarlo.'),
-    fotoEl,
-    ed.el, h('div', { class: 'acciones', style: 'justify-content:space-between' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => ed.agregar() }, 'Agregar medicamento'), conPrecio ? h('span', {}, 'Total ', ed.totalEl) : null), err);
-  $('#dialogo-ok').textContent = 'Guardar medicamentos';
+  if (foto) cargarAdjunto(foto).then((f) => fotoEl.replaceChildren(h('a', { href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: 'Foto cargada' })))).catch(() => fotoEl.replaceChildren(h('span', { class: 'hint' }, 'No se pudo cargar la foto.')));
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Corregir ${tipo === 'vouchers' ? 'el voucher' : 'la receta'} del ${fecha(x.fecha)}`;
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Compara con la foto y corrige lo que haga falta. Para aprobar hacen falta los medicamentos, el médico y el establecimiento.'), ...[fotoEl, ed.el].filter(Boolean));
+  $('#dialogo-ok').textContent = 'Guardar cambios';
   for (;;) {
     d.showModal();
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return false;
-    const vals = ed.valores();
-    err.replaceChildren();
-    if (!vals.length || vals.some((x) => !x.medicamentoId)) { err.append(h('div', { class: 'aviso error' }, 'Elige el medicamento en cada fila.')); continue; }
-    try { accionPendiente = 'guardar medicamentos'; await api('POST', ruta, { items: vals }); return true; }
-    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+    if (await ed.guardar()) { aviso('Listo: datos corregidos.', 'ok'); return true; }
   }
+}
+/**
+ * Panel de revisión junto a la foto en el visor: corregir datos sin cerrar la foto. Antes de aprobar se guardan
+ * los cambios pendientes; si falta algo, se dice qué.
+ */
+function panelRevision({ tipo, x, meds, catMed, alGuardar }) {
+  let ed = null; let caja = null;
+  const estado = h('p', { class: 'hint rev-estado', 'aria-live': 'polite' });
+  const crear = () => {
+    ed = editorRevision({ tipo, x, meds, catMed });
+    const b = h('button', { type: 'button', class: 'btn btn-peq' }, 'Guardar cambios');
+    b.addEventListener('click', async () => { b.disabled = true; const out = await ed.guardar(); b.disabled = false; if (out) { Object.assign(x, out); estado.textContent = 'Cambios guardados. Ya puedes aprobar.'; alGuardar?.(x); } });
+    caja = h('div', { class: 'rev-panel' }, h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, 'Si cargó otro medicamento de FERSUAZ, cámbialo aquí en vez de rechazar.'), ed.el, h('div', { class: 'acciones' }, b), estado);
+    return caja;
+  };
+  return {
+    panel: { nodo: () => caja ?? crear(), devolver: () => {} },
+    /** Antes de aprobar: guarda lo que cambió y verifica que no falte nada. */
+    async listo() {
+      if (!ed) return faltaDe(x).length ? (alert(`Antes de aprobar, pon ${textoFalta(faltaDe(x).map((f) => ({ medicamentos: 'los medicamentos', médico: 'el médico', establecimiento: 'el establecimiento' }[f])))}.`), false) : true;
+      const f = ed.falta();
+      if (f.length) { estado.textContent = `Antes de aprobar, pon ${textoFalta(f)}.`; return false; }
+      if (ed.cambiado() || faltaDe(x).length) { const out = await ed.guardar(); if (!out) return false; Object.assign(x, out); alGuardar?.(x); }
+      return true;
+    },
+  };
 }
 /** Corregir un voucher rechazado: la foto a la izquierda y fecha, medicamentos y médico a la derecha. */
 async function corregirVoucher(v) {
@@ -1343,7 +1438,7 @@ V.receta = async () => {
         const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = ko; fr.readAsDataURL(file); });
         adjunto = { nombre: file.name, tipo: file.type, base64: b64 };
       }
-      return api('POST', '/api/recetas', { operativoId: form.operativoId.value, medicoId, items: ed.valores(), adjunto, paciente: pac.valor() });
+      return api('POST', '/api/recetas', { operativoId: form.operativoId.value, medicoId: medicoId || undefined, items: ed.valores().filter((l) => l.medicamentoId), adjunto, paciente: pac.valor() });
     });
     if (r) {
       estado(form.querySelector('.aviso'), 'ok', r.paciente?.nuevo === false ? `Receta guardada y sumada a ${r.paciente.nombre}.` : 'Receta guardada.');
@@ -1360,23 +1455,25 @@ V.receta = async () => {
   const catMed = { items: meds.items.filter((m) => m.estado !== 'inactivo'), especialidades: meds.especialidades ?? [] };
   const opElegido = () => recientes.find((o) => o.id === selOp.querySelector('select').value) ?? {};
   const extrasReceta = () => {
-    const med = selectorMedico(catMed, { requerido: true, ubicacion: () => ({ operativoId: opElegido().id }), preferir: opElegido });
+    const med = selectorMedico(catMed, { ubicacion: () => ({ operativoId: opElegido().id }), preferir: opElegido });
+    const est = selectorEstablecimiento({ preferir: opElegido });
+    enlazarMedicoEst(med, est, catMed);
     const tel = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'off', placeholder: '809-000-0000', 'aria-label': 'Teléfono del paciente' });
     const nom = h('input', { autocomplete: 'off', placeholder: 'Nombre del paciente', 'aria-label': 'Nombre del paciente' });
     const nota = h('small', { class: 'hint pac-nota' });
     const lNom = h('label', {}, h('span', {}, 'Nombre del paciente'), nom);
-    const nodos = h('div', { class: 'cm-extras' }, ...med.nodos, h('label', {}, h('span', {}, 'Teléfono del paciente'), tel), lNom, nota);
+    const nodos = h('div', { class: 'cm-extras' }, ...med.nodos, ...est.nodos, h('label', {}, h('span', {}, 'Teléfono del paciente'), tel), lNom, nota);
     const pac = buscadorPaciente(tel, nom, nota);
     return {
       nodos,
-      valores: () => ({ medico: med, paciente: pac.valor() }),
+      valores: () => ({ medico: med, paciente: pac.valor(), establecimientoId: est.valor() }),
       valido: () => med.valido() ?? (pac.valor().id ? null : String(tel.value).replace(/\D/g, '').length < 10 ? 'Escribe el teléfono del paciente o elige un paciente ya registrado por su nombre.' : !pac.conocido() && nom.value.trim().length < 3 ? 'Escribe el nombre del paciente.' : null),
     };
   };
   const cmR = cargaMasiva({
-    nombre: 'receta', meds: await medicamentos(), conPrecio: false, etiquetaCant: 'Cantidad indicada', extras: extrasReceta,
+    nombre: 'receta', meds: await medicamentos(), conPrecio: false, etiquetaCant: 'Cantidad indicada', extras: extrasReceta, medsOpcional: true,
     arriba: h('div', {}, h('div', { class: 'form-fila' }, selOp), h('p', { class: 'hint' }, '¿El médico no está en la lista? Elige "No está en la lista" y escribe su nombre, apellido y especialidad. Queda guardado para la próxima vez.')),
-    enviar: async ({ items, foto, huella, dhash, extras }) => api('POST', '/api/recetas', { operativoId: selOp.querySelector('select').value, medicoId: await extras.medico.valor(), paciente: extras.paciente, items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
+    enviar: async ({ items, foto, huella, dhash, extras }) => api('POST', '/api/recetas', { operativoId: selOp.querySelector('select').value, medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined, paciente: extras.paciente, items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
   return vistaS('receta', ['fotos', 'una'], 'Cargar recetas', 'Sube todas las fotos de las prescripciones de una vez, o regístralas una por una. Cada receta lleva su médico, su paciente y los medicamentos de FERSUAZ que se recetaron.',
     S('fotos', 'Varias por foto', cmR.el), S('una', 'Una por una', alertas, form));
@@ -1472,10 +1569,17 @@ V.revisarRecetas = async () => {
     if (m == null || m === false) return null;
     try { await api('POST', `/api/recetas/${r.id}/${aprobar ? 'aprobar' : 'rechazar'}`, { motivo: m }); cambios = true; return aprobar ? 'Aprobada' : 'Rechazada'; } catch (e) { alert(e.message); return null; }
   }
-  const etiquetas = (r) => ({ titulo: 'Lo que cargó', lineas: r.items.length ? r.items.map((i) => ({ texto: i.medicamento, extra: cantLinea(i) })) : [{ texto: 'Sin medicamentos', extra: 'Agrégalos antes de aprobar' }],
-    notas: [`Médico: ${r.medico}${r.especialidad ? `, ${r.especialidad}` : ''}`, `Fecha: ${fecha(r.fecha)}`, r.paciente ? `Paciente: ${r.paciente.nombre}` : 'Sin paciente', `Cargada por ${r.cargadoPorNombre}${r.cargadoPorRol ? ` (${r.cargadoPorRol})` : ''}`] });
-  const abrir = (r) => verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => ({ clave: x.adjunto.clave, nombre: `${x.cargadoPorNombre} · ${x.lugar ?? x.municipio}`, detalle: `${x.municipio}, ${x.provincia} · ${meds(x)}`,
-    etiquetas: () => etiquetas(x), acciones: [{ texto: 'Aprobar', clase: 'ok', accion: () => decidir(x, true) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }] })), { onClose: () => { if (cambios) router(); } });
+  const etiquetas = (r) => ({ titulo: 'Datos de la receta', lineas: r.items.length ? r.items.map((i) => ({ texto: i.medicamento, extra: cantLinea(i) })) : [{ texto: 'Sin medicamentos', extra: 'Agrégalos antes de aprobar' }],
+    notas: [r.medico ? `Médico: ${r.medico}${r.especialidad ? `, ${r.especialidad}` : ''}` : 'Sin médico', r.lugar ? `Establecimiento: ${r.lugar}` : 'Sin establecimiento', `Fecha: ${fecha(r.fecha)}`, r.paciente ? `Paciente: ${r.paciente.nombre}` : 'Sin paciente', `Cargada por ${r.cargadoPorNombre}${r.cargadoPorRol ? ` (${r.cargadoPorRol})` : ''}`] });
+  // En la foto: los datos se corrigen al lado (medicamento, médico, establecimiento) y se aprueba sin cerrar.
+  const abrir = async (r) => {
+    const [ms, cm] = await Promise.all([medicamentos(), catalogoMedicos()]);
+    verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => {
+      const pr = panelRevision({ tipo: 'recetas', x, meds: ms, catMed: cm, alGuardar: (y) => { cambios = true; y.medico = cm.items.find((m) => m.id === y.medicoId)?.nombre ?? y.medico; } });
+      return { clave: x.adjunto.clave, nombre: `${x.cargadoPorNombre} · ${x.lugar ?? x.municipio}`, detalle: `${x.municipio}, ${x.provincia} · ${meds(x)}`, panel: pr.panel,
+        etiquetas: () => etiquetas(x), acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }] };
+    }), { onClose: () => { if (cambios) router(); } });
+  };
   const sel = new Set();
   const elegidos = () => vistos.filter((r) => sel.has(r.id));
   const marcaTodos = h('input', { type: 'checkbox', 'aria-label': 'Seleccionar todas las recetas que se ven con los filtros' });
@@ -1518,11 +1622,11 @@ V.revisarRecetas = async () => {
     { t: 'Fecha', v: (r) => fecha(r.fecha) },
     { t: 'Médico', v: (r) => [r.medico, sub(r.especialidad)] },
     { t: 'Lugar', v: (r) => [r.lugar ?? r.municipio, sub(`${r.municipio}, ${r.provincia}`)] },
-    { t: 'Medicamentos', v: (r) => [r.items.length ? meds(r) : h('span', { class: 'chip pendiente' }, 'Sin medicamentos'),
-      h('button', { class: 'btn-enlace btn-completar', type: 'button', onclick: async () => { if (await completarMeds({ titulo: `Medicamentos de la receta del ${fecha(r.fecha)}`, ruta: `/api/recetas/${r.id}/completar`, conPrecio: false, items: r.items, foto: r.adjunto?.clave })) { aviso('Listo: medicamentos guardados.', 'ok'); router(); } } }, r.items.length ? 'Corregir' : 'Agregar medicamentos')] },
-    { t: '', clase: 'td-acciones', v: (r) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', disabled: !r.items.length, title: r.items.length ? null : 'Agrega los medicamentos antes de aprobar', onclick: async () => { if (await decidir(r, true)) router(); } }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await decidir(r, false)) router(); } }, 'Rechazar')) },
+    { t: 'Medicamentos', v: (r) => [r.items.length ? meds(r) : null, faltaDe(r).length ? h('span', { class: 'chip pendiente falta-chip' }, `Falta: ${faltaDe(r).join(', ')}`) : null,
+      h('button', { class: 'btn-enlace btn-completar', type: 'button', onclick: async () => { if (await corregirRevision({ tipo: 'recetas', x: r, foto: r.adjunto?.clave })) router(); } }, 'Corregir datos')] },
+    { t: '', clase: 'td-acciones', v: (r) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', disabled: faltaDe(r).length > 0, title: faltaDe(r).length ? `Antes de aprobar, pon: ${faltaDe(r).join(', ')} (Corregir datos)` : null, onclick: async () => { if (await decidir(r, true)) router(); } }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await decidir(r, false)) router(); } }, 'Rechazar')) },
   ];
-  return vista('Recetas por revisar', 'Todas las pendientes: de promotoras y de médicos. Solo las aprobadas cuentan en metas y reportes. En la foto puedes comparar lo cargado y aprobar o rechazar sin cerrarla.',
+  return vista('Recetas por revisar', 'Todas las pendientes: de promotoras y de médicos. Solo las aprobadas cuentan en metas y reportes. En la foto puedes comparar lo cargado, corregir el medicamento, el médico o el establecimiento, y aprobar o rechazar sin cerrarla.',
     listaFiltrada('revisarRecetas', filas, campos, (vs, activos) => { vistos = vs; for (const id of [...sel]) if (!vs.some((r) => r.id === id)) sel.delete(id); pintarLote(); return h('div', {}, loteCaja, tabla(cols, vs, activos ? ['Ninguna receta pendiente con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay recetas pendientes', 'Cuando una promotora o un médico cargue una, aparecerá aquí.'], { porPagina: 25 })); }));
 };
 
@@ -1604,13 +1708,20 @@ V.revisar = async () => {
       cambios = true; return aprobar ? 'Aprobado' : r.corregible ? 'Rechazado: lo puede corregir' : 'Rechazado';
     } catch (e) { alert(e.message); return null; }
   }
-  const etiquetasDe = (v) => ({ titulo: 'Lo que cargó', lineas: v.items.length ? v.items.map((i) => ({ texto: `${i.medicamento}${i.presentacion ? `, ${i.presentacion}` : ''}`, extra: `${cantLinea(i)} × ${RD(i.precio ?? (i.monto / (i.cantidad || 1)))} = ${RD(i.monto)}` })) : [{ texto: 'Sin medicamentos', extra: 'Agrégalos antes de aprobar' }],
-    notas: [`Fecha del voucher: ${fecha(v.fecha)}`, v.medico ? `Médico: ${v.medico}` : 'Sin médico', v.cargadoPor ? `Cargado por ${v.cargadoPor}` : null].filter(Boolean), total: `Total ${RD(v.total)}` });
-  const abrirFoto = (v) => verAdjunto(v.foto.clave, vistos.filter((x) => x.foto).map((x) => ({
-    clave: x.foto.clave, nombre: `${x.dependiente} · ${x.farmacia ?? ''}`, detalle: `${x.municipio ? `${x.municipio}, ${x.provincia} · ` : ''}${medsDe(x)} · ${RD(x.total)}`,
-    etiquetas: () => etiquetasDe(x),
-    acciones: [{ texto: 'Aprobar', clase: 'ok', accion: () => decidir(x, true) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }],
-  })), { onClose: () => { if (cambios) router(); } });
+  const etiquetasDe = (v) => ({ titulo: 'Datos del voucher', lineas: v.items.length ? v.items.map((i) => ({ texto: `${i.medicamento}${i.presentacion ? `, ${i.presentacion}` : ''}`, extra: `${cantLinea(i)} × ${RD(i.precio ?? (i.monto / (i.cantidad || 1)))} = ${RD(i.monto)}` })) : [{ texto: 'Sin medicamentos', extra: 'Agrégalos antes de aprobar' }],
+    notas: [`Fecha del voucher: ${fecha(v.fecha)}`, v.medico ? `Médico: ${v.medico}` : 'Sin médico', v.establecimiento ? `Establecimiento: ${v.establecimiento}` : 'Sin establecimiento', v.cargadoPor ? `Cargado por ${v.cargadoPor}` : null].filter(Boolean), total: `Total ${RD(v.total)}` });
+  // En la foto: los datos se corrigen al lado (medicamento, médico, establecimiento) y se aprueba sin cerrar.
+  const abrirFoto = async (v) => {
+    const [ms, cm] = await Promise.all([medicamentos(), catalogoMedicos()]);
+    verAdjunto(v.foto.clave, vistos.filter((x) => x.foto).map((x) => {
+      const pr = panelRevision({ tipo: 'vouchers', x, meds: ms, catMed: cm, alGuardar: () => { cambios = true; } });
+      return {
+        clave: x.foto.clave, nombre: `${x.dependiente} · ${x.farmacia ?? ''}`, detalle: () => `${x.municipio ? `${x.municipio}, ${x.provincia} · ` : ''}${medsDe(x)} · ${RD(x.total)}`, panel: pr.panel,
+        etiquetas: () => etiquetasDe(x),
+        acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }],
+      };
+    }), { onClose: () => { if (cambios) router(); } });
+  };
   const campos = [
     { id: 'q', etiqueta: 'Buscar', tipo: 'buscar', placeholder: 'Dependiente, farmacia, medicamento, médico…', valor: (v) => [v.dependiente, v.farmacia, medsDe(v), v.medico, v.cargadoPor, v.referencia].join(' ') },
     { id: 'prov', etiqueta: 'Provincia', tipo: 'opciones', opciones: unicos(items.map((v) => v.provincia)), valor: (v) => v.provincia },
@@ -1660,12 +1771,12 @@ V.revisar = async () => {
     { t: marcaTodos, etiqueta: 'Seleccionar este voucher', clase: 'td-sel', v: (v) => { const c = h('input', { type: 'checkbox', 'data-sel-voucher': v.id, 'aria-label': `Seleccionar voucher de ${v.dependiente} del ${fecha(v.fecha)} por ${RD(v.total)}` }); c.checked = sel.has(v.id); c.addEventListener('change', () => { if (c.checked) sel.add(v.id); else sel.delete(v.id); c.closest('tr')?.classList.toggle('fila-sel', c.checked); pintarLote(); }); queueMicrotask(() => c.closest('tr')?.classList.toggle('fila-sel', c.checked)); return h('span', { class: 'celda-sel' }, c); } },
     { t: 'Dependiente', v: (v) => [v.dependiente, sub(v.farmacia ?? ''), v.municipio ? sub(`${v.municipio}, ${v.provincia}`) : null] },
     { t: 'Foto', v: (v) => (v.foto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => abrirFoto(v) }, 'Ver foto') : v.referencia ?? '') }, { t: 'Fecha', v: (v) => fecha(v.fecha) },
-    { t: 'Medicamentos', v: (v) => [v.items.length ? medsDe(v) : h('span', { class: 'chip pendiente' }, 'Sin medicamentos'), v.medico ? sub(v.medico) : null,
-      h('button', { class: 'btn-enlace btn-completar', type: 'button', onclick: async () => { if (await completarMeds({ titulo: `Medicamentos del voucher del ${fecha(v.fecha)}`, ruta: `/api/vouchers/${v.id}/completar`, conPrecio: true, items: v.items, foto: v.foto?.clave })) { aviso('Listo: medicamentos guardados.', 'ok'); router(); } } }, v.items.length ? 'Corregir' : 'Agregar medicamentos')] }, { t: 'Total', num: true, v: (v) => RD(v.total) },
-    { t: '', clase: 'td-acciones', v: (v) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', disabled: !v.items.length, title: v.items.length ? null : 'Agrega los medicamentos antes de aprobar', onclick: async () => { if (await decidir(v, true)) router(); } }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await decidir(v, false)) router(); } }, 'Rechazar')) },
+    { t: 'Medicamentos', v: (v) => [v.items.length ? medsDe(v) : null, v.medico ? sub(v.medico) : null, v.establecimiento ? sub(v.establecimiento) : null, faltaDe(v).length ? h('span', { class: 'chip pendiente falta-chip' }, `Falta: ${faltaDe(v).join(', ')}`) : null,
+      h('button', { class: 'btn-enlace btn-completar', type: 'button', onclick: async () => { if (await corregirRevision({ tipo: 'vouchers', x: v, foto: v.foto?.clave })) router(); } }, 'Corregir datos')] }, { t: 'Total', num: true, v: (v) => RD(v.total) },
+    { t: '', clase: 'td-acciones', v: (v) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', disabled: faltaDe(v).length > 0, title: faltaDe(v).length ? `Antes de aprobar, pon: ${faltaDe(v).join(', ')} (Corregir datos)` : null, onclick: async () => { if (await decidir(v, true)) router(); } }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await decidir(v, false)) router(); } }, 'Rechazar')) },
   ];
 
-  return vista('Vouchers por revisar', 'Todos los pendientes, de cualquier dependiente, provincia o municipio. Solo los aprobados cuentan para la comisión. En la foto puedes comparar lo cargado y aprobar o rechazar sin cerrarla.',
+  return vista('Vouchers por revisar', 'Todos los pendientes, de cualquier dependiente, provincia o municipio. Solo los aprobados cuentan para la comisión. En la foto puedes comparar lo cargado, corregir el medicamento, el médico o el establecimiento, y aprobar o rechazar sin cerrarla.',
     listaFiltrada('revisar', filas, campos, (vs, activos) => { vistos = vs; for (const id of [...sel]) if (!vs.some((v) => v.id === id)) sel.delete(id); pintarLote(); return h('div', {}, loteCaja, tabla(cols, vs, activos ? ['Ningún voucher pendiente con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay vouchers pendientes', 'Cuando un dependiente cargue uno, aparecerá aquí.'], { porPagina: 25 })); }, (vs) => `Total ${RD(vs.reduce((n, v) => n + v.total, 0))}`));
 };
 V.comisiones = async () => {

@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
+import { completarRevision } from './ayuda/revision.js';
 import { precioPorUnidad, cajasEquivalentes, conMargen } from '../src/calculos.js';
 
 test('precio por unidad, cajas equivalentes y margen de farmacia', () => {
@@ -54,6 +55,7 @@ test('medicamento por caja o por unidad; la dependiente puede enviar el voucher 
     assert.equal((await call('POST', `/api/vouchers/${sola.body.item.id}/completar`, { items: [{ medicamentoId: jar.id, cantidad: 2, precio: 250 }] }, td)).status, 403);
     const comp = await call('POST', `/api/vouchers/${sola.body.item.id}/completar`, { items: [{ medicamentoId: jar.id, cantidad: 2, precio: 250 }] }, tg);
     assert.equal(comp.status, 200, JSON.stringify(comp.body)); assert.equal(comp.body.item.total, 500);
+    await completarRevision(data, call, tg, 'vouchers', sola.body.item.id);
     assert.equal((await call('POST', `/api/vouchers/${sola.body.item.id}/aprobar`, {}, tg)).status, 200);
   } finally { server.close(); }
 });

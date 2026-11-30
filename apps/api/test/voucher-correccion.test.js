@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
+import { completarRevision } from './ayuda/revision.js';
 
 test('voucher rechazado para corregir: la dependiente lo corrige en el mes; si no, se elimina al cambiar de mes', async () => {
   const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
@@ -30,6 +31,7 @@ test('voucher rechazado para corregir: la dependiente lo corrige en el mes; si n
     const r1 = await call('POST', `/api/vouchers/${v1.id}/rechazar`, { motivo: 'La fecha no pertenece al mes', corregible: true }, tg);
     assert.equal(r1.body.item.corregible, true);
     await call('POST', `/api/vouchers/${v2.id}/rechazar`, { motivo: 'El medicamento no coincide con la prescripción', corregible: true }, tg);
+    await completarRevision(data, call, tg, 'vouchers', v3.id);
     const ap = await call('POST', `/api/vouchers/${v3.id}/aprobar`, { motivo: 'Todo coincide' }, tg);
     assert.equal(ap.body.item.nota, 'Todo coincide');
     // Corregir: solo quien lo cargó; vuelve a pendiente con lo nuevo

@@ -7,6 +7,7 @@ import { MemoryFiles } from '../src/files.js';
 import { createApp } from '../src/server.js';
 import { hashPassword } from '../src/security.js';
 import { periodoDe, rangoDe, esFechaISO } from '../src/periodos.js';
+import { completarRevision } from './ayuda/revision.js';
 
 const SECRET = 'test-secret-0123456789abcdef0123456789';
 // "Hoy" fijo: 20-11-2026 a mediodía en Santo Domingo.
@@ -107,6 +108,9 @@ test('vouchers: carga, duplicado, fecha futura, permisos y aprobación', async (
     // revisar
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.dep)).status, 403);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/rechazar`, {}, t.supervisor)).status, 422);
+    const sinDatos = await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor);
+    assert.equal(sinDatos.status, 409, 'sin médico ni establecimiento no se aprueba'); assert.match(sinDatos.body.error, /médico y el establecimiento/);
+    await completarRevision(setup.data, call, t.supervisor, 'vouchers', v.body.item.id);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor)).status, 200);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor)).status, 409);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/anular`, {}, t.dep)).status, 409);
@@ -135,7 +139,7 @@ test('PDF: 100 vouchers de Tio-Dex a RD$500 al 10 % = RD$5,000; cierre inmutable
     }
     // cierre bloqueado mientras haya pendientes
     assert.equal((await call('POST', '/api/comisiones/cierres', { dependienteId: (await call('GET', '/api/auth/me', null, t.dep)).body.user.id, periodo: '2026-11-Q1' }, t.finanzas)).status, 409);
-    for (const id of ids) await call('POST', `/api/vouchers/${id}/aprobar`, {}, t.supervisor);
+    for (const id of ids) { await completarRevision(setup.data, call, t.supervisor, 'vouchers', id); await call('POST', `/api/vouchers/${id}/aprobar`, {}, t.supervisor); }
     const r = await call('GET', '/api/comisiones/resumen?periodo=2026-11-Q1', null, t.dep);
     assert.equal(r.body.ventasAprobadas, 50000); assert.equal(r.body.comision, 5000); assert.equal(r.body.vouchers.aprobados, 100);
 
@@ -200,6 +204,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     // Solo las recetas aprobadas cuentan: la gerencia aprueba la primera
     assert.equal(r1.body.receta.estado, 'pendiente');
     assert.equal((await call('POST', `/api/recetas/${r1.body.receta.id}/aprobar`, {}, t.promo)).status, 403);
+    await completarRevision(setup.data, call, t.gerente, 'recetas', r1.body.receta.id);
     assert.equal((await call('POST', `/api/recetas/${r1.body.receta.id}/aprobar`, {}, t.gerente)).status, 200);
     // 18/25 = 72 % → sin alerta; +1 = 19/25 = 76 % → alerta
     let al = (await call('GET', '/api/alertas', null, t.promo)).body;
@@ -235,6 +240,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     // reportes: solo aprobadas (la segunda aún está pendiente) → aprobar en lote
     assert.equal((await call('GET', '/api/reportes/recetas?mes=2026-11&agrupar=medicamento', null, t.gerente)).body.totalRecetas, 1);
     assert.equal((await call('POST', '/api/recetas/decidir', { ids: [r2.body.receta.id], aprobar: false }, t.gerente)).status, 422, 'rechazar pide motivo');
+    await completarRevision(setup.data, call, t.gerente, 'recetas', r2.body.receta.id);
     assert.equal((await call('POST', '/api/recetas/decidir', { ids: [r2.body.receta.id, r1.body.receta.id], aprobar: true }, t.gerente)).body.hechos, 1, 'la ya aprobada no se repite');
     const rep2 = (await call('GET', '/api/reportes/recetas?mes=2026-11&agrupar=medicamento', null, t.gerente)).body;
     assert.equal(rep2.totalRecetas, 2);

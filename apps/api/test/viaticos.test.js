@@ -520,7 +520,10 @@ test('representante: corregir sus datos, darlo de baja (libera su zona y sus dí
     assert.equal(mal.status, 422); assert.ok(mal.body.fields.nombre && mal.body.fields.telefono);
     // Un día pasado con jornada se conserva; uno futuro sin jornada se anula
     await planificar(jornada('2026-11-10', 30), t.rep);
-    await call('POST', '/api/cronogramas', { representanteId: id.rep, fechas: ['2026-11-27'], lugares: [{ refTipo: 'establecimiento', refId: setup.est.id }] }, t.admin);
+    // El día futuro se calcula desde hoy: la baja usa la fecha real.
+    const futuro = new Date(Date.now() + 3 * 864e5 - 4 * 3600e3).toISOString().slice(0, 10);
+    const cf = await call('POST', '/api/cronogramas', { representanteId: id.rep, fechas: [futuro], lugares: [{ refTipo: 'establecimiento', refId: setup.est.id }] }, t.admin);
+    assert.ok(cf.status < 300, JSON.stringify(cf.body));
     // Contraseña inicial global: solo la administración; se guarda cifrada y no se puede volver a ver
     assert.equal((await call('POST', '/api/representantes/clave-inicial', { clave: 'Fersuaz1234567' }, t.gerente)).status, 403);
     assert.equal((await call('POST', '/api/representantes/clave-inicial', { clave: 'corta' }, t.admin)).status, 422);

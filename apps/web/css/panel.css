@@ -1170,3 +1170,22 @@ span.lugar-mini.vacia { display: inline-block; }
 .cal-muestra.elegido { background: #003463; border-color: #003463; }
 @media (max-width: 900px) { .noches-grid { grid-template-columns: 1fr; } }
 @media (max-width: 420px) { .cal { gap: .25rem; } .cal-dia { min-height: 42px; } .cal-marca { font-size: .6rem; } }
+
+/* Revisión: corregir medicamento, médico y establecimiento antes de aprobar (cuadro y panel junto a la foto) */
+.rev-editor { display: grid; gap: .75rem; }
+.rev-datos { display: grid; gap: .75rem; }
+.rev-datos label, .est-elegir { display: grid; gap: .25rem; font-size: .85rem; color: #52677A; }
+.rev-datos select, .rev-datos input, .rev-panel .cv-linea input, .rev-panel .cv-linea select,
+.rev-editor .cv-linea input, .rev-editor .cv-linea select { font: inherit; font-size: .95rem; color: #0F2A44; background: #fff; border: 1px solid #C7D6E3; border-radius: 10px; padding: .55rem .7rem; width: 100%; min-height: 44px; min-width: 0; }
+.rev-datos select:focus-visible, .rev-datos input:focus-visible, .rev-editor .cv-linea input:focus-visible, .rev-editor .cv-linea select:focus-visible { border-color: #246C8E; outline: none; box-shadow: 0 0 0 3px rgba(36, 108, 142, .25); }
+.rev-sub { font-family: Poppins, sans-serif; font-weight: 600; font-size: .95rem; color: #003463; margin: .25rem 0 0; }
+.rev-pie { justify-content: space-between; margin: 0; }
+.rev-panel h2 { font-family: Poppins, sans-serif; font-weight: 600; font-size: 1.1rem; color: #003463; margin: 0 0 .25rem; }
+.rev-panel > .acciones { margin-top: .75rem; }
+.rev-estado { margin: .5rem 0 0; }
+.visor-panel .rev-editor .cv-linea { grid-template-columns: 1fr 1fr; }
+.visor-panel .rev-editor .cv-linea > label:first-child { grid-column: 1 / -1; }
+.cm-extras .est-elegir select { font-size: 1rem; }
+.falta-chip { display: inline-block; margin-top: .3rem; }
+/* En el celular, con el panel de revisión abierto, los datos editables reemplazan la etiqueta encima de la foto. */
+@media (max-width: 900px) { .visor.con-panel .visor-etiquetas { display: none; } }
