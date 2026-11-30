@@ -89,13 +89,13 @@ export function createVentas({ data, audit, lector, territorio, hoy }) {
       try { hoja = leerHoja(buf, archivo.nombre); } catch (err) { throw new HttpError(422, err.message, { archivo: err.message }); }
       crudas = filasDePlantilla(hoja); fuente = 'plantilla';
       if (!crudas) {
-        if (!lector?.activo) throw new HttpError(422, 'La hoja no tiene las columnas de la plantilla (Farmacia, Medicamento, Unidades). Usa la plantilla o activa la lectura con inteligencia artificial.', { archivo: 'Columnas no reconocidas.' });
+        if (!lector?.activo) throw new HttpError(422, 'La hoja no tiene las columnas de la plantilla (Farmacia, Medicamento, Unidades). Usa la plantilla de Excel: la lectura con inteligencia artificial está desactivada por ahora.', { archivo: 'Columnas no reconocidas.' });
         const texto = [hoja.columnas.join(' | '), ...hoja.filas.slice(0, 1500).map((f) => hoja.columnas.map((c) => f[c] ?? '').join(' | '))].join('\n');
         ({ filas: crudas, notas } = await lector.leerVentas({ texto, medicamentos: medicamentos.map(nombreMed) }).catch((e) => { throw new HttpError(e.status ?? 502, e.message); }));
         fuente = 'ia';
       }
     } else {
-      if (!lector?.activo) throw new HttpError(503, 'La lectura de PDF y fotos con inteligencia artificial no está configurada. Usa la plantilla de Excel.', { archivo: 'Usa la plantilla de Excel.' });
+      if (!lector?.activo) throw new HttpError(503, 'La lectura de PDF y fotos con inteligencia artificial está desactivada por ahora. Usa la plantilla de Excel.', { archivo: 'Usa la plantilla de Excel.' });
       ({ filas: crudas, notas } = await lector.leerVentas({ tipo, base64: archivo.base64, medicamentos: medicamentos.map(nombreMed), farmacias: farmacias.slice(0, 300).map((f) => `${f.nombre} (${f.municipio})`) }).catch((e) => { throw new HttpError(e.status ?? 502, e.message); }));
       fuente = 'ia';
     }

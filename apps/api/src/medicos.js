@@ -289,13 +289,13 @@ export function createMedicos({ data, audit, lector, users }) {
       try { hoja = leerHoja(buf, archivo.nombre); } catch (err) { invalido({ archivo: err.message }); }
       crudas = deHoja(hoja);
       if (!crudas) {
-        if (!lector?.activo) invalido({ archivo: 'La hoja no tiene la columna "Nombre". Usa la plantilla, o activa la lectura con inteligencia artificial.' });
+        if (!lector?.activo) invalido({ archivo: 'La hoja no tiene la columna "Nombre". Usa la plantilla de Excel: la lectura con inteligencia artificial está desactivada por ahora.' });
         const texto = [hoja.columnas.join(' | '), ...hoja.filas.slice(0, 1500).map((f) => hoja.columnas.map((c) => f[c] ?? '').join(' | '))].join('\n');
         ({ filas: crudas, notas } = await lector.leerMedicos({ texto, establecimientos: nombresEst }).catch((er) => { throw new HttpError(er.status ?? 502, er.message); }));
         fuente = 'ia';
       }
     } else {
-      if (!lector?.activo) throw new HttpError(503, 'La lectura de PDF y fotos con inteligencia artificial no está configurada. Usa la plantilla de Excel.', { archivo: 'Usa la plantilla de Excel.' });
+      if (!lector?.activo) throw new HttpError(503, 'La lectura de PDF y fotos con inteligencia artificial está desactivada por ahora. Usa la plantilla de Excel.', { archivo: 'Usa la plantilla de Excel.' });
       ({ filas: crudas, notas } = await lector.leerMedicos({ tipo, base64: archivo.base64, establecimientos: nombresEst }).catch((er) => { throw new HttpError(er.status ?? 502, er.message); }));
       fuente = 'ia';
     }

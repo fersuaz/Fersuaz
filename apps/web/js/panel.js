@@ -1938,7 +1938,7 @@ V.inventario = async () => {
   const fv = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Cargar lo que se vendió a cada farmacia'),
     h('p', { class: 'hint' }, ia
       ? 'Sube la plantilla de Excel, o la factura o el reporte en PDF, Excel o foto: la plataforma lo lee con inteligencia artificial. Antes de guardar verás cada línea para revisarla. Al guardar, el inventario de cada farmacia sube con las unidades vendidas.'
-      : 'Sube la plantilla de Excel con las ventas. Antes de guardar verás cada línea para revisarla. Al guardar, el inventario de cada farmacia sube con las unidades vendidas. La lectura de facturas en PDF o fotos se activa cuando la clave de inteligencia artificial esté configurada en el servidor.'),
+      : 'Sube la plantilla de Excel con las ventas. Antes de guardar verás cada línea para revisarla. Al guardar, el inventario de cada farmacia sube con las unidades vendidas. La lectura de facturas en PDF o fotos con inteligencia artificial está desactivada por ahora.'),
     h('div', { class: 'form-fila' }, campo('archivoVentas', 'Archivo', { type: 'file', accept: ia ? '.xlsx,.csv,application/pdf,image/jpeg,image/png,image/webp' : '.xlsx,.csv' }, ia ? '(Excel, CSV, PDF o foto; hasta 6 MB)' : '(Excel o CSV; hasta 6 MB)')),
     h('div', { class: 'acciones' }, bLeer, h('a', { class: 'btn-sec', href: 'assets/plantillas/ventas.xlsx', download: 'plantilla-ventas-fersuaz.xlsx' }, 'Descargar plantilla')), vistaPrevia);
   fv.addEventListener('submit', async (e) => {
@@ -3094,7 +3094,7 @@ function formDocumentoMedicos(ests, mds) {
   const b = h('button', { class: 'btn-sec', type: 'submit' }, 'Leer documento');
   const salida = h('div', { 'aria-live': 'polite' });
   const f = h('form', { class: 'tarjeta importador', novalidate: true }, h('h2', {}, 'Cargar un documento de médicos'),
-    h('p', { class: 'hint' }, 'Sube la plantilla de Excel llena', mds.iaActiva ? ', o un PDF, una foto o cualquier lista: la inteligencia artificial la lee' : ' (la lectura de PDF y fotos con inteligencia artificial se activa cuando el servidor tenga saldo de Anthropic)', '. Revisas antes de guardar. ', h('a', { href: 'assets/plantillas/medicos.xlsx', download: true }, 'Descargar plantilla')),
+    h('p', { class: 'hint' }, 'Sube la plantilla de Excel llena', mds.iaActiva ? ', o un PDF, una foto o cualquier lista: la inteligencia artificial la lee' : ' (la lectura de PDF y fotos con inteligencia artificial está desactivada por ahora)', '. Revisas antes de guardar. ', h('a', { href: 'assets/plantillas/medicos.xlsx', download: true }, 'Descargar plantilla')),
     archivo, h('div', { class: 'acciones' }, b), salida);
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); salida.replaceChildren();
