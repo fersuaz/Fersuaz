@@ -29,6 +29,7 @@ import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico } from './medicos.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
+import { createKpis } from './kpis.js';
 import { createSugerencias } from './sugerencias.js';
 import { signSession, verifySession } from './security.js';
 import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
@@ -177,6 +178,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const ventas = createVentas({ data, audit: (e) => store.addAudit(e), lector: lectorIA, territorio: t, hoy: () => hoyRD(now ? now() : new Date()) });
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
   const movimiento = createMovimiento({ data, users: store });
+  const kpis = createKpis({ data, users: store });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -393,6 +395,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/catalogo/medicos', async ({ me, body }) => { const r = await medicos.registrar(me, body ?? {}); return [r.accion === 'creado' ? 201 : 200, r]; });
   ruta('POST', /^\/api\/catalogo\/medicos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await medicos.editar(me, p[1], body ?? {}) }));
   ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
+  ruta('GET', '/api/reportes/kpis', async ({ me, q }) => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined]))));
   ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));
   ruta('GET', '/api/metas', async ({ me }) => ({ item: await metas.verConfig(me) }));
   ruta('POST', '/api/metas/posicion', async ({ me, body }) => ({ item: await metas.guardarPosicion(me, body ?? {}) }));

@@ -1136,6 +1136,70 @@ function rankingOrdenable(clave, lista, opciones, pintar) {
   return h('div', {}, lista.length > 1 ? barra : null, caja);
 }
 
+// KPI por lugar, médico y quién cargó: qué medicamentos, cuántos y de dónde salen (solo aprobados).
+V.kpis = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const desde = q.desde || mesActual(); const hasta = q.hasta && q.hasta >= desde ? q.hasta : desde;
+  const FILTROS = [['provincia', 'provincia', 'Provincia'], ['municipio', 'municipio', 'Municipio'], ['establecimientoId', 'establecimiento', 'Establecimiento'], ['medicoId', 'medico', 'Médico'],
+    ['cargadoPorId', 'cargadoPor', 'Quién cargó'], ['farmaciaId', 'farmacia', 'Farmacia'], ['medicamentoId', 'medicamento', 'Medicamento']];
+  const DIM = [['provincia', 'Provincias'], ['municipio', 'Municipios'], ['establecimiento', 'Establecimientos'], ['medico', 'Médicos'], ['cargadoPor', 'Quién cargó'], ['farmacia', 'Farmacias'], ['medicamento', 'Medicamentos']];
+  const ver = DIM.some(([d]) => d === q.ver) ? q.ver : 'provincia';
+  const fuente = ['recetas', 'vouchers'].includes(q.fuente) ? q.fuente : 'todos';
+  const qs = new URLSearchParams({ desde, hasta, fuente, ...Object.fromEntries(FILTROS.filter(([k]) => q[k]).map(([k]) => [k, q[k]])) });
+  const r = await api('GET', `/api/reportes/kpis?${qs}`);
+  const ir = (cambios) => { const n = { ...q, desde, hasta, fuente, ...cambios }; for (const k of Object.keys(n)) if (n[k] == null || n[k] === '') delete n[k]; irA('kpis', n); };
+  // Período y fuente
+  const mDesde = h('input', { type: 'month', id: 'kpi-desde', value: desde, max: mesActual() });
+  const mHasta = h('input', { type: 'month', id: 'kpi-hasta', value: hasta, max: mesActual() });
+  mDesde.addEventListener('change', () => { if (mDesde.value) ir({ desde: mDesde.value, hasta: mHasta.value < mDesde.value ? mDesde.value : mHasta.value }); });
+  mHasta.addEventListener('change', () => { if (mHasta.value) ir({ hasta: mHasta.value < desde ? desde : mHasta.value }); });
+  const periodo = h('div', { class: 'kpi-periodo' },
+    h('div', { class: 'field' }, h('label', { for: 'kpi-desde' }, 'Desde'), mDesde), h('div', { class: 'field' }, h('label', { for: 'kpi-hasta' }, 'Hasta'), mHasta),
+    h('div', { class: 'kpi-fuente' }, h('span', { class: 'kpi-etq' }, 'Contar'), segmentos('Qué contar', [['todos', 'Recetas y vouchers'], ['recetas', 'Solo recetas'], ['vouchers', 'Solo vouchers']], fuente, (x) => ir({ fuente: x }))));
+  // Filtros encadenados: elegir uno no borra los demás; "Quitar filtros" los limpia.
+  const filtros = FILTROS.map(([k, dim, etq]) => {
+    const ops = r.opciones[dim] ?? [];
+    const sel = h('select', { id: `kpi-${k}`, 'data-sin-buscador': ops.length > 12 ? null : '1' }, h('option', { value: '' }, 'Todos'), ...ops.map((o) => h('option', { value: o.id }, o.detalle && dim !== 'municipio' ? `${o.nombre} (${o.detalle})` : o.nombre)));
+    if (q[k] && !ops.some((o) => o.id === q[k])) sel.append(h('option', { value: q[k] }, 'Elegido (sin datos en el período)'));
+    sel.value = q[k] ?? '';
+    sel.addEventListener('change', () => ir({ [k]: sel.value || null, ...(k === 'provincia' ? { municipio: null } : {}) }));
+    return h('div', { class: 'field' }, h('label', { for: `kpi-${k}` }, etq), sel);
+  });
+  const hayFiltro = FILTROS.some(([k]) => q[k]);
+  const caja = h('div', { class: 'tarjeta kpi-filtros' }, periodo, h('div', { class: 'kpi-rejilla-filtros' }, ...filtros),
+    hayFiltro ? h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => ir(Object.fromEntries(FILTROS.map(([k]) => [k, null]))) }, 'Quitar filtros')) : null);
+  // Cifras
+  const t = r.totales;
+  const cifras = h('dl', { class: 'rejilla kpi-cifras' },
+    kpi('Recetas aprobadas', fmtN.format(t.recetas), `${fmtN.format(t.cajasRecetadas)} caja(s) recetada(s)`),
+    kpi('Volumen recetado', RD(t.volumenRecetado), 'A precio del catálogo', { destacada: true }),
+    kpi('Vouchers aprobados', fmtN.format(t.vouchers), `${fmtN.format(t.cajasVendidas)} caja(s) vendida(s)`),
+    kpi('Vendido en farmacias', RD(t.montoVendido), 'Según los vouchers'),
+    kpi('Médicos que prescriben', fmtN.format(t.medicos), `En ${fmtN.format(t.establecimientos)} establecimiento(s)`));
+  // Tabla por dimensión, con barra proporcional al total y "Ver detalle" que filtra y baja un nivel
+  const SIG = { provincia: 'municipio', municipio: 'establecimiento', establecimiento: 'medico', medico: 'medicamento', cargadoPor: 'medicamento', farmacia: 'medicamento', medicamento: 'provincia' };
+  const filtroDe = Object.fromEntries(FILTROS.map(([k, dim]) => [dim, k]));
+  const filas = r.grupos[ver] ?? [];
+  const max = Math.max(1, ...filas.map((x) => x.total));
+  const sub = (x) => (x ? h('small', { class: 'hint', style: 'display:block' }, x) : null);
+  const nombreDim = DIM.find(([d]) => d === ver)[1];
+  const cols = [
+    { t: nombreDim.replace(/s$/, ''), v: (x) => [x.nombre, sub(x.detalle)] },
+    ...(fuente !== 'vouchers' ? [{ t: 'Recetas', num: true, v: (x) => [fmtN.format(x.recetas), sub(`${fmtN.format(x.cajasRecetadas)} caja(s)`)] }, { t: 'Volumen recetado', num: true, v: (x) => RD(x.volumenRecetado) }] : []),
+    ...(fuente !== 'recetas' ? [{ t: 'Vouchers', num: true, v: (x) => [fmtN.format(x.vouchers), sub(`${fmtN.format(x.cajasVendidas)} caja(s)`)] }, { t: 'Vendido', num: true, v: (x) => RD(x.montoVendido) }] : []),
+    { t: 'Total', num: true, v: (x) => h('span', { class: 'kpi-total' }, h('span', {}, RD(x.total)), h('span', { class: 'kpi-barra', 'aria-hidden': 'true' }, h('span', { style: `--w:${Math.max(2, Math.round((x.total / max) * 100))}%` }))) },
+    ...(ver !== 'medicamento' ? [{ t: 'Más movido', v: (x) => x.masMovido ?? '' }] : []),
+    { t: '', v: (x) => (q[filtroDe[ver]] === x.id ? h('small', { class: 'hint' }, 'Filtrado') : h('button', { type: 'button', class: 'btn-enlace', onclick: () => ir({ [filtroDe[ver]]: x.id, ver: SIG[ver] }) }, 'Ver detalle')) },
+  ];
+  const nombreFiltros = FILTROS.filter(([k]) => q[k]).map(([k, dim, etq]) => `${etq}: ${(r.opciones[dim] ?? []).find((o) => o.id === q[k])?.nombre ?? q[k]}`);
+  const periodoTxt = desde === hasta ? nombreMesLargo(desde) : `${nombreMesLargo(desde)} a ${nombreMesLargo(hasta)}`;
+  return vista('KPI por lugar y médico', 'Qué medicamentos, cuántos y de dónde salen: por provincia, municipio, establecimiento, médico, quién cargó y farmacia. Solo cuentan las recetas y los vouchers aprobados, que ya tienen el medicamento, el médico y el establecimiento revisados.',
+    caja, cifras,
+    h('div', { class: 'kpi-ver' }, h('span', { class: 'kpi-etq' }, 'Ver por'), segmentos('Ver por', DIM, ver, (x) => ir({ ver: x }))),
+    nombreFiltros.length ? h('p', { class: 'hint' }, `${periodoTxt}. ${nombreFiltros.join(' · ')}`) : h('p', { class: 'hint' }, `${periodoTxt}. Todo el país.`),
+    tabla(cols, filas, ['Sin datos aprobados en este período', 'Aparecen cuando se aprueban recetas o vouchers. Prueba con otro período o quita filtros.'],
+      { exportar: { nombre: `kpi-${ver}-${desde}${hasta !== desde ? `-${hasta}` : ''}`, titulo: `KPI por ${nombreDim.toLowerCase()} (${periodoTxt})${nombreFiltros.length ? `. ${nombreFiltros.join(', ')}` : ''}` } }));
+};
 V.territorio = async () => {
   const mes = mesDe(); const prov = param('provincia') || '';
   const [r, div] = await Promise.all([api('GET', `/api/reportes/territorio?mes=${mes}${prov ? `&provincia=${encodeURIComponent(prov)}` : ''}`), division()]);
@@ -4778,6 +4842,7 @@ const ICONOS = {
   revisar: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20Z"/><path d="M14 3.5V8h4"/><path d="m9.5 14 2 2 3.5-4"/>',
   comisiones: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
   reportes: '<path d="M5 20V10M10 20V5M15 20v-7M20 20v-4"/>',
+  kpis: '<path d="M4 20h16"/><path d="M7 16v-4M12 16V6M17 16v-7"/><circle cx="12" cy="6" r="1.5"/>',
   misRecetas: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   alertas: '<path d="M12 4 3 19.5h18Z"/><path d="M12 10v4.5M12 17.2v.01"/>',
   perfiles: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M15.5 6.2a3 3 0 0 1 0 5.6M17.5 14.6c1.6.6 2.7 2.1 3 4.4"/>',
@@ -4829,7 +4894,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Ventas y recetas', [['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],
     ...(u.role !== 'finanzas' ? [['', [['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
