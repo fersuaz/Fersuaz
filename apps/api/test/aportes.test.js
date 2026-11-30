@@ -37,12 +37,14 @@ test('anual: lo diferido se paga al cerrar el ciclo si el medicamento llegó a s
   // Ciclo de 4 meses: "a" solo tuvo actividad 2 meses (mínimo 3) → pasa al siguiente ciclo; "b" sí cumple
   const p = (a, b) => evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a, b } });
   const ciclo = liquidarCicloAnual({ periodos: [p(1, 30), p(1, 0), p(0, 10), p(0, 0)], meta: 4 });
-  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 120000]);
-  assert.equal(ciclo.pagable, 40000, 'b: 30,000 + 10,000');
-  assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 80000, meses: 2, minimos: 3 } });
-  // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga todo lo suyo
+  // Una vez por medicamento en el ciclo: a = 40,000 (C1 fijo); b = promedio de sus meses con actividad (30,000 y 10,000) = 20,000
+  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 60000]);
+  assert.equal(ciclo.pagable, 20000, 'b cumplió sus meses mínimos');
+  assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 40000, meses: 2, minimos: 3 } });
+  assert.deepEqual(ciclo.detalle.find((d) => d.medicamentoId === 'b').pctPromedio, 33.33, '(100 + 0 + 33.33 + 0) / 4');
+  // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga lo de este ciclo más lo arrastrado
   const ciclo2 = liquidarCicloAnual({ periodos: [p(1, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4, arrastre: ciclo.pendienteElegibilidad });
-  assert.equal(ciclo2.pagable, 120000);
+  assert.equal(ciclo2.pagable, 80000);
   assert.deepEqual(ciclo2.pendienteElegibilidad, {});
   // Sin logros: no se paga nada
   assert.equal(liquidarCicloAnual({ periodos: [p(0, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4 }).pagable, 0);
@@ -127,7 +129,7 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     assert.deepEqual([d.estado, d.cicloActual.logrados, d.cicloActual.faltan, d.porPagar.length, d.fechaActivacion], ['pendiente_cumplimiento', 1, 1, 0, '2026-10-01']);
     await call('POST', '/api/aportes/anual/cerrar', { mes: '2026-11' }, tok.ger);
     d = (await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.ger)).body.item;
-    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto]), [['ciclo-1', 40000]]);
+    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto]), [['ciclo-1', 20000]], 'una vez por medicamento en el ciclo, no 20,000 por mes');
     assert.equal(d.estado, 'pendiente_pago');
 
     // Mensual: monto fijo y proyección

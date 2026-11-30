@@ -6,7 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
-import { planImportacion, recortarFuente, fechaVieja, modalidades, emparejadorMedicamentos, norm } from '../src/aportes-importar.js';
+import { planImportacion, recortarFuente, fechaVieja, modalidades, emparejadorMedicamentos, norm, configAnualVieja } from '../src/aportes-importar.js';
 
 // Copia de ejemplo con la forma del portal anterior (nombres y montos ficticios).
 const fuenteEjemplo = () => ({
@@ -27,6 +27,7 @@ const fuenteEjemplo = () => ({
     { nombre: 'Dr. Ejemplo Dos', tipoAporte: 'Aporte por Tabla', fechaAceptacion: '2026-05-01', monthlyRecords: { '2026-05': { recetas: 4, montoPagar: 400 } } },
     { nombre: 'Dr. Ejemplo Sin Aporte', especialidad: 'Medicina interna' },
   ],
+  settings: { fz51ContributionCategories: { annual: { categories: [{ id: 'C1', label: 'C1', mode: 'fixed', amount: 40000 }, { id: 'C2', label: 'C2', mode: 'fixed', amount: 26000 }] } }, fz60CategoryMinMonths: { annual: { C1: 2, C2: 1 } } },
   maPayments: [
     { id: 'p1', doctorName: 'Dra. Ejemplo Uno', type: 'Aporte Económico', period: '2026-02', amount: 5000, processedAt: '2026-03-05' },
     { id: 'p2', doctorName: 'Nadie Ejemplo', type: 'Aporte ME', period: '2026-01', amount: 100 },
@@ -46,15 +47,25 @@ test('importar: fechas, modalidades y emparejamiento de medicamentos', () => {
   assert.equal(e('Tableta Ejemplo 500 mg')?.id, 'a');
   assert.equal(e('Jarabe Ejemplo 120 ml')?.id, 'b', 'prefijo único');
   assert.equal(e('Otro'), null);
-  const rep = emparejadorMedicamentos([{ id: '1', nombre: 'Igual' }, { id: '2', nombre: 'Igual' }, { id: '3', nombre: 'Igual' }, { id: '4', nombre: null }]);
-  assert.equal(rep('Igual'), null, 'tres con el mismo nombre: ambiguo, sin error');
+  const rep = emparejadorMedicamentos([{ id: '1', nombre: 'Igual' }, { id: '2', nombre: 'Igual', presentacion: '750 mg, tabletas', codigo: 'X1', precio: 120 }, { id: '3', nombre: 'Igual', activo: false }, { id: '4', nombre: null }]);
+  assert.equal(rep('Igual')?.id, '2', 'mismo nombre repetido: el más completo');
+  const cat = emparejadorMedicamentos([{ id: 'ac', nombre: 'Acetafer', presentacion: '750 mg, tabletas', precio: 90 }, { id: 'a5', nombre: 'Acetafer', presentacion: '500 mg, tabletas' }, { id: 'f', nombre: 'Fersuvit' }]);
+  assert.equal(cat('Acetafer 750')?.id, 'ac');
+  assert.equal(cat('ACETAFER 750MG')?.id, 'ac');
+  assert.equal(cat('Acetafer'), null, 'dos presentaciones distintas: se elige a mano');
+  assert.deepEqual(cat.buscar('Acetafer').opciones.map((o) => o.id), ['ac', 'a5']);
+  const conMapeo = emparejadorMedicamentos([{ id: 'ac', nombre: 'Acetafer', presentacion: '750 mg' }, { id: 'a5', nombre: 'Acetafer', presentacion: '500 mg' }], { acetafer: 'a5' });
+  assert.equal(conMapeo('Acetafer')?.id, 'a5', 'lo que eligió la administración manda');
 });
 
 test('importar: el recorte no lleva claves ni datos ajenos a los aportes', () => {
   const r = recortarFuente(fuenteEjemplo());
   const texto = JSON.stringify(r);
   assert.ok(!texto.includes('no-debe-viajar') && !texto.includes('secreta'));
-  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments']);
+  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments', 'settings']);
+  const cfg = configAnualVieja({ fz51ContributionCategories: { annual: { categories: [{ id: 'C2', label: 'C2', mode: 'fixed', amount: 26000 }, { id: 'C1', label: 'C1', mode: 'fixed', amount: 40000 }, { id: 'C3', label: 'C3', mode: 'ranges', amount: 13000, rangeCount: 3 }] } }, fz60CategoryMinMonths: { annual: { C1: 12, C2: 6 } } });
+  assert.deepEqual(cfg.categorias.map((c) => [c.etiqueta, c.modo, c.monto, c.rangos, c.mesesMinimos]), [['C1', 'fijo', 40000, null, 12], ['C2', 'fijo', 26000, null, 6], ['C3', 'rangos', 13000, 3, 12]]);
+  assert.equal(configAnualVieja({}), null);
 });
 
 test('importar: plan con los tres tipos, huecos en cero, meses en curso fuera y pagos emparejados', () => {
@@ -95,10 +106,18 @@ test('importar por API: solo administración, vista previa, aplicar sin duplicar
     assert.equal((await call('POST', '/api/aportes/importar', { fuente }, tok.ger)).status, 403);
     assert.equal((await call('POST', '/api/aportes/importar', { fuente: { otra: 1 } }, tok.adm)).status, 422);
     const vista = (await call('POST', '/api/aportes/importar', { fuente }, tok.adm)).body;
-    assert.deepEqual([vista.resumen.medicos, vista.resumen.meses, vista.sinPago.cantidad, vista.sinPago.monto], [3, 6, 3, 30400], 'marzo mensual, mayo rango y el ciclo anual completo no tienen pago registrado');
+    assert.equal(vista.resumen.generado, 15000 + 10000 + 400, 'anual por ciclo + mensual + rango');
+    assert.deepEqual([vista.resumen.medicos, vista.resumen.meses, vista.sinPago.cantidad, vista.sinPago.monto], [3, 6, 3, 20400], 'marzo mensual (5,000), mayo rango (400) y el ciclo anual (Tableta 10,000 + Producto Viejo 5,000, una vez cada uno)');
     assert.equal((await data.list('aportePeriodos')).length, 0, 'la vista previa no guarda');
+    assert.deepEqual([vista.hayConfigAnual, vista.configAnual.categorias.map((c) => c.monto), vista.configAnual.metaMeses], [false, [40000, 26000], 12], 'propone la configuración anual del portal anterior');
+    const prod = await data.insert('medicamentos', { nombre: 'Producto Nuevo Ejemplo', precio: 10, activo: true });
+    const conMapeo = (await call('POST', '/api/aportes/importar', { fuente, mapeo: { 'producto viejo': prod.id } }, tok.adm)).body;
+    assert.ok(conMapeo.emparejados.some((e) => e.viejo === 'Producto Viejo' && e.medicamentoId === prod.id && e.como === 'manual'));
+    assert.equal(conMapeo.medicamentosSinEmparejar.length, 0);
     assert.equal((await call('POST', '/api/aportes/importar', { fuente, aplicar: true }, tok.adm)).status, 422, 'hay que decidir lo pagable sin pago');
-    const r1 = (await call('POST', '/api/aportes/importar', { fuente, aplicar: true, sinPago: 'pendiente' }, tok.adm)).body.aplicado;
+    const r1 = (await call('POST', '/api/aportes/importar', { fuente, aplicar: true, sinPago: 'pendiente', usarConfigAnual: true }, tok.adm)).body.aplicado;
+    assert.equal(r1.configAnual, true);
+    assert.equal((await call('GET', '/api/aportes/config/anual', null, tok.ger)).body.vigente.nota, 'Importada del portal anterior');
     assert.deepEqual([r1.medicosCreados, r1.participacionesCreadas, r1.meses, r1.pagos, r1.marcadosPagados], [2, 3, 6, 1, 0]);
     const r2 = (await call('POST', '/api/aportes/importar', { fuente, aplicar: true, sinPago: 'pagado' }, tok.adm)).body.aplicado;
     assert.deepEqual([r2.medicosCreados, r2.participacionesCreadas, r2.meses, r2.mesesYaEstaban, r2.marcadosPagados], [0, 0, 0, 6, 3], 'segunda vez: nada se duplica');
@@ -112,7 +131,8 @@ test('importar por API: solo administración, vista previa, aplicar sin duplicar
     const det = (await call('GET', `/api/aportes/participaciones/${anual.id}`, null, tok.ger)).body.item;
     assert.deepEqual(det.periodos.map((p) => [p.mes, p.fuente, p.ciclo]), [['2026-01', 'historico', 1], ['2026-02', 'historico', 1], ['2026-03', 'historico', 1]]);
     assert.equal(det.ciclos[0].completo, true);
-    assert.equal(det.ciclos[0].pagable, 25000, 'Tableta llegó a sus 2 meses; Producto Viejo no traía mínimo: cuenta 1');
+    assert.equal(det.ciclos[0].pagable, 15000, 'una vez por medicamento: Tableta 10,000 (llegó a sus 2 meses) + Producto Viejo 5,000');
+    assert.equal(anual.totales.generado, 15000, 'lo generado del anual es por ciclo, no la suma de los meses');
     assert.deepEqual(det.porPagar, [], 'el ciclo se marcó pagado en el portal anterior por decisión de la administración');
     assert.ok(store.audit.some((a) => a.action === 'aportes_historial_importado'));
   } finally { server.close(); }

@@ -45,17 +45,78 @@ export function modalidades(perfil) {
   return snaps;
 }
 
-/** Empareja un nombre de medicamento viejo con el catálogo: exacto, con presentación, o prefijo único. */
-export function emparejadorMedicamentos(catalogo) {
-  const exactos = new Map();
-  // Un nombre repetido en el catálogo (dos o más productos) queda ambiguo (null) y no se empareja solo.
-  const add = (k, m) => { if (!k) return; const prev = exactos.get(k); exactos.set(k, prev === undefined ? m : prev && prev.id === m.id ? prev : null); };
-  for (const m of catalogo) { add(norm(m.nombre), m); if (m.presentacion) add(norm(`${m.nombre} ${m.presentacion}`), m); }
-  return (nombre) => {
-    const k = norm(nombre); if (!k) return null;
-    const e = exactos.get(k); if (e) return e; if (e === null) return null;
-    const cand = catalogo.filter((m) => { const n = norm(m.nombre); return n && (k.startsWith(`${n} `) || n.startsWith(`${k} `)); });
-    return cand.length === 1 ? cand[0] : null;
+// Unidades y conectores que no ayudan a distinguir un medicamento de otro (la forma: tableta, jarabe… sí cuenta).
+const RELLENO = new Set(['mg', 'ml', 'g', 'gr', 'mcg', 'ug', 'ui', 'iu', 'x', 'de', 'en', 'con', 'y', 'unidades', 'und', 'u', 'via']);
+const fichas = (s) => norm(s).replace(/(\d)([a-z])/g, '$1 $2').split(' ').filter((t) => t && !RELLENO.has(t));
+const contiene = (todo, parte) => parte.length > 0 && parte.every((t) => todo.includes(t));
+/** Qué tan completo está un producto del catálogo: se prefiere el que tiene más datos. */
+export function completitud(m) {
+  let n = 0;
+  for (const k of ['codigo', 'presentacion', 'descripcion', 'linea']) if (String(m[k] ?? '').trim()) n++;
+  if (Number(m.precio) > 0) n++; if (Number(m.unidadesPorCaja) > 0) n++;
+  if (m.ficha && Object.keys(m.ficha).length) n++; if (Array.isArray(m.imagenes) && m.imagenes.length) n++;
+  if (m.activo !== false) n += 2; if (m.publicado) n++;
+  return n;
+}
+
+/**
+ * Empareja un nombre de medicamento viejo con el catálogo.
+ * 1) lo que eligió la administración (mapeo), 2) nombre igual, 3) el nombre viejo está contenido en el del catálogo
+ * (p. ej. "Acetafer 750" en "Acetafer 750 mg, tabletas"), 4) el nombre del catálogo está contenido en el viejo.
+ * Siempre debe coincidir la primera palabra (la marca). Entre productos con el mismo nombre se toma el más completo;
+ * si quedan productos distintos empatados, no se adivina: queda para elegirlo a mano.
+ */
+export function emparejadorMedicamentos(catalogo, mapeo = {}) {
+  const porId = new Map(catalogo.map((m) => [String(m.id), m]));
+  const items = catalogo.filter((m) => norm(m.nombre)).map((m) => {
+    const completo = `${m.nombre ?? ''} ${m.presentacion ?? ''}`;
+    return { m, nombre: norm(m.nombre), completo: norm(completo), base: fichas(m.nombre), todo: fichas(completo) };
+  });
+  const cache = new Map();
+  const buscar = (nombreViejo) => {
+    const k = norm(nombreViejo); if (!k) return null;
+    if (cache.has(k)) return cache.get(k);
+    let r = null;
+    if (Object.hasOwn(mapeo, k)) { const m = porId.get(String(mapeo[k])); r = m ? { m, como: 'manual' } : { m: null, como: 'manual' }; }
+    else {
+      const v = fichas(nombreViejo);
+      const puntos = (x) => {
+        if (x.nombre === k || x.completo === k) return 3;
+        if (!v.length || x.todo[0] !== v[0]) return 0;
+        if (contiene(x.todo, v)) return 2;
+        if (contiene(v, x.base)) return 1;
+        return 0;
+      };
+      let mejor = 0; let cands = [];
+      for (const x of items) { const p = puntos(x); if (p > mejor) { mejor = p; cands = [x]; } else if (p === mejor && p > 0) cands.push(x); }
+      if (mejor > 0) {
+        const distintos = new Set(cands.map((x) => x.completo));
+        // Mismo producto: igual nombre y, a lo sumo, una sola presentación distinta (las demás vacías).
+        const conPres = new Set(cands.filter((x) => norm(x.m.presentacion)).map((x) => x.completo));
+        const mismo = distintos.size === 1 || (new Set(cands.map((x) => x.nombre)).size === 1 && conPres.size <= 1);
+        if (mismo) {
+          const elegido = [...cands].sort((a, b) => completitud(b.m) - completitud(a.m))[0];
+          r = { m: elegido.m, como: cands.length > 1 ? 'repetido' : mejor === 3 ? 'exacto' : 'parecido' };
+        } else r = { m: null, como: 'ambiguo', opciones: cands.slice(0, 6).map((x) => ({ id: x.m.id, nombre: x.m.presentacion ? `${x.m.nombre}, ${x.m.presentacion}` : x.m.nombre })) };
+      }
+    }
+    cache.set(k, r); return r;
+  };
+  const f = (nombre) => buscar(nombre)?.m ?? null;
+  f.buscar = buscar;
+  return f;
+}
+
+/** Configuración anual propuesta a partir de la del portal anterior (categorías y meses mínimos), en el formato del portal nuevo. */
+export function configAnualVieja(settings) {
+  const cats = settings?.fz51ContributionCategories?.annual?.categories;
+  if (!Array.isArray(cats) || !cats.length) return null;
+  const mins = settings?.fz60CategoryMinMonths?.annual ?? {};
+  const orden = [...cats].filter((c) => c && typeof c === 'object').sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? ''), 'es', { numeric: true })).slice(0, 7);
+  return {
+    metaMeses: 12, isrPct: null,
+    categorias: orden.map((c) => ({ etiqueta: String(c.label ?? c.id ?? '').trim(), modo: c.mode === 'ranges' ? 'rangos' : 'fijo', monto: num(c.amount) ?? 0, rangos: c.mode === 'ranges' ? Math.min(7, Math.max(2, Math.round(num(c.rangeCount) ?? 4))) : null,
+      mesesMinimos: Math.min(60, Math.max(1, Math.round(num(c.minMonths) ?? num(mins[String(c.id ?? '').toUpperCase()]) ?? 12))), elegible: true, pctMinimo: 0 })),
   };
 }
 
@@ -71,7 +132,9 @@ export function recortarFuente(estado) {
     aportesPorTipo: p.aportesPorTipo && typeof p.aportesPorTipo === 'object' ? Object.fromEntries(Object.entries(p.aportesPorTipo).map(([t, s]) => [t, snap(s)])) : undefined,
   }));
   const pagos = (Array.isArray(estado?.maPayments) ? estado.maPayments : []).filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id, doctorName: x.doctorName, type: x.type, period: x.period, amount: x.amount, processedAt: x.processedAt }));
-  return { doctorProfiles: perfiles, maPayments: pagos };
+  const st = estado?.settings ?? {};
+  const settings = { fz51ContributionCategories: st.fz51ContributionCategories ?? null, fz60CategoryMinMonths: st.fz60CategoryMinMonths ?? null };
+  return { doctorProfiles: perfiles, maPayments: pagos, settings };
 }
 
 /** Meses de un aporte, del primero (inicio o aceptación) al último registrado, antes del mes en curso. Los huecos quedan en cero. */
@@ -90,7 +153,7 @@ function periodosDe(tipo, snap, base, hastaMes, emparejar, avisos, nombre) {
     const meds = (r.medicamentos ?? []).filter(activo).map((m) => {
       const cat = String(m.categoria ?? '').toUpperCase(); const c = emparejar(m.nombre);
       const economico = ['C1', 'C2', 'C3'].includes(cat) || (CATEGORIA.test(cat) && num(m.generatedAmount) > 0);
-      return { medicamentoId: c?.id ?? `hist:${norm(m.nombre)}`, medicamento: c?.nombre ?? String(m.nombre).trim(), categoria: CATEGORIA.test(cat) ? cat : null,
+      return { medicamentoId: c?.id ?? `hist:${norm(m.nombre)}`, medicamento: c?.nombre ?? String(m.nombre).trim(), medicamentoViejo: String(m.nombre).trim(), categoria: CATEGORIA.test(cat) ? cat : null,
         pct: economico ? Math.max(0, Math.min(100, primero(m.prescriptionPct) ?? 100)) : 0, cajas: null, monto: r2(primero(m.generatedAmount) ?? 0),
         mesesCalificados: primero(m.monthsQualified), mesesMinimos: primero(m.minMonths), elegible: true, historico: true };
     });
@@ -116,11 +179,12 @@ function periodosDe(tipo, snap, base, hastaMes, emparejar, avisos, nombre) {
  * fuente: { doctorProfiles, maPayments } (ya recortado). medicos y medicamentos: los del portal nuevo.
  * hastaMes: mes en curso (YYYY-MM); se importan solo los meses anteriores.
  */
-export function planImportacion({ fuente, medicos = [], medicamentos = [], hastaMes }) {
-  const avisos = []; const emparejar = emparejadorMedicamentos(medicamentos);
+export function planImportacion({ fuente, medicos = [], medicamentos = [], hastaMes, mapeo = {} }) {
+  const avisos = []; const emparejar = emparejadorMedicamentos(medicamentos, mapeo);
   const porNombre = new Map();
   for (const m of medicos) { const k = norm(m.nombre); if (!k) continue; porNombre.set(k, porNombre.has(k) ? null : m); }
-  const items = []; const vistos = new Set(); const medsSinEmparejar = new Map();
+  const items = []; const vistos = new Set(); const medsSinEmparejar = new Map(); const vistosMeds = new Map();
+  const anotar = (n) => { const k = norm(n); if (k && !vistosMeds.has(k)) vistosMeds.set(k, String(n).trim()); };
   for (const perfil of fuente.doctorProfiles ?? []) {
     const nombre = String(perfil.nombre ?? '').trim(); const clave = norm(nombre);
     if (!clave) { avisos.push('Un perfil del portal anterior no tiene nombre; no se importó.'); continue; }
@@ -140,12 +204,13 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
       const actuales = (snap.medicamentos ?? []).filter(activo);
       const meds = [];
       for (const m of actuales) {
-        const c = emparejar(m.nombre); const cat = String(m.categoria ?? '').toUpperCase();
+        anotar(m.nombre); const c = emparejar(m.nombre); const cat = String(m.categoria ?? '').toUpperCase();
         if (!c) { const k = norm(m.nombre); medsSinEmparejar.set(k, { nombre: String(m.nombre).trim(), veces: (medsSinEmparejar.get(k)?.veces ?? 0) + 1 }); continue; }
         if (!CATEGORIA.test(cat)) { avisos.push(`${nombre} (${tipo}): ${m.nombre} sin categoría válida; no se agregó a la participación.`); continue; }
         if (meds.some((x) => x.medicamentoId === c.id)) continue;
         meds.push({ medicamentoId: c.id, medicamento: c.nombre, categoria: cat, ...(num(m.minMonths) > 0 ? { mesesMinimos: Math.round(num(m.minMonths)) } : {}) });
       }
+      for (const p of periodos) for (const m of p.resultado.meds ?? []) anotar(m.medicamentoViejo ?? m.medicamento);
       for (const p of periodos) for (const m of p.resultado.meds ?? []) if (String(m.medicamentoId).startsWith('hist:')) { const k = m.medicamentoId.slice(5); if (!medsSinEmparejar.has(k)) medsSinEmparejar.set(k, { nombre: m.medicamento, veces: 0 }); }
       if (!fechaAceptacion) avisos.push(`${nombre} (${tipo}): sin fecha de aceptación en el portal anterior. Se importa el historial; ponle la fecha para que siga evaluándose.`);
       if (!periodos.length && !meds.length && !fechaAceptacion) continue;
@@ -172,7 +237,9 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
   }
   const aps = items.flatMap((x) => x.aportes);
   return {
-    items, pagos, avisos, medicamentosSinEmparejar: [...medsSinEmparejar.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)),
+    items, pagos, avisos, configAnual: configAnualVieja(fuente.settings),
+    medicamentosSinEmparejar: [...medsSinEmparejar.values()].map((x) => ({ ...x, clave: norm(x.nombre), opciones: emparejar.buscar(x.nombre)?.opciones ?? [] })).sort((a, b) => a.nombre.localeCompare(b.nombre)),
+    emparejados: [...vistosMeds.values()].map((nombre) => { const r = emparejar.buscar(nombre); return r?.m ? { viejo: nombre, clave: norm(nombre), medicamentoId: r.m.id, medicamento: r.m.presentacion ? `${r.m.nombre}, ${r.m.presentacion}` : r.m.nombre, como: r.como } : null; }).filter(Boolean).sort((a, b) => a.viejo.localeCompare(b.viejo)),
     resumen: {
       medicos: items.length, nuevos: items.filter((x) => x.nuevo).length, existentes: items.filter((x) => !x.nuevo).length,
       aportes: { anual: aps.filter((a) => a.tipo === 'anual').length, mensual: aps.filter((a) => a.tipo === 'mensual').length, rango: aps.filter((a) => a.tipo === 'rango').length },

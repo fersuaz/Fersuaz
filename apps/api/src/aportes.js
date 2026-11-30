@@ -263,7 +263,8 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     const cfgs = cfgsPorTipo[p.tipo];
     const porPagar = await porPagarDe(p, periodos, pagos, cfgs);
     const ciclos = p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs[0]) : null;
-    const generado = r2(periodos.reduce((s, x) => s + x.generado, 0));
+    // Anual: lo generado es por ciclo (una vez por medicamento), no la suma de los meses.
+    const generado = p.tipo === 'anual' ? r2(ciclos.reduce((s, c) => s + c.generado - Object.values(c.arrastreRecibido ?? {}).reduce((t2, a) => t2 + a.monto, 0), 0)) : r2(periodos.reduce((s, x) => s + x.generado, 0));
     const pagado = r2(pagos.reduce((s, x) => s + x.monto, 0));
     const pendiente = p.tipo === 'anual'
       ? r2(Object.values(ciclos.at(-1)?.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0) + (ciclos.at(-1)?.completo ? 0 : ciclos.at(-1)?.generado ?? 0))
@@ -353,12 +354,14 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     const fuente = recortarFuente(body.fuente ?? {});
     if (!fuente.doctorProfiles.length) invalido({ fuente: 'El archivo no tiene perfiles de médicos (doctorProfiles).' }, 'Ese archivo no parece la copia del portal anterior.');
     const [medicos, medicamentos] = await Promise.all([data.list('medicos'), data.list('medicamentos')]);
-    const plan = planImportacion({ fuente, medicos: medicos.filter((m) => m.estado !== 'rechazado'), medicamentos, hastaMes: mesHoy() });
+    const mapeo = body.mapeo && typeof body.mapeo === 'object' ? Object.fromEntries(Object.entries(body.mapeo).filter(([, v]) => v === '' || medicamentos.some((m) => String(m.id) === String(v)))) : {};
+    const plan = planImportacion({ fuente, medicos: medicos.filter((m) => m.estado !== 'rechazado'), medicamentos, hastaMes: mesHoy(), mapeo });
+    const anualVigente = await vigente('anual');
     const huella = createHash('sha256').update(JSON.stringify(fuente)).digest('hex');
     // Pagables históricos sin pago registrado en el portal anterior (meses o ciclos completos).
     const pagadosViejos = new Set(plan.pagos.map((x) => `${x.clave}|${x.tipo}|${x.mes}`));
-    let sinPagoMonto = 0; let sinPagoCant = 0;
-    const metaGeneral = (await vigente('anual'))?.config.metaMeses ?? 12;
+    let sinPagoMonto = 0; let sinPagoCant = 0; let anualGenerado = 0;
+    const metaGeneral = anualVigente?.config.metaMeses ?? plan.configAnual?.metaMeses ?? 12;
     for (const it of plan.items) for (const a of it.aportes) {
       if (a.tipo !== 'anual') {
         for (const per of a.periodos) if (per.pagable > 0 && !pagadosViejos.has(`${it.clave}|${a.tipo}|${per.mes}`)) { sinPagoMonto += per.pagable; sinPagoCant++; }
@@ -371,13 +374,18 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
       let arrastre = {};
       for (const c of [...porCiclo.keys()].sort((x, y) => x - y)) {
         const liq = liquidarCicloAnual({ periodos: porCiclo.get(c).map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
+        anualGenerado += liq.generado - Object.values(arrastre).reduce((t2, x) => t2 + x.monto, 0);
         if (!liq.completo) break;
         arrastre = liq.pendienteElegibilidad;
         const pagadoViejo = plan.pagos.some((x) => x.clave === it.clave && x.tipo === 'anual' && porCiclo.get(c).some((y) => y.mes === x.mes));
         if (liq.pagable > 0 && !pagadoViejo) { sinPagoMonto += liq.pagable; sinPagoCant++; }
       }
     }
-    const vista = { huella, resumen: plan.resumen, avisos: plan.avisos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar,
+    const configPropuesta = !anualVigente && plan.configAnual ? validarConfig('anual', plan.configAnual) : null;
+    // Anual: una vez por medicamento en cada ciclo (no la suma de los meses).
+    const otrosGenerado = plan.items.flatMap((x) => x.aportes).filter((a) => a.tipo !== 'anual').reduce((t2, a) => t2 + a.periodos.reduce((u, per) => u + per.generado, 0), 0);
+    const vista = { huella, resumen: { ...plan.resumen, generado: r2(otrosGenerado + anualGenerado) }, avisos: plan.avisos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar, emparejados: plan.emparejados,
+      configAnual: configPropuesta && !Object.keys(configPropuesta.errores).length ? configPropuesta.config : null, hayConfigAnual: Boolean(anualVigente),
       nuevos: plan.items.filter((x) => x.nuevo).map((x) => x.nombre), sinPago: { cantidad: sinPagoCant, monto: r2(sinPagoMonto) } };
     if (!body.aplicar) return vista;
     if (!['pagado', 'pendiente'].includes(body.sinPago)) invalido({ sinPago: 'Elige qué hacer con lo pagable del historial que no tiene pago registrado.' });
@@ -385,6 +393,12 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     importando = true;
     const cont = { medicosCreados: 0, participacionesCreadas: 0, meses: 0, mesesYaEstaban: 0, pagos: 0, pagosYaEstaban: 0, marcadosPagados: 0 };
     try {
+      // Configuración anual del portal anterior como versión 1, solo si aquí no hay ninguna y la administración lo pidió.
+      if (body.usarConfigAnual && vista.configAnual && !(await vigente('anual'))) {
+        const fila = await data.insert('aporteConfigs', { tipo: 'anual', version: 1, config: vista.configAnual, nota: 'Importada del portal anterior', creadoPor: actor.id });
+        await audit({ actorId: actor.id, action: 'aporte_config_nueva_version', entity: 'aporte_config', entityId: fila.id, before: null, after: { tipo: 'anual', version: 1, config: vista.configAnual, fuente: 'portal-anterior' } });
+        cont.configAnual = true;
+      }
       const cfgs = await cfgsTodas();
       const insertar = async (col, fila, clave) => { try { await data.insert(col, fila); cont[clave]++; return true; } catch (e) { if (e.code === '23505' || /duplicad|unique/i.test(e.message)) { cont[`${clave}YaEstaban`] = (cont[`${clave}YaEstaban`] ?? 0) + 1; return false; } throw e; } };
       for (const it of plan.items) {
