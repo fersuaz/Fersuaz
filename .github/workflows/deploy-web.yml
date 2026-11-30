@@ -20,7 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Inyectar URL de la API
-        run: sed -i 's#<meta name="fersuaz-api" content="">#<meta name="fersuaz-api" content="${{ vars.API_URL }}">#' apps/web/*.html
+        # Dominio propio de la API (DigitalOcean, DNS en Cloudflare). La variable API_URL ya no se usa.
+        run: sed -i 's#<meta name="fersuaz-api" content="">#<meta name="fersuaz-api" content="https://api.fersuaz.net">#' apps/web/*.html
       - name: Marcar la versión publicada (el panel avisa cuando hay una nueva)
         run: echo "${{ github.sha }}" > apps/web/version.txt
       - uses: cloudflare/wrangler-action@v3
