@@ -6,6 +6,7 @@ import { AuthError as HttpError } from './auth.js';
 import { dentroDeZona, excluidoDeRuta, TIPOS_ESTABLECIMIENTO } from './territorio.js';
 import { cumpleTodo } from './hoteles.js';
 import { hoyRD } from './periodos.js';
+import { resumenComercial } from './inicio-comercial.js';
 
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -14,7 +15,7 @@ const activoLugar = (x) => !['inactivo', 'inactiva'].includes(x.estado);
 const contar = (xs, k) => xs.reduce((m, x) => { const c = typeof k === 'function' ? k(x) : x[k]; m[c] = (m[c] ?? 0) + 1; return m; }, {});
 const ordenar = (obj) => Object.entries(obj).map(([nombre, valor]) => ({ nombre, valor })).sort((a, b) => b.valor - a.valor || a.nombre.localeCompare(b.nombre, 'es'));
 
-export function createInicio({ data, users, v, c, t, now = () => new Date() }) {
+export function createInicio({ data, users, v, c, t, kpis = null, metas = null, now = () => new Date() }) {
   const hoy = () => hoyRD(now());
 
   /** Farmacia de la dependiente; si no está ligada, candidatas del catálogo por nombre (y provincia si la escribió). */
@@ -104,6 +105,22 @@ export function createInicio({ data, users, v, c, t, now = () => new Date() }) {
       try { const k = await v.consolidado(me, mes); viaticos = { totales: k.totales, porRepresentante: k.filas.map((f) => ({ nombre: f.nombre, valor: f.total ?? 0, estado: f.estado, entregado: f.entregado })), porEstado: contar(k.filas, 'estado') }; } catch { viaticos = null; }
     }
     const pendientes = (await data.list('vouchers')).filter((x) => x.estado === 'pendiente').length;
+    // Lo recetado y vendido del mes contra el anterior, y el avance de metas del equipo.
+    const [yy, mm] = mes.split('-').map(Number); const ant = new Date(Date.UTC(yy, mm - 2, 1)).toISOString().slice(0, 7);
+    let comercial = null; let avanceMetas = null;
+    if (kpis) { try { comercial = resumenComercial(await kpis.lineasDe(mes, mes), await kpis.lineasDe(ant, ant)); } catch { comercial = null; } }
+    if (metas) {
+      try {
+        const a = await metas.avance(me, { mes }); const e = await metas.equipos(me, { mes });
+        const conProm = a.items.filter((x) => x.promedio != null);
+        const conMeta = e.equipos.filter((x) => x.meta);
+        avanceMetas = {
+          promedio: conProm.length ? Math.round(conProm.reduce((s2, x) => s2 + x.promedio, 0) / conProm.length) : null,
+          representantes: a.items.map((x) => ({ id: x.representante.id, nombre: x.representante.nombre, posicion: x.representante.posicion, promedio: x.promedio })),
+          ventasEquipos: conMeta.length ? { total: r2(conMeta.reduce((s2, x) => s2 + x.ventas.total, 0)), meta: r2(conMeta.reduce((s2, x) => s2 + x.meta, 0)), equipos: conMeta.length } : null,
+        };
+      } catch { avanceMetas = null; }
+    }
     const porProv = contar(farmacias, 'provincia');
     const estsPorProv = contar(ests, 'provincia');
     const provincias = Object.keys({ ...porProv, ...estsPorProv }).map((p) => ({ nombre: p, farmacias: porProv[p] ?? 0, centros: estsPorProv[p] ?? 0, valor: (porProv[p] ?? 0) + (estsPorProv[p] ?? 0) })).sort((a, b) => b.valor - a.valor);
@@ -122,7 +139,7 @@ export function createInicio({ data, users, v, c, t, now = () => new Date() }) {
       },
       cronogramas: { dias: crons.length, representantesConDias: new Set(crons.map((x) => x.representanteId)).size },
       cobertura: cobertura.sort((a, b) => a.cobertura - b.cobertura || a.nombre.localeCompare(b.nombre, 'es')),
-      viaticos, vouchersPendientes: pendientes,
+      viaticos, vouchersPendientes: pendientes, comercial, metas: avanceMetas, mesAnterior: ant,
     };
   }
 
