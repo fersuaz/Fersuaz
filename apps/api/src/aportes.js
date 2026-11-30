@@ -340,6 +340,15 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
    * meses y pagos tienen índice único y los médicos y participaciones existentes se reutilizan.
    */
   async function importarHistorial(actor, body = {}) {
+    try { return await importarHistorialSeguro(actor, body); } catch (e) {
+      if (e instanceof HttpError) throw e;
+      // Error inesperado con un archivo real: se muestra la causa técnica (sin datos del archivo) para poder corregirla.
+      console.error('importarHistorial', e);
+      const donde = String(e.stack ?? '').split('\n').slice(1, 3).map((l) => l.replace(/.*\/src\//, '').replace(/\)$/, '').trim()).join(' < ');
+      throw new HttpError(500, `No se pudo procesar el archivo. Envíale este detalle a soporte: ${e.name}: ${String(e.message).slice(0, 160)} (${donde})`);
+    }
+  }
+  async function importarHistorialSeguro(actor, body = {}) {
     permitir(activo(actor) && actor.role === 'administrador', 'Solo la administración importa el historial del portal anterior.');
     const fuente = recortarFuente(body.fuente ?? {});
     if (!fuente.doctorProfiles.length) invalido({ fuente: 'El archivo no tiene perfiles de médicos (doctorProfiles).' }, 'Ese archivo no parece la copia del portal anterior.');
