@@ -1189,3 +1189,21 @@ span.lugar-mini.vacia { display: inline-block; }
 .falta-chip { display: inline-block; margin-top: .3rem; }
 /* En el celular, con el panel de revisión abierto, los datos editables reemplazan la etiqueta encima de la foto. */
 @media (max-width: 900px) { .visor.con-panel .visor-etiquetas { display: none; } }
+
+/* KPI por lugar y médico */
+.kpi-filtros { display: grid; gap: 1rem; margin-bottom: 1.25rem; }
+.kpi-periodo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1.25rem; }
+.kpi-periodo .field { width: 12rem; margin: 0; }
+.kpi-fuente, .kpi-ver { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.kpi-fuente { padding-bottom: .1rem; }
+.kpi-ver { margin: 1.5rem 0 .5rem; }
+.kpi-etq { font-weight: 600; color: #003463; font-size: .95rem; }
+.kpi-rejilla-filtros { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .25rem 1rem; }
+.kpi-rejilla-filtros .field { margin: 0; min-width: 0; }
+.kpi-cifras { margin-bottom: .5rem; }
+.kpi-total { display: grid; gap: .3rem; justify-items: end; min-width: 8rem; }
+.kpi-barra { display: block; width: 100%; height: 6px; border-radius: 3px; background: #E9F0F6; overflow: hidden; }
+.kpi-barra > span { display: block; height: 100%; width: var(--w); background: #3085AC; border-radius: 3px; }
+@media (max-width: 600px) { .kpi-periodo .field { width: auto; flex: 1 1 8rem; } .kpi-total { justify-items: stretch; } }
+.kpi-cifras { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+.kpi-fuente .segmentos, .kpi-ver .segmentos { margin: 0; }
