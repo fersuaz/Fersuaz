@@ -2,7 +2,8 @@
 // Recibe una factura, un reporte en PDF, una foto o una hoja sin formato fijo y devuelve las líneas
 // de venta (farmacia, medicamento, unidades, precio, fecha, factura). No inventa: lo que no está en
 // el archivo queda vacío y se revisa en pantalla antes de guardar.
-// Necesita ANTHROPIC_API_KEY en el servidor; sin ella, solo se lee la plantilla de Excel.
+// Desactivada por ahora (decisión de FERSUAZ, 30 nov 2026): solo se lee la plantilla de Excel.
+// Para activarla: IA_LECTURA=activa y una ANTHROPIC_API_KEY válida en el servidor.
 
 const URL_API = 'https://api.anthropic.com/v1/messages';
 const TIPOS_IMAGEN = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -85,7 +86,7 @@ export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 
     return uso;
   }
   function contenido({ tipo, base64, texto }) {
-    if (!apiKey) throw Object.assign(new Error('La lectura con inteligencia artificial no está configurada. Usa la plantilla de Excel.'), { status: 503 });
+    if (!apiKey) throw Object.assign(new Error('La lectura con inteligencia artificial está desactivada por ahora. Usa la plantilla de Excel.'), { status: 503 });
     if (texto != null) return { type: 'text', text: `Contenido del archivo (tabla en texto):\n${texto.slice(0, 180_000)}` };
     if (tipo === 'application/pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } };
     if (TIPOS_IMAGEN.includes(tipo)) return { type: 'image', source: { type: 'base64', media_type: tipo, data: base64 } };
@@ -99,7 +100,7 @@ export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 
      * @returns {Promise<{ filas: object[], notas: string | null }>}
      */
     async leerVentas({ tipo, base64, texto, medicamentos = [], farmacias = [] }) {
-      if (!apiKey) throw Object.assign(new Error('La lectura con inteligencia artificial no está configurada. Usa la plantilla de Excel.'), { status: 503 });
+      if (!apiKey) throw Object.assign(new Error('La lectura con inteligencia artificial está desactivada por ahora. Usa la plantilla de Excel.'), { status: 503 });
       let archivo;
       if (texto != null) archivo = { type: 'text', text: `Contenido del archivo (tabla en texto):\n${texto.slice(0, 180_000)}` };
       else if (tipo === 'application/pdf') archivo = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } };
