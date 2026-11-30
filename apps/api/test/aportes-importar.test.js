@@ -46,6 +46,8 @@ test('importar: fechas, modalidades y emparejamiento de medicamentos', () => {
   assert.equal(e('Tableta Ejemplo 500 mg')?.id, 'a');
   assert.equal(e('Jarabe Ejemplo 120 ml')?.id, 'b', 'prefijo único');
   assert.equal(e('Otro'), null);
+  const rep = emparejadorMedicamentos([{ id: '1', nombre: 'Igual' }, { id: '2', nombre: 'Igual' }, { id: '3', nombre: 'Igual' }, { id: '4', nombre: null }]);
+  assert.equal(rep('Igual'), null, 'tres con el mismo nombre: ambiguo, sin error');
 });
 
 test('importar: el recorte no lleva claves ni datos ajenos a los aportes', () => {
