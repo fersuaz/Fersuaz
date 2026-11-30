@@ -1136,6 +1136,266 @@ function rankingOrdenable(clave, lista, opciones, pintar) {
   return h('div', {}, lista.length > 1 ? barra : null, caja);
 }
 
+// ---------------------------------------------------------------- aportes a médicos (anual, mensual y rango)
+const APORTE_TIPOS = [['anual', 'Anual'], ['mensual', 'Mensual'], ['rango', 'Rango']];
+const APORTE_NOMBRE = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte rango' };
+const APORTE_ESTADOS = {
+  pendiente_aceptacion: ['Pendiente de aceptación', 'pendiente'], aceptado: ['Aceptado', 'pendiente'], pendiente_inicio: ['Pendiente de inicio', 'pendiente'],
+  en_evaluacion: ['En evaluación', 'pendiente'], activo: ['Activo', 'ok'], pendiente_cumplimiento: ['Pendiente de cumplimiento', 'pendiente'],
+  pendiente_pago: ['Pendiente de pago', 'alerta'], pagado: ['Pagado', 'ok'], cerrado: ['Cerrado', 'anulado'], suspendido: ['Suspendido', 'rechazado'],
+};
+const chipAporte = (e) => { const [t, c] = APORTE_ESTADOS[e] ?? [e, 'pendiente']; return h('span', { class: `chip ${c}` }, t); };
+const mesAnterior = () => { const [y, m] = mesActual().split('-').map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
+const puedeGestionAportes = () => ['administrador', 'gerencia'].includes(yo.role);
+const puedePagarAportes = () => ['administrador', 'gerencia', 'finanzas'].includes(yo.role);
+
+/** Progreso del ciclo anual: un cuadro por mes (logrado, fallido o por venir). */
+function cicloVisual(c) {
+  if (!c) return null;
+  const meses = c.meses ?? [];
+  const cajas = Array.from({ length: c.meta }, (_, i) => {
+    const m = meses[i];
+    return h('span', { class: `ciclo-mes${m ? (m.logrado ? ' logrado' : ' fallido') : ''}`, title: m ? `${m.mes}: ${m.logrado ? 'logrado' : 'sin logro'}` : 'Por venir' });
+  });
+  return h('div', { class: 'ciclo-visual' }, h('div', { class: 'ciclo-cajas', role: 'img', 'aria-label': `Ciclo ${c.ciclo}: ${c.logrados} logrado(s), ${c.fallidos} sin logro, faltan ${c.faltan} de ${c.meta}` }, cajas),
+    h('small', { class: 'hint' }, `Ciclo ${c.ciclo}: ${fmtN.format(c.logrados)} logrado(s) de ${fmtN.format(c.meta)}${c.faltan ? `, faltan ${fmtN.format(c.faltan)} mes(es)` : ', completo'}`));
+}
+
+/** Pagar un mes o ciclo: confirma el monto, el ISR y el neto (lo recalcula y valida el servidor). */
+async function pagarAporte(p, x) {
+  const isr = Math.round(x.monto * (Number(x.isrPct) || 0)) / 100;
+  const r = await confirmar(`Pagar ${APORTE_NOMBRE[p.tipo].toLowerCase()}: ${x.titulo}`,
+    `${p.medico}. Monto ${RD(x.monto)}${x.isrPct ? `, ISR ${fmtN.format(x.isrPct)} % ${RD(isr)}, neto ${RD(x.monto - isr)}` : ' (sin retención de ISR configurada)'}. Un período pagado no se puede pagar otra vez.`,
+    { okTexto: 'Registrar pago', campos: [{ name: 'referencia', label: 'Referencia del pago (opcional: transferencia, cheque…)' }] });
+  if (!r) return false;
+  try { await api('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: x.clave, referencia: r.referencia }); return true; }
+  catch (e) { aviso(e.message, 'error'); return false; }
+}
+
+/** Crear o editar la participación de un médico en una modalidad. */
+async function editarParticipacion(tipo, p = null) {
+  const [cat, meds, cfg] = await Promise.all([catalogoMedicos(), medicamentos(), api('GET', `/api/aportes/config/${tipo}`)]);
+  const cats = cfg.vigente?.config.categorias ?? [];
+  if (tipo !== 'rango' && !cats.length) { aviso(`Primero configura el ${APORTE_NOMBRE[tipo].toLowerCase()} (pestaña Configuración).`, 'error'); return false; }
+  const selMed = h('select', { id: 'ap-medico', disabled: Boolean(p) }, h('option', { value: '' }, 'Elige el médico'), ...cat.items.map((m) => h('option', { value: m.id }, `${m.nombre}${m.especialidad ? `, ${m.especialidad}` : ''}${m.municipio ? ` (${m.municipio})` : ''}`)));
+  selMed.value = p?.medicoId ?? '';
+  const fecha = (id, etq, v, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq, h('span', { class: 'hint' }, ` ${ayuda}`)), h('input', { id, type: 'date', value: v ?? '' }));
+  const lineas = h('div', { class: 'ap-meds' });
+  const activos = meds.filter((m) => m.activo !== false);
+  const linea = (x = {}) => {
+    const sm = h('select', { 'aria-label': 'Medicamento', 'data-m': '1' }, h('option', { value: '' }, 'Elige el medicamento'), ...activos.map((m) => h('option', { value: m.id }, m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre)));
+    sm.value = x.medicamentoId ?? '';
+    const sc = h('select', { 'aria-label': 'Categoría', 'data-c': '1' }, ...cats.map((c) => h('option', { value: c.id }, `${c.id}${c.etiqueta && c.etiqueta !== c.id ? `, ${c.etiqueta}` : ''}`)));
+    sc.value = x.categoria ?? cats[0]?.id ?? '';
+    const mm = h('input', { inputmode: 'numeric', 'aria-label': 'Meses mínimos (vacío = los de la categoría)', placeholder: 'De la categoría', value: x.mesesMinimos ?? '', 'data-mm': '1' });
+    const el = h('div', { class: 'ap-med' }, h('label', {}, h('span', {}, 'Medicamento'), sm), h('label', {}, h('span', {}, 'Categoría'), sc), h('label', {}, h('span', {}, 'Meses mínimos'), mm),
+      h('button', { type: 'button', class: 'btn-enlace', onclick: () => el.remove() }, 'Quitar'));
+    lineas.append(el);
+  };
+  (p?.medicamentos?.length ? p.medicamentos : [{}]).forEach(linea);
+  const err = h('div', { role: 'alert' });
+  const monto = h('input', { id: 'ap-monto', inputmode: 'decimal', value: p?.montoMensual ?? '' });
+  const meta = h('input', { id: 'ap-meta', inputmode: 'numeric', value: p?.metaMeses ?? '', placeholder: String(cfg.vigente?.config.metaMeses ?? 12) });
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = p ? `Editar ${APORTE_NOMBRE[tipo].toLowerCase()}: ${p.medico}` : `Agregar médico al ${APORTE_NOMBRE[tipo].toLowerCase()}`;
+  $('#dialogo-cuerpo').replaceChildren(...[
+    h('div', { class: 'field' }, h('label', { for: 'ap-medico' }, 'Médico'), selMed),
+    h('div', { class: 'ap-fechas' }, fecha('ap-acept', 'Aceptación', p?.fechaAceptacion, 'acepta las condiciones'), fecha('ap-inicio', 'Inicio', p?.fechaInicio, 'primer mes que participa'), fecha('ap-activ', 'Activación', p?.fechaActivacion, 'se pone sola al primer aporte')),
+    tipo === 'mensual' ? h('div', { class: 'field' }, h('label', { for: 'ap-monto' }, 'Monto mensual RD$'), monto, h('p', { class: 'hint' }, 'Proyección anual = monto × 12 (informativa).')) : null,
+    tipo === 'anual' ? h('div', { class: 'field' }, h('label', { for: 'ap-meta' }, 'Meta de meses del ciclo', h('span', { class: 'hint' }, ' (vacío = la de la configuración)')), meta) : null,
+    tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Medicamentos FERSUAZ que participan'), lineas, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => linea() }, 'Agregar medicamento')] : h('p', { class: 'hint' }, 'El aporte rango cuenta las recetas aprobadas del médico con los medicamentos elegibles de la configuración.'),
+    h('p', { class: 'hint' }, 'Los meses ya cerrados no cambian: guardaron lo que usaron.'), err].flat().filter(Boolean));
+  $('#dialogo-ok').textContent = p ? 'Guardar cambios' : 'Agregar';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    const body = { id: p?.id, tipo, medicoId: selMed.value, fechaAceptacion: $('#ap-acept').value || null, fechaInicio: $('#ap-inicio').value || null, fechaActivacion: $('#ap-activ').value || null,
+      ...(tipo === 'mensual' ? { montoMensual: monto.value.replace(/,/g, '') } : {}), ...(tipo === 'anual' ? { metaMeses: meta.value || null } : {}),
+      medicamentos: [...lineas.querySelectorAll('.ap-med')].map((l) => ({ medicamentoId: l.querySelector('[data-m]').value, categoria: l.querySelector('[data-c]').value, mesesMinimos: l.querySelector('[data-mm]').value || null })).filter((x) => x.medicamentoId) };
+    err.replaceChildren();
+    try { await api('POST', '/api/aportes/participaciones', body); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+
+/** Formulario de configuración: cada guardado crea una versión nueva; lo cerrado conserva la suya. */
+function formConfigAporte(tipo, cfg, meds, recargar) {
+  const c = cfg.vigente?.config ?? {};
+  const form = h('form', { class: 'tarjeta ap-config', novalidate: true });
+  const num = (name, label, value, ayuda, attrs = {}) => campo(name, label, { inputmode: 'decimal', value: value ?? '', ...attrs }, ayuda);
+  const cats = h('div', { class: 'ap-cats' });
+  const filaCat = (x = {}) => {
+    const i = cats.children.length; if (i >= 7) { aviso('Máximo 7 categorías (C1 a C7).', 'info'); return; }
+    const modo = h('select', { 'data-k': 'modo', 'aria-label': 'Modo' }, h('option', { value: 'fijo' }, 'Monto fijo'), h('option', { value: 'rangos' }, 'Por rangos'));
+    modo.value = x.modo ?? 'fijo';
+    const inp = (k, ph, v, etq) => h('label', {}, h('span', {}, etq), h('input', { 'data-k': k, inputmode: 'decimal', placeholder: ph, value: v ?? '' }));
+    const rangos = inp('rangos', '2 a 7', x.rangos ?? '', 'Rangos');
+    const el = h('div', { class: 'ap-cat' },
+      h('strong', { class: 'ap-cat-id' }, `C${i + 1}`),
+      h('label', {}, h('span', {}, 'Nombre'), h('input', { 'data-k': 'etiqueta', value: x.etiqueta && x.etiqueta !== x.id ? x.etiqueta : '', placeholder: `C${i + 1}` })),
+      tipo === 'anual' ? [h('label', {}, h('span', {}, 'Modo'), modo), inp('monto', 'RD$', x.monto, 'Monto RD$'), rangos] : h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-k': 'elegible', checked: x.elegible !== false }), h('span', {}, 'Elegible')),
+      inp('unidadesRequeridas', 'Opcional', x.unidadesRequeridas, 'Cajas requeridas al mes'), inp('pctMinimo', '0', x.pctMinimo || '', '% mínimo'), inp('mesesMinimos', '1', x.mesesMinimos, 'Meses mínimos'),
+      h('button', { type: 'button', class: 'btn-enlace', onclick: () => { el.remove(); [...cats.children].forEach((n, j) => { n.querySelector('.ap-cat-id').textContent = `C${j + 1}`; }); } }, 'Quitar'));
+    const ver = () => { rangos.hidden = modo.value !== 'rangos'; };
+    modo.addEventListener('change', ver); ver();
+    cats.append(el);
+  };
+  (c.categorias?.length ? c.categorias : tipo === 'rango' ? [] : [{}, {}, {}, {}]).forEach(filaCat);
+  let elegidosRango = [...(c.medicamentos ?? [])];
+  const ms = tipo === 'rango' ? multiSel({ id: 'ap-meds', etiqueta: 'Medicamentos elegibles', opciones: meds.filter((m) => m.activo !== false).map((m) => ({ value: m.id, label: m.nombre })), valores: elegidosRango, todas: 'Todos los medicamentos', plural: 'elegidos', conAplicar: false, alCambiar: (v) => { elegidosRango = v; } }) : null;
+  form.append(...[
+    h('h2', {}, `${APORTE_NOMBRE[tipo]}: configuración`, cfg.vigente ? h('span', { class: 'chip ok', style: 'margin-left:.5rem' }, `Versión ${cfg.vigente.version}`) : h('span', { class: 'chip pendiente', style: 'margin-left:.5rem' }, 'Sin configurar')),
+    h('div', { class: 'form-fila' }, ...[
+      tipo === 'anual' ? num('metaMeses', 'Meta de meses del ciclo', c.metaMeses ?? 12, '(se paga al completarla)') : null,
+      tipo !== 'anual' ? num('diaPago', 'Día de pago del mes siguiente', c.diaPago ?? '', '(1 a 28)') : null,
+      tipo === 'rango' ? num('valorPorReceta', 'Valor por receta RD$', c.valorPorReceta, '') : null,
+      tipo === 'rango' ? num('minRecetas', 'Mínimo de recetas al mes', c.minRecetas || '', '(opcional)') : null,
+      num('isrPct', 'Retención ISR %', c.isrPct ?? '', '(vacío = no se retiene)'),
+    ].filter(Boolean)),
+    tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
+      ? 'Monto fijo: todo el monto si el medicamento tuvo actividad. Por rangos: el monto se divide en 2 a 7 tramos según el % de cajas recetadas contra las requeridas. Una categoría con monto 0 cuenta como apoyo, no como logro.'
+      : 'El médico recibe su monto mensual si al menos un medicamento de una categoría elegible tuvo actividad y ya cumple sus meses mínimos; si no, se difiere hasta cumplirlos.'), cats,
+    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')] : ms,
+    campo('nota', 'Nota del cambio', {}, '(opcional, queda en el historial)'),
+    h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'submit' }, cfg.vigente ? `Guardar como versión ${cfg.vigente.version + 1}` : 'Guardar configuración')),
+    h('div', { class: 'aviso', role: 'status', hidden: true }),
+  ].flat().filter(Boolean));
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const val = (n) => form.querySelector(`[name="${n}"]`)?.value?.replace(/,/g, '') ?? '';
+    const categorias = [...cats.querySelectorAll('.ap-cat')].map((el) => {
+      const g = (k) => el.querySelector(`[data-k="${k}"]`);
+      return { etiqueta: g('etiqueta').value, modo: g('modo')?.value, monto: g('monto')?.value.replace(/,/g, ''), rangos: g('modo')?.value === 'rangos' ? g('rangos').value : null,
+        elegible: g('elegible') ? g('elegible').checked : true, unidadesRequeridas: g('unidadesRequeridas').value, pctMinimo: g('pctMinimo').value, mesesMinimos: g('mesesMinimos').value };
+    });
+    enviar(form, form.querySelector('button[type=submit]'), async () => {
+      await api('POST', `/api/aportes/config/${tipo}`, { metaMeses: val('metaMeses'), diaPago: val('diaPago'), valorPorReceta: val('valorPorReceta'), minRecetas: val('minRecetas'), isrPct: val('isrPct'), nota: val('nota'), categorias, medicamentos: elegidosRango });
+      recargar();
+    });
+  });
+  const hist = cfg.historial.length ? tabla([
+    { t: 'Versión', v: (x) => `v${x.version}` }, { t: 'Desde', v: (x) => fecha(x.createdAt) },
+    { t: 'Resumen', v: (x) => (tipo === 'rango' ? `${RD(x.config.valorPorReceta)} por receta${x.config.minRecetas ? `, mínimo ${x.config.minRecetas}` : ''}` : `${x.config.categorias.length} categoría(s)${tipo === 'anual' ? `, meta ${x.config.metaMeses} meses` : ''}`) },
+    { t: 'Nota', v: (x) => x.nota ?? '' },
+  ], cfg.historial, ['', '']) : null;
+  return [puedeGestionAportes() ? form : h('div', { class: 'aviso' }, 'Solo la administración o la gerencia cambian la configuración.'), hist ? [h('h3', { class: 'rev-sub', style: 'margin-top:1.5rem' }, 'Historial de versiones'), h('p', { class: 'hint' }, 'Cada mes cerrado guarda la versión que usó. Cambiar la configuración no reescribe lo cerrado.'), hist] : null].flat().filter(Boolean);
+}
+
+V.aportes = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const tipo = APORTE_TIPOS.some(([t]) => t === q.tipo) ? q.tipo : 'anual';
+  const mes = q.mes || mesAnterior();
+  const [lista, cfg, meds] = await Promise.all([api('GET', `/api/aportes?tipo=${tipo}`), api('GET', `/api/aportes/config/${tipo}`), medicamentos()]);
+  const recargar = () => router();
+  const ps = lista.items;
+  const suma = (k) => ps.reduce((s, p) => s + (p.totales[k] || 0), 0);
+  const listos = ps.flatMap((p) => p.porPagar.filter((x) => x.listo).map((x) => ({ p, x })));
+  const cifras = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
+    kpi('Médicos', fmtN.format(ps.length), `${fmtN.format(ps.filter((p) => p.estadoManual).length)} suspendido(s) o cerrado(s)`),
+    kpi('Listo para pagar', RD(listos.reduce((s, { x }) => s + x.monto, 0)), `${fmtN.format(listos.length)} período(s)`, { destacada: true }),
+    kpi('Pendiente o diferido', RD(suma('pendiente')), `De ${RD(suma('generado'))} generado`),
+    kpi('Pagado', RD(suma('pagado')), 'Total histórico'));
+  const sub = (x) => (x ? h('small', { class: 'hint', style: 'display:block' }, x) : null);
+  const tablaMedicos = tabla([
+    { t: 'Médico', v: (p) => [h('a', { href: `#aporte?id=${p.id}` }, p.medico), sub(p.especialidad)] },
+    { t: 'Estado', v: (p) => chipAporte(p.estado) },
+    { t: tipo === 'anual' ? 'Ciclo' : tipo === 'mensual' ? 'Monto mensual' : 'Último mes', v: (p) => (tipo === 'anual' ? (p.cicloActual ? cicloVisual(p.cicloActual) : 'Sin meses cerrados')
+      : tipo === 'mensual' ? [RD(p.montoMensual), sub(`Proyección anual ${RD(p.proyeccionAnual)}`)] : p.ultimoMes ?? 'Sin meses cerrados') },
+    { t: 'Generado', num: true, v: (p) => RD(p.totales.generado) },
+    { t: 'Pendiente', num: true, v: (p) => (p.totales.pendiente ? RD(p.totales.pendiente) : '') },
+    { t: 'Por pagar', num: true, v: (p) => [p.totales.porPagar ? RD(p.totales.porPagar) : '', ...p.porPagar.filter((x) => !x.listo).slice(0, 1).map((x) => sub(`desde ${fecha(x.desde)}`))] },
+    { t: '', clase: 'td-acciones', v: (p) => h('span', { class: 'acciones', style: 'margin:0;justify-content:flex-end' },
+      ...(puedePagarAportes() ? p.porPagar.filter((x) => x.listo).slice(0, 1).map((x) => h('button', { class: 'btn btn-peq', type: 'button', 'aria-label': `Pagar ${x.titulo} a ${p.medico}`, onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, p.porPagar.filter((y) => y.listo).length > 1 ? `Pagar ${x.titulo}` : 'Pagar')) : []),
+      h('a', { class: 'btn-sec btn-peq', href: `#aporte?id=${p.id}`, 'aria-label': `Ver el aporte de ${p.medico}` }, puedeGestionAportes() ? 'Ver o editar' : 'Ver')) },
+  ], ps, [`Ningún médico en el ${APORTE_NOMBRE[tipo].toLowerCase()}`, cfg.vigente ? 'Agrega el primero con "Agregar médico".' : 'Empieza por la pestaña Configuración.'], { exportar: { nombre: `aportes-${tipo}`, titulo: APORTE_NOMBRE[tipo] } });
+  // Cerrar mes: vista previa y cierre
+  const cierre = h('div', { class: 'ap-cierre' });
+  const mesIn = h('input', { type: 'month', id: 'ap-mes', value: mes, max: mesAnterior() });
+  mesIn.addEventListener('change', () => irA('aportes', { ...q, tipo, mes: mesIn.value, sec: 'cerrar' }));
+  if (cfg.vigente) {
+    try {
+      const v = await api('POST', `/api/aportes/${tipo}/previsualizar`, { mes });
+      const faltanAntes = v.items.reduce((s, x) => s + x.pendientesAntes, 0);
+      const abiertos = v.items.filter((x) => !x.cerrado);
+      cierre.append(...[
+        h('p', { class: 'hint' }, `Configuración versión ${v.config.version}. Se calcula con las recetas aprobadas de cada médico en ${nombreMesLargo(mes)}.${faltanAntes ? ` También se cierran ${fmtN.format(faltanAntes)} mes(es) anteriores que faltaban, en orden.` : ''}`),
+        tabla([
+          { t: 'Médico', v: (x) => x.medico }, { t: 'Estado', v: (x) => (x.cerrado ? h('span', { class: 'chip ok' }, 'Cerrado') : h('span', { class: 'chip pendiente' }, 'Por cerrar')) },
+          { t: tipo === 'rango' ? 'Recetas válidas' : 'Logro', v: (x) => (tipo === 'rango' ? fmtN.format(x.resultado.recetas) : x.logrado ? 'Logrado' : 'Sin logro') },
+          { t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: tipo === 'anual' ? 'Se paga al completar el ciclo' : 'Pagable', num: true, v: (x) => (tipo === 'anual' ? (x.ciclo ? `Ciclo ${x.ciclo}` : '') : RD(x.pagable)) },
+          ...(tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
+        ], v.items, ['Nadie para evaluar en ese mes', 'Revisa que los médicos tengan fecha de aceptación e inicio.']),
+        puedeGestionAportes() && v.puedeCerrar && abiertos.length ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (!(await confirmar(`Cerrar ${nombreMesLargo(mes)}: ${APORTE_NOMBRE[tipo].toLowerCase()}`, `Se guardan los montos de ${fmtN.format(abiertos.length)} médico(s) con la versión ${v.config.version} de la configuración. Un mes cerrado no se vuelve a calcular.`, { okTexto: 'Cerrar mes' }))) return;
+          try { const r = (await api('POST', `/api/aportes/${tipo}/cerrar`, { mes })).item; aviso(`Listo: ${fmtN.format(r.mesesCerrados)} mes(es) cerrado(s).`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); }
+        } }, `Cerrar ${nombreMesLargo(mes)}`)) : null,
+      ].filter(Boolean));
+    } catch (e) { cierre.append(h('div', { class: 'aviso error' }, e.message)); }
+  } else cierre.append(h('div', { class: 'aviso' }, 'Primero configura esta modalidad.'));
+  return vistaS('aportes', ['medicos', 'cerrar', 'config'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (por receta). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
+    h('div', { class: 'kpi-ver', style: 'margin-top:0' }, h('span', { class: 'kpi-etq' }, 'Modalidad'), segmentos('Modalidad de aporte', APORTE_TIPOS, tipo, (t) => irA('aportes', { tipo: t, sec: q.sec || 'medicos' }))),
+    cifras,
+    S('medicos', 'Médicos', puedeGestionAportes() ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarParticipacion(tipo)) recargar(); } }, 'Agregar médico')) : null, tablaMedicos),
+    S('cerrar', 'Cerrar mes', h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'ap-mes' }, 'Mes'), mesIn)), cierre),
+    S('config', 'Configuración', ...formConfigAporte(tipo, cfg, meds, recargar)));
+};
+
+/** Detalle de un médico en una modalidad: fechas, ciclos, meses cerrados, por pagar y pagos. */
+async function detalleAporte(id, { soloLectura = false } = {}) {
+  const p = (await api('GET', `/api/aportes/participaciones/${id}`)).item;
+  const recargar = () => router();
+  const sub = (x) => (x ? h('small', { class: 'hint', style: 'display:block' }, x) : null);
+  const fechas = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
+    kpi('Estado', chipAporte(p.estado), p.motivo ? `Motivo: ${p.motivo}` : null),
+    kpi('Aceptación', p.fechaAceptacion ? fecha(p.fechaAceptacion) : 'Pendiente', 'Acepta las condiciones'),
+    kpi('Inicio', p.fechaInicio ? fecha(p.fechaInicio) : 'Pendiente', 'Primer mes que participa'),
+    kpi('Activación', p.fechaActivacion ? fecha(p.fechaActivacion) : 'Aún no', 'Primer mes con aporte'),
+    kpi(p.tipo === 'mensual' ? 'Proyección anual' : 'Generado', RD(p.tipo === 'mensual' ? p.proyeccionAnual : p.totales.generado), p.tipo === 'mensual' ? `${RD(p.montoMensual)} × 12, informativa` : `${fmtN.format(p.totales.mesesCerrados)} mes(es) cerrado(s)`, { destacada: true }));
+  const porPagar = p.porPagar.length ? tabla([
+    { t: 'Período', v: (x) => x.titulo }, { t: 'Monto', num: true, v: (x) => RD(x.monto) },
+    { t: 'Se puede pagar', v: (x) => (x.listo ? h('span', { class: 'chip alerta' }, 'Ya') : `Desde el ${fecha(x.desde)}`) },
+    ...(!soloLectura && puedePagarAportes() ? [{ t: '', v: (x) => (x.listo && !p.estadoManual ? h('button', { class: 'btn btn-peq', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : '') }] : []),
+  ], p.porPagar, ['', '']) : h('p', { class: 'hint' }, 'Nada por pagar todavía.');
+  const ciclos = p.ciclos?.length ? h('div', { class: 'ap-ciclos' }, ...p.ciclos.map((c) => h('article', { class: 'tarjeta ap-ciclo' },
+    h('h3', {}, `Ciclo ${c.ciclo}`, h('small', { class: 'hint ap-rango' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)}`)), cicloVisual(c),
+    h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(c.generado))), h('div', {}, h('dt', {}, c.completo ? 'A pagar' : 'A pagar si se completa hoy'), h('dd', {}, RD(c.pagable))),
+      Object.keys(c.pendienteElegibilidad).length ? h('div', {}, h('dt', {}, 'Pasa al ciclo siguiente'), h('dd', {}, RD(Object.values(c.pendienteElegibilidad).reduce((s, x) => s + x.monto, 0)))) : null,
+      Object.keys(c.arrastreRecibido ?? {}).length ? h('div', {}, h('dt', {}, 'Recibido del ciclo anterior'), h('dd', {}, RD(Object.values(c.arrastreRecibido).reduce((s, x) => s + x.monto, 0)))) : null)))) : null;
+  const nombreMed = new Map((p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento]));
+  const periodos = tabla([
+    { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null] },
+    { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (p.tipo === 'rango' ? fmtN.format(x.resultado.recetas)
+      : (x.resultado.meds ?? []).filter((m) => m.cajas > 0 || m.pct > 0).map((m) => `${nombreMed.get(m.medicamentoId) ?? 'Medicamento'} ${m.categoria}: ${fmtN.format(m.cajas)} caja(s)${p.tipo === 'anual' ? `, ${RD(m.monto)}` : ''}`).join('; ') || 'Sin actividad') },
+    { t: 'Logro', v: (x) => (x.logrado ? h('span', { class: 'chip ok' }, 'Logrado') : h('span', { class: 'chip pendiente' }, 'Sin logro')) },
+    { t: 'Generado', num: true, v: (x) => RD(x.generado) },
+    ...(p.tipo !== 'anual' ? [{ t: 'Pagable', num: true, v: (x) => RD(x.pagable) }] : []),
+    ...(p.tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
+    { t: 'Configuración', v: (x) => (x.configVersion ? `v${x.configVersion}` : '') },
+  ], p.periodos, ['Sin meses cerrados', 'Aparecen cuando la administración cierra cada mes.'], { exportar: { nombre: `aporte-${p.tipo}-${p.medico}`, titulo: `${APORTE_NOMBRE[p.tipo]}: ${p.medico}` } });
+  const pagos = tabla([
+    { t: 'Fecha', v: (x) => fecha(x.createdAt) }, { t: 'Período', v: (x) => x.detalle?.titulo ?? x.clave },
+    { t: 'Monto', num: true, v: (x) => RD(x.monto) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '') }, { t: 'Neto', num: true, v: (x) => RD(x.neto) },
+    { t: 'Referencia', v: (x) => x.referencia ?? '' },
+  ], p.pagos, ['Sin pagos todavía', '']);
+  const acciones = !soloLectura && puedeGestionAportes() ? h('div', { class: 'acciones' },
+    h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
+    p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
+      : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null;
+  return [h('p', {}, h('a', { href: soloLectura ? '#misAportes' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Mis aportes' : APORTE_NOMBRE[p.tipo]}`)), h('h1', {}, `${APORTE_NOMBRE[p.tipo]}: ${p.medico}`), p.especialidad ? h('p', { class: 'vista-sub' }, p.especialidad) : null,
+    acciones, fechas, h('h2', { class: 'ap-h2' }, 'Por pagar'), porPagar, ciclos ? [h('h2', { class: 'ap-h2' }, 'Ciclos'), ciclos] : null, h('h2', { class: 'ap-h2' }, 'Meses cerrados'), periodos, h('h2', { class: 'ap-h2' }, 'Pagos'), pagos].flat().filter(Boolean);
+}
+V.aporte = () => detalleAporte(param('id'));
+V.misAportes = async () => {
+  const { items } = await api('GET', '/api/aportes/mios');
+  if (!items.length) return vista('Mis aportes', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no participas en un aporte'), 'Cuando FERSUAZ te asigne uno, aquí verás tus metas, meses y pagos.'));
+  return vista('Mis aportes', 'Tus metas, tus meses evaluados y tus pagos. Los montos se calculan con tus recetas aprobadas.', h('div', { class: 'ap-mios' }, ...items.map((p) => h('article', { class: 'tarjeta ap-mio' },
+    h('h2', {}, APORTE_NOMBRE[p.tipo], ' ', chipAporte(p.estado)),
+    p.tipo === 'anual' ? cicloVisual(p.cicloActual) : p.tipo === 'mensual' ? h('p', {}, `${RD(p.montoMensual)} al mes, proyección anual ${RD(p.proyeccionAnual)} (informativa).`) : null,
+    h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(p.totales.generado))), h('div', {}, h('dt', {}, 'Pagado'), h('dd', {}, RD(p.totales.pagado))), p.totales.porPagar ? h('div', {}, h('dt', {}, 'Por pagar'), h('dd', {}, RD(p.totales.porPagar))) : null),
+    h('a', { class: 'btn-sec btn-peq', href: `#miAporte?id=${p.id}` }, 'Ver detalle')))));
+};
+V.miAporte = () => detalleAporte(param('id'), { soloLectura: true });
+
 // KPI por lugar, médico y quién cargó: qué medicamentos, cuántos y de dónde salen (solo aprobados).
 V.kpis = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
@@ -4842,6 +5102,8 @@ const ICONOS = {
   revisar: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20Z"/><path d="M14 3.5V8h4"/><path d="m9.5 14 2 2 3.5-4"/>',
   comisiones: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
   reportes: '<path d="M5 20V10M10 20V5M15 20v-7M20 20v-4"/>',
+  aportes: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+  misAportes: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   kpis: '<path d="M4 20h16"/><path d="M7 16v-4M12 16V6M17 16v-7"/><circle cx="12" cy="6" r="1.5"/>',
   misRecetas: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   alertas: '<path d="M12 4 3 19.5h18Z"/><path d="M12 10v4.5M12 17.2v.01"/>',
@@ -4875,7 +5137,7 @@ const icono = (id) => { const sp = h('span', { class: 'menu-icono', 'aria-hidden
  */
 function menuPara(u) {
   const G = ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role);
-  if (u.role === 'medico') return [[null, [['inicio', 'Inicio'], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miPerfilMedico', 'Mi perfil']]]];
+  if (u.role === 'medico') return [[null, [['inicio', 'Inicio'], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['misAportes', 'Mis aportes'], ['miAporte', null], ['miPerfilMedico', 'Mi perfil']]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]], ['Tienda', [['pedidos', 'Mis pedidos']]]];
   if (u.role === 'representante') {
     const s = [];
@@ -4894,14 +5156,14 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],
     ...(u.role !== 'finanzas' ? [['', [['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
   ];
 }
 function pintarMenu(secciones, actual) {
-  const padre = { viatico: 'viaticos', configurar: 'representantes' }[actual] ?? actual;
+  const padre = { viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': id === padre ? 'page' : null, 'data-tip': label }, icono(id), h('span', { class: 'etq' }, label));
   const grupo = ([titulo, items]) => {
     const vis = items.filter(([, label]) => label);

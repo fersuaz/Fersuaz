@@ -30,6 +30,7 @@ import { createMedicos, pareceMedico } from './medicos.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createKpis } from './kpis.js';
+import { createAportes } from './aportes.js';
 import { createSugerencias } from './sugerencias.js';
 import { signSession, verifySession } from './security.js';
 import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
@@ -179,6 +180,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
   const movimiento = createMovimiento({ data, users: store });
   const kpis = createKpis({ data, users: store });
+  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -395,6 +397,17 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/catalogo/medicos', async ({ me, body }) => { const r = await medicos.registrar(me, body ?? {}); return [r.accion === 'creado' ? 201 : 200, r]; });
   ruta('POST', /^\/api\/catalogo\/medicos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await medicos.editar(me, p[1], body ?? {}) }));
   ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
+  // Aportes a médicos (anual, mensual y rango)
+  ruta('GET', '/api/aportes', async ({ me, q }) => aportes.listar(me, { tipo: q.get('tipo') || undefined }));
+  ruta('GET', '/api/aportes/mios', async ({ me }) => aportes.mios(me));
+  ruta('GET', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p }) => aportes.verConfig(me, p[1]));
+  ruta('POST', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p, body }) => ({ item: await aportes.guardarConfig(me, p[1], body ?? {}) }));
+  ruta('POST', '/api/aportes/participaciones', async ({ me, body }) => ({ item: await aportes.guardarParticipacion(me, body ?? {}) }));
+  ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => ({ item: await aportes.detalle(me, p[1]) }));
+  ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
+  ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await aportes.pagar(me, p[1], body ?? {}) }));
+  ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
+  ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
   ruta('GET', '/api/reportes/kpis', async ({ me, q }) => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined]))));
   ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));
   ruta('GET', '/api/metas', async ({ me }) => ({ item: await metas.verConfig(me) }));

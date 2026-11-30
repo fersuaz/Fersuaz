@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createApp } from '../src/server.js';
+import { MemoryStore } from '../src/store.js';
+import { MemoryData } from '../src/data.js';
+import { MemoryFiles } from '../src/files.js';
+import { hashPassword } from '../src/security.js';
+import { montoCategoria, pctDeActividad, evaluarMesAnual, liquidarCicloAnual, evaluarMesMensual, evaluarMesRango, fechaPagoMes, retencion, cicloDe, validarConfig } from '../src/aportes-calculo.js';
+
+const CAT_ANUAL = { categorias: [
+  { id: 'C1', modo: 'fijo', monto: 40000, mesesMinimos: 3 },
+  { id: 'C2', modo: 'rangos', monto: 30000, rangos: 3, unidadesRequeridas: 30, mesesMinimos: 1 },
+  { id: 'C3', modo: 'fijo', monto: 0, mesesMinimos: 1 },
+], metaMeses: 4 };
+
+test('categorías: monto fijo, rangos de 2 a 7 tramos y porcentaje por cajas', () => {
+  assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 10), 40000);
+  assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 0), 0);
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 20), 10000, 'primer tramo');
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 66.67), 20000);
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 100), 30000);
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 70000, rangos: 7 }, 50), 40000);
+  assert.equal(montoCategoria({ modo: 'fijo', monto: 5000, pctMinimo: 50 }, 40), 0, 'bajo el mínimo de participación');
+  assert.equal(pctDeActividad(15, 30), 50);
+  assert.equal(pctDeActividad(45, 30), 100);
+  assert.equal(pctDeActividad(2, null), 100, 'sin requisito: cualquier actividad cuenta completa');
+  assert.equal(pctDeActividad(0, 30), 0);
+});
+
+test('anual: lo diferido se paga al cerrar el ciclo si el medicamento llegó a sus meses mínimos; si no, pasa al siguiente', () => {
+  const meds = [{ medicamentoId: 'a', categoria: 'C1' }, { medicamentoId: 'b', categoria: 'C2' }, { medicamentoId: 'c', categoria: 'C3' }];
+  const mes1 = evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a: 1, b: 15, c: 2 } });
+  assert.deepEqual([mes1.generado, mes1.logrado, mes1.pagable, mes1.diferido], [60000, true, 0, 60000], 'C1 40,000 + C2 al 50% (2.º tramo de 3 = 20,000) + C3 0');
+  const soloApoyo = evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { c: 5 } });
+  assert.deepEqual([soloApoyo.generado, soloApoyo.logrado], [0, false], 'categoría sin monto: apoyo, no logro');
+  // Ciclo de 4 meses: "a" solo tuvo actividad 2 meses (mínimo 3) → pasa al siguiente ciclo; "b" sí cumple
+  const p = (a, b) => evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a, b } });
+  const ciclo = liquidarCicloAnual({ periodos: [p(1, 30), p(1, 0), p(0, 10), p(0, 0)], meta: 4 });
+  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 120000]);
+  assert.equal(ciclo.pagable, 40000, 'b: 30,000 + 10,000');
+  assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 80000, meses: 2, minimos: 3 } });
+  // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga todo lo suyo
+  const ciclo2 = liquidarCicloAnual({ periodos: [p(1, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4, arrastre: ciclo.pendienteElegibilidad });
+  assert.equal(ciclo2.pagable, 120000);
+  assert.deepEqual(ciclo2.pendienteElegibilidad, {});
+  // Sin logros: no se paga nada
+  assert.equal(liquidarCicloAnual({ periodos: [p(0, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4 }).pagable, 0);
+  assert.equal(liquidarCicloAnual({ periodos: [p(1, 30)], meta: 4 }).completo, false);
+  assert.equal(cicloDe('2026-05', '2026-01', 4), 2);
+  assert.equal(cicloDe('2025-12', '2026-01', 4), 0);
+});
+
+test('mensual: monto fijo, diferido hasta cumplir los meses mínimos y proyección', () => {
+  const config = { categorias: [{ id: 'C1', modo: 'fijo', mesesMinimos: 2 }, { id: 'C2', modo: 'fijo', elegible: false, mesesMinimos: 1 }] };
+  const meds = [{ medicamentoId: 'a', categoria: 'C1' }, { medicamentoId: 'b', categoria: 'C2' }];
+  const m1 = evaluarMesMensual({ config, montoMensual: 5000, medicamentos: meds, actividad: { a: 3 } });
+  assert.deepEqual([m1.generado, m1.pagable, m1.diferido], [5000, 0, 5000], 'primer mes: aún no cumple 2 meses');
+  const m2 = evaluarMesMensual({ config, montoMensual: 5000, medicamentos: meds, actividad: { a: 1 }, meses: { a: 1 }, diferidoPrevio: 5000 });
+  assert.deepEqual([m2.generado, m2.pagable, m2.liberado, m2.diferido], [5000, 10000, 5000, 0], 'libera lo diferido');
+  const sinElegible = evaluarMesMensual({ config, montoMensual: 5000, medicamentos: meds, actividad: { b: 9 } });
+  assert.equal(sinElegible.generado, 0, 'categoría no elegible');
+});
+
+test('rango: recetas válidas × valor, mínimo de recetas y medicamentos elegibles', () => {
+  const recetas = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, items: [{ medicamentoId: i < 90 ? 'a' : 'z' }] }));
+  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50 }, recetas }).generado, 5000, 'ejemplo del documento: 100 × 50');
+  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50, medicamentos: ['a'] }, recetas }).generado, 4500);
+  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50, minRecetas: 120 }, recetas }).generado, 0);
+});
+
+test('fecha de pago, ISR y validación de la configuración', () => {
+  assert.equal(fechaPagoMes('2026-12', 5), '2027-01-05');
+  assert.deepEqual(retencion(10000, 10), { monto: 10000, isr: 1000, neto: 9000 });
+  assert.deepEqual(retencion(10000, null), { monto: 10000, isr: 0, neto: 10000 });
+  const malo = validarConfig('anual', { categorias: Array.from({ length: 8 }, () => ({ monto: 1 })), metaMeses: 12 });
+  assert.ok(malo.errores.categorias);
+  const ok = validarConfig('anual', { categorias: [{ monto: 1000, modo: 'rangos', rangos: 5 }], metaMeses: 12 });
+  assert.deepEqual(ok.errores, {});
+  assert.equal(ok.config.categorias[0].id, 'C1');
+  assert.ok(validarConfig('rango', { diaPago: 5 }).errores.valorPorReceta);
+});
+
+test('API: configuración con versiones, participaciones, cierre congelado y pago único', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2027-01-10T16:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  const tok = {};
+  try {
+    for (const [k, role] of [['ger', 'gerencia'], ['fin', 'finanzas'], ['sup', 'supervisor'], ['doc', 'medico']]) {
+      const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role });
+      tok[k] = (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token;
+      tok[`${k}Id`] = u.id;
+    }
+    const med = await data.insert('medicos', { nombre: 'Dra. Ejemplo', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual', usuarioId: tok.docId });
+    const tab = await data.insert('medicamentos', { nombre: 'Tableta Ejemplo', precio: 600, activo: true });
+    const receta = (fecha, n = 1, estado = 'aprobada') => data.insert('recetas', { medicoId: med.id, fecha, provincia: 'La Vega', municipio: 'Jarabacoa', estado, items: [{ medicamentoId: tab.id, unidades: n, cajas: n }] });
+    await receta('2026-10-03'); await receta('2026-10-20', 2); await receta('2026-10-21', 1, 'rechazada'); await receta('2026-11-05');
+
+    // Rango: configuración versionada
+    assert.equal((await call('POST', '/api/aportes/config/rango', { valorPorReceta: 50, diaPago: 5 }, tok.sup)).status, 403);
+    assert.equal((await call('POST', '/api/aportes/config/rango', { valorPorReceta: 50, diaPago: 5, isrPct: 10 }, tok.ger)).body.item.version, 1);
+    const prR = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01' }, tok.ger)).body.item;
+    assert.equal((await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01' }, tok.ger)).status, 409, 'una por modalidad');
+    const vista = (await call('POST', '/api/aportes/rango/previsualizar', { mes: '2026-10' }, tok.sup)).body;
+    assert.deepEqual([vista.items[0].generado, vista.items[0].resultado.recetas], [100, 2], 'la rechazada no cuenta');
+    assert.equal((await call('POST', '/api/aportes/rango/cerrar', { mes: '2027-01' }, tok.ger)).status, 409, 'mes en curso');
+    assert.equal((await call('POST', '/api/aportes/rango/cerrar', { mes: '2026-11' }, tok.ger)).body.item.mesesCerrados, 2, 'cierra octubre y noviembre en orden');
+    // Un cambio de configuración no toca lo cerrado
+    await call('POST', '/api/aportes/config/rango', { valorPorReceta: 80, diaPago: 5, isrPct: 10 }, tok.ger);
+    let d = (await call('GET', `/api/aportes/participaciones/${prR.id}`, null, tok.sup)).body.item;
+    assert.deepEqual(d.periodos.map((x) => [x.mes, x.generado, x.configVersion]), [['2026-10', 100, 1], ['2026-11', 50, 1]]);
+    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto, x.listo, x.desde]), [['2026-10', 100, true, '2026-11-05'], ['2026-11', 50, true, '2026-12-05']]);
+    // Pago único con ISR
+    assert.equal((await call('POST', `/api/aportes/participaciones/${prR.id}/pagar`, { clave: '2026-10' }, tok.sup)).status, 403);
+    const pago = (await call('POST', `/api/aportes/participaciones/${prR.id}/pagar`, { clave: '2026-10', referencia: 'Transferencia Ejemplo' }, tok.fin)).body.item;
+    assert.deepEqual([pago.monto, pago.isr, pago.neto], [100, 10, 90]);
+    assert.equal((await call('POST', `/api/aportes/participaciones/${prR.id}/pagar`, { clave: '2026-10' }, tok.fin)).status, 409, 'no se paga dos veces');
+    assert.ok(store.audit.some((a) => a.action === 'aporte_pagado'));
+
+    // Anual: ciclo de 2 meses; se paga al completar
+    await call('POST', '/api/aportes/config/anual', { metaMeses: 2, categorias: [{ etiqueta: 'Principal', modo: 'fijo', monto: 20000, mesesMinimos: 1 }] }, tok.ger);
+    const prA = (await call('POST', '/api/aportes/participaciones', { tipo: 'anual', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01', medicamentos: [{ medicamentoId: tab.id, categoria: 'C1' }] }, tok.ger)).body.item;
+    await call('POST', '/api/aportes/anual/cerrar', { mes: '2026-10' }, tok.ger);
+    d = (await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.ger)).body.item;
+    assert.deepEqual([d.estado, d.cicloActual.logrados, d.cicloActual.faltan, d.porPagar.length, d.fechaActivacion], ['pendiente_cumplimiento', 1, 1, 0, '2026-10-01']);
+    await call('POST', '/api/aportes/anual/cerrar', { mes: '2026-11' }, tok.ger);
+    d = (await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.ger)).body.item;
+    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto]), [['ciclo-1', 40000]]);
+    assert.equal(d.estado, 'pendiente_pago');
+
+    // Mensual: monto fijo y proyección
+    await call('POST', '/api/aportes/config/mensual', { diaPago: 10, categorias: [{ modo: 'fijo', mesesMinimos: 1 }] }, tok.ger);
+    assert.equal((await call('POST', '/api/aportes/participaciones', { tipo: 'mensual', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01', medicamentos: [{ medicamentoId: tab.id, categoria: 'C1' }] }, tok.ger)).status, 422, 'falta el monto mensual');
+    const prM = (await call('POST', '/api/aportes/participaciones', { tipo: 'mensual', medicoId: med.id, montoMensual: 5000, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01', medicamentos: [{ medicamentoId: tab.id, categoria: 'C1' }] }, tok.ger)).body.item;
+    await call('POST', '/api/aportes/mensual/cerrar', { mes: '2026-12' }, tok.ger);
+    d = (await call('GET', `/api/aportes/participaciones/${prM.id}`, null, tok.ger)).body.item;
+    assert.deepEqual(d.periodos.map((x) => [x.mes, x.generado]), [['2026-10', 5000], ['2026-11', 5000], ['2026-12', 0]], 'diciembre sin recetas');
+    assert.equal(d.proyeccionAnual, 60000);
+
+    // Suspender bloquea el pago; el médico ve los suyos
+    assert.equal((await call('POST', `/api/aportes/participaciones/${prA.id}/estado`, { estado: 'suspendido', motivo: 'x' }, tok.ger)).status, 422);
+    await call('POST', `/api/aportes/participaciones/${prA.id}/estado`, { estado: 'suspendido', motivo: 'Revisión administrativa' }, tok.ger);
+    assert.equal((await call('POST', `/api/aportes/participaciones/${prA.id}/pagar`, { clave: 'ciclo-1' }, tok.fin)).status, 409);
+    const mios = (await call('GET', '/api/aportes/mios', null, tok.doc)).body.items;
+    assert.equal(mios.length, 3);
+    assert.equal((await call('GET', '/api/aportes', null, tok.doc)).status, 403);
+    assert.equal((await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.doc)).status, 200, 'su propio detalle');
+  } finally { server.close(); }
+});
