@@ -9,7 +9,7 @@ La especificación funcional completa está en `docs/PROMPT-MAESTRO-TERRITORIOS.
 - `apps/api` — API Node.js 22 (sin dependencias en el núcleo). Se despliega en **DigitalOcean App Platform**.
 - `apps/api/migrations` — SQL para PostgreSQL (DigitalOcean Managed Database).
 - `.claude/agents` — subagentes: `desarrollador`, `probador`, `revisor`.
-- `.github/workflows` — CI, revisión automática con Claude y despliegues.
+- `.github/workflows` — CI (pruebas) y despliegues. Sin revisión automática con Anthropic en GitHub.
 
 ## Comandos
 - Pruebas API: `cd apps/api && npm test`

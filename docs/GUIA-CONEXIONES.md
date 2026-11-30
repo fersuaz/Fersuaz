@@ -3,7 +3,7 @@
 Orden recomendado. Cada paso dice dónde hacerlo y qué guardar.
 
 ```
-Tú / Claude (desarrollador)  ──PR──►  GitHub  ──CI: pruebas──►  Claude (revisor)
+Tú / Claude (desarrollador)  ──PR──►  GitHub  ──CI: pruebas──►  fusión y despliegue
                                          │
                        ┌─────────────────┴──────────────────┐
                  apps/web → Cloudflare Pages         apps/api → DigitalOcean App Platform
@@ -22,17 +22,11 @@ El repositorio `fersuaz/Fersuaz` existe pero está vacío, y hoy Claude puede le
 
 Cuando esto esté listo, dile a Claude: *"sube la base al repositorio"* y abrirá el primer pull request.
 
-## 2. Claude dentro de GitHub — desarrollador, probador y revisor automáticos
+## 2. Revisión automática en GitHub: no se usa
 
-Los tres agentes ya están definidos en `.claude/agents/` y el flujo en `.github/workflows/claude.yml`.
-
-1. Crea una clave en https://console.anthropic.com → API Keys.
-2. GitHub → Settings → Secrets and variables → Actions → **New repository secret**: `ANTHROPIC_API_KEY`.
-   (Alternativa con suscripción Claude: en Claude Code ejecuta `/install-github-app`, que configura app y secreto por ti.)
-3. Uso:
-   - **Revisor:** se ejecuta solo en cada pull request y deja comentarios y veredicto.
-   - **Desarrollador:** escribe en un issue `@claude implementa el módulo 2 según docs/PROMPT-MODULO-01.md`. Abre un PR.
-   - **Probador:** el CI (`ci.yml`) corre las pruebas en cada PR; pídele al desarrollador `@claude usa el agente probador` para ampliar cobertura.
+Decisión de FERSUAZ (30 nov 2026): no se usa la API de Anthropic para revisar ni desarrollar en GitHub. Se quitó el flujo `claude.yml`.
+El CI (`ci.yml`) sigue corriendo las pruebas en cada pull request y los despliegues siguen igual.
+Para volver a activarlo: restaurar `.github/workflows/claude.yml` del historial (`git revert` del PR que lo quitó) y crear el secreto `ANTHROPIC_API_KEY`.
 
 ## 3. Cloudflare — web, CDN, SSL y despliegue automático
 
