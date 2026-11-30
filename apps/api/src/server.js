@@ -407,6 +407,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await aportes.pagar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
+  ruta('POST', '/api/aportes/importar', async ({ me, body }) => aportes.importarHistorial(me, body ?? {}), { limite: 24 * 1024 * 1024 });
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
   ruta('GET', '/api/reportes/kpis', async ({ me, q }) => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined]))));
   ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));

@@ -1239,3 +1239,11 @@ span.lugar-mini.vacia { display: inline-block; }
 .ap-h2 { margin: 2rem 0 .75rem; }
 .ap-rango { display: block; font-family: Figtree, sans-serif; font-weight: 400; margin-top: .15rem; }
 .ap-liq dd { white-space: nowrap; }
+.ap-pasos { margin: 0 0 1rem; padding-left: 1.25rem; display: grid; gap: .4rem; color: #0F2A44; }
+.ap-det { margin: .5rem 0; border: 1px solid #C7D6E3; border-radius: 12px; padding: .6rem .9rem; background: #fff; }
+.ap-det summary { cursor: pointer; font-weight: 600; color: #003463; min-height: 32px; }
+.ap-det ul { margin: .5rem 0 0; padding-left: 1.2rem; max-height: 18rem; overflow: auto; }
+.ap-decision { border: 1px solid #C7D6E3; border-radius: 12px; padding: .9rem 1rem; margin: 1rem 0; background: #F5F8FB; }
+.ap-decision legend { font-weight: 600; color: #003463; padding: 0 .3rem; }
+.ap-opcion { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem 0; cursor: pointer; }
+.ap-opcion input { margin-top: .3rem; width: 18px; height: 18px; accent-color: #003463; }
