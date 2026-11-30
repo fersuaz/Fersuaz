@@ -1,0 +1,332 @@
+// Aportes a médicos (anual, mensual y rango): configuración con versiones, participación de cada médico,
+// cierre de meses (congela lo calculado), ciclos anuales y pagos únicos. Todo cálculo se hace aquí, en el servidor.
+import { AuthError as HttpError } from './auth.js';
+import { esFechaISO } from './periodos.js';
+import { recetaAprobada } from './comercial.js';
+import {
+  TIPOS, MES, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
+  liquidarCicloAnual, fechaPagoMes, retencion, estadoParticipacion, validarConfig,
+} from './aportes-calculo.js';
+
+const GESTION = ['administrador', 'gerencia'];
+const VER = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
+const PAGAR = ['administrador', 'gerencia', 'finanzas'];
+const NOMBRE = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte rango' };
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreMes = (m) => `${MESES_ES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+
+export function createAportes({ data, audit = async () => {}, hoy }) {
+  const activo = (u) => u?.status === 'activo';
+  const permitir = (ok, msg = 'No tienes permiso para los aportes a médicos.') => { if (!ok) throw new HttpError(403, msg); };
+  const invalido = (fields, msg = 'Revisa los datos marcados.') => { throw new HttpError(422, msg, fields); };
+  const tipoValido = (t) => { if (!TIPOS.includes(t)) invalido({ tipo: 'Elige anual, mensual o rango.' }, 'Modalidad no válida.'); return t; };
+  const mesHoy = () => hoy().slice(0, 7);
+
+  // ------------------------------------------------------------ configuración (versiones, nunca se editan)
+  async function configs(tipo) { return (await data.list('aporteConfigs', { tipo })).sort((a, b) => b.version - a.version); }
+  async function vigente(tipo) { return (await configs(tipo))[0] ?? null; }
+  async function verConfig(actor, tipo) {
+    permitir(activo(actor) && VER.includes(actor.role));
+    const xs = await configs(tipoValido(tipo));
+    return { vigente: xs[0] ?? null, historial: xs };
+  }
+  async function guardarConfig(actor, tipo, input = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia configuran los aportes.');
+    tipoValido(tipo);
+    const { config, errores } = validarConfig(tipo, input);
+    if (Object.keys(errores).length) invalido(errores);
+    const antes = await vigente(tipo);
+    const fila = await data.insert('aporteConfigs', { tipo, version: (antes?.version ?? 0) + 1, config, nota: String(input.nota ?? '').trim().slice(0, 300) || null, creadoPor: actor.id });
+    await audit({ actorId: actor.id, action: 'aporte_config_nueva_version', entity: 'aporte_config', entityId: fila.id, before: antes ? { version: antes.version, config: antes.config } : null, after: { tipo, version: fila.version, config } });
+    return fila;
+  }
+
+  // ------------------------------------------------------------ participación de cada médico
+  async function validarParticipacion(input, tipo, e) {
+    const med = input.medicoId ? await data.get('medicos', String(input.medicoId)) : null;
+    if (!med) e.medicoId = 'Elige el médico.';
+    const fecha = (k) => {
+      const v = input[k];
+      if (v == null || v === '') return null;
+      if (!esFechaISO(String(v))) { e[k] = 'Fecha no válida.'; return null; }
+      return String(v);
+    };
+    const out = { fechaAceptacion: fecha('fechaAceptacion'), fechaInicio: fecha('fechaInicio'), fechaActivacion: fecha('fechaActivacion') };
+    if (out.fechaInicio && !out.fechaAceptacion) e.fechaInicio = 'Primero pon la fecha de aceptación.';
+    if (out.fechaInicio && out.fechaAceptacion && out.fechaInicio < out.fechaAceptacion) e.fechaInicio = 'El inicio no puede ser antes de la aceptación.';
+    if (out.fechaActivacion && out.fechaInicio && out.fechaActivacion < out.fechaInicio) e.fechaActivacion = 'La activación no puede ser antes del inicio.';
+    if (tipo === 'mensual') {
+      const m = Number(input.montoMensual);
+      if (!(m > 0 && m < 1e7)) e.montoMensual = 'Escribe el monto mensual en RD$.'; else out.montoMensual = r2(m);
+    }
+    if (tipo === 'anual' && input.metaMeses != null && input.metaMeses !== '') {
+      const n = Number(input.metaMeses);
+      if (!Number.isInteger(n) || n < 1 || n > 60) e.metaMeses = 'Entre 1 y 60 meses.'; else out.metaMeses = n;
+    } else if (tipo === 'anual') out.metaMeses = null;
+    if (tipo !== 'rango') {
+      const cfg = await vigente(tipo);
+      const cats = new Set((cfg?.config.categorias ?? []).map((c) => c.id));
+      if (!cfg) e.medicamentos = `Primero configura el ${NOMBRE[tipo].toLowerCase()}.`;
+      const lista = Array.isArray(input.medicamentos) ? input.medicamentos : [];
+      const vistos = new Set(); out.medicamentos = [];
+      for (const [i, m] of lista.entries()) {
+        const x = m?.medicamentoId ? await data.get('medicamentos', String(m.medicamentoId)) : null;
+        if (!x) { e[`medicamentos.${i}.medicamentoId`] = 'Elige un medicamento del catálogo.'; continue; }
+        if (vistos.has(x.id)) { e[`medicamentos.${i}.medicamentoId`] = 'Ese medicamento ya está.'; continue; }
+        if (cfg && !cats.has(m.categoria)) { e[`medicamentos.${i}.categoria`] = 'Elige una categoría configurada.'; continue; }
+        const mm = m.mesesMinimos == null || m.mesesMinimos === '' ? null : Number(m.mesesMinimos);
+        if (mm != null && (!Number.isInteger(mm) || mm < 1 || mm > 60)) { e[`medicamentos.${i}.mesesMinimos`] = 'Entre 1 y 60 meses.'; continue; }
+        vistos.add(x.id);
+        out.medicamentos.push({ medicamentoId: x.id, medicamento: x.nombre, categoria: m.categoria, ...(mm ? { mesesMinimos: mm } : {}) });
+      }
+    } else out.medicamentos = [];
+    return { med, out };
+  }
+  async function guardarParticipacion(actor, input = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia asignan aportes.');
+    const tipo = tipoValido(input.tipo);
+    const e = {};
+    const antes = input.id ? await data.get('aporteParticipaciones', String(input.id)) : null;
+    if (input.id && !antes) throw new HttpError(404, 'Esa participación no existe.');
+    if (antes && antes.tipo !== tipo) invalido({ tipo: 'La modalidad no se cambia: crea otra participación.' });
+    const { med, out } = await validarParticipacion({ ...input, medicoId: antes?.medicoId ?? input.medicoId }, tipo, e);
+    if (Object.keys(e).length) invalido(e);
+    if (!antes && (await data.list('aporteParticipaciones', { medicoId: med.id, tipo })).length) throw new HttpError(409, `${med.nombre} ya tiene ${NOMBRE[tipo].toLowerCase()}. Edítalo.`);
+    // Cambiar fechas o medicamentos no toca los meses ya cerrados: cada uno guardó lo que usó.
+    const fila = antes
+      ? await data.update('aporteParticipaciones', antes.id, { ...out, actualizadoPor: actor.id })
+      : await data.insert('aporteParticipaciones', { medicoId: med.id, tipo, ...out, creadoPor: actor.id, actualizadoPor: actor.id });
+    await audit({ actorId: actor.id, action: antes ? 'aporte_participacion_editada' : 'aporte_participacion_creada', entity: 'aporte_participacion', entityId: fila.id, before: antes, after: fila });
+    return fila;
+  }
+  async function cambiarEstado(actor, id, { estado, motivo } = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia cambian el estado de un aporte.');
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    if (!['suspendido', 'cerrado', null].includes(estado ?? null)) invalido({ estado: 'Estado no válido.' });
+    const m = String(motivo ?? '').trim();
+    if (estado && m.length < 5) invalido({ motivo: 'Explica el motivo (mínimo 5 letras).' });
+    const fila = await data.update('aporteParticipaciones', p.id, { estadoManual: estado ?? null, motivo: estado ? m : null, actualizadoPor: actor.id });
+    await audit({ actorId: actor.id, action: estado ? `aporte_${estado}` : 'aporte_reanudado', entity: 'aporte_participacion', entityId: p.id, before: { estadoManual: p.estadoManual, motivo: p.motivo }, after: { estadoManual: fila.estadoManual, motivo: fila.motivo } });
+    return fila;
+  }
+
+  // ------------------------------------------------------------ actividad del médico (recetas aprobadas)
+  async function recetasDe(medicoId, mes) {
+    return (await data.list('recetas', { medicoId })).filter((r) => recetaAprobada(r) && String(r.fecha).startsWith(mes));
+  }
+  const actividadDe = (recetas) => {
+    const a = {};
+    for (const r of recetas) for (const l of r.items ?? []) a[l.medicamentoId] = r2((a[l.medicamentoId] ?? 0) + (Number(l.cajas ?? l.unidades) || 0));
+    return a;
+  };
+  /** Primer mes que se evalúa: el de inicio (o el de aceptación si aún no hay inicio). */
+  const mesInicial = (p) => mesDeFecha(p.fechaInicio);
+
+  /** Calcula un mes con la configuración vigente y lo ya cerrado antes (no guarda nada). */
+  async function calcularMes(p, mes, cfg, cerrados, ajustes = {}) {
+    const previos = cerrados.filter((x) => x.mes < mes).sort((a, b) => a.mes.localeCompare(b.mes));
+    if (p.tipo === 'rango') {
+      const recetas = await recetasDe(p.medicoId, mes);
+      const r = evaluarMesRango({ config: cfg.config, recetas });
+      return { entrada: { recetaIds: r.recetaIds }, resultado: r, generado: r.generado, pagable: r.pagable, diferido: 0, logrado: r.logrado, ciclo: null };
+    }
+    const recetas = await recetasDe(p.medicoId, mes);
+    const actividad = actividadDe(recetas);
+    if (p.tipo === 'anual') {
+      const meta = p.metaMeses ?? cfg.config.metaMeses ?? 12;
+      const ciclo = cicloDe(mes, mesInicial(p), meta);
+      const meses = {};
+      for (const x of previos.filter((y) => y.ciclo === ciclo)) for (const m of x.resultado.meds ?? []) if (m.pct > 0) meses[m.medicamentoId] = (meses[m.medicamentoId] ?? 0) + 1;
+      const r = evaluarMesAnual({ config: cfg.config, medicamentos: p.medicamentos, actividad, meses, ajustes });
+      return { entrada: { actividad, recetaIds: recetas.map((x) => x.id), medicamentos: p.medicamentos, meta, ajustes }, resultado: r, generado: r.generado, pagable: 0, diferido: r.diferido, logrado: r.logrado, ciclo };
+    }
+    const meses = {};
+    for (const x of previos) for (const m of x.resultado.meds ?? []) if (m.elegible) meses[m.medicamentoId] = (meses[m.medicamentoId] ?? 0) + 1;
+    // Diferido sin liberar: lo diferido desde el último mes que pagó.
+    let diferidoPrevio = 0;
+    for (const x of previos) { if (x.pagable > 0) diferidoPrevio = 0; diferidoPrevio += Number(x.diferido) || 0; }
+    const r = evaluarMesMensual({ config: cfg.config, montoMensual: p.montoMensual, medicamentos: p.medicamentos, actividad, meses, ajustes, diferidoPrevio });
+    return { entrada: { actividad, recetaIds: recetas.map((x) => x.id), medicamentos: p.medicamentos, montoMensual: p.montoMensual, ajustes }, resultado: r, generado: r.generado, pagable: r.pagable, diferido: r.diferido, logrado: r.logrado, ciclo: null };
+  }
+
+  const evaluable = (p) => !p.estadoManual && p.fechaAceptacion && p.fechaInicio;
+  /** Meses que faltan por cerrar de una participación hasta `hasta` (inclusive), en orden. */
+  function mesesPendientes(p, cerrados, hasta) {
+    const ini = mesInicial(p); if (!ini || ini > hasta) return [];
+    const hechos = new Set(cerrados.map((x) => x.mes)); const out = [];
+    for (let s = mesSerial(ini); s <= mesSerial(hasta); s++) { const m = sumarMeses(ini, s - mesSerial(ini)); if (!hechos.has(m)) out.push(m); }
+    return out;
+  }
+
+  /** Vista previa de un mes (lo que se cerraría), para todas las participaciones de la modalidad. */
+  async function previsualizar(actor, tipo, mes, { ajustes = {} } = {}) {
+    permitir(activo(actor) && VER.includes(actor.role));
+    tipoValido(tipo);
+    if (!MES.test(String(mes))) invalido({ mes: 'Elige el mes.' });
+    const cfg = await vigente(tipo);
+    if (!cfg) throw new HttpError(409, `Primero configura el ${NOMBRE[tipo].toLowerCase()}.`);
+    const medicos = new Map((await data.list('medicos')).map((m) => [m.id, m]));
+    const out = [];
+    for (const p of await data.list('aporteParticipaciones', { tipo })) {
+      if (!evaluable(p) || mesInicial(p) > mes) continue;
+      const cerrados = await data.list('aportePeriodos', { participacionId: p.id });
+      const ya = cerrados.find((x) => x.mes === mes);
+      const calc = ya ?? await calcularMes(p, mes, cfg, cerrados, ajustes[p.id] ?? {});
+      out.push({ participacionId: p.id, medico: medicos.get(p.medicoId)?.nombre ?? 'Médico', cerrado: Boolean(ya), pendientesAntes: mesesPendientes(p, cerrados, mes).filter((m) => m < mes).length, ...pick(calc) });
+    }
+    return { tipo, mes, config: { id: cfg.id, version: cfg.version }, items: out.sort((a, b) => a.medico.localeCompare(b.medico, 'es')), puedeCerrar: mes < mesHoy() };
+  }
+  const pick = (c) => ({ generado: c.generado, pagable: c.pagable, diferido: c.diferido, logrado: c.logrado, ciclo: c.ciclo, resultado: c.resultado });
+
+  /**
+   * Cierra un mes (y los anteriores que falten, en orden) para toda la modalidad. Solo meses ya terminados. Lo
+   * cerrado se congela: guarda la versión de configuración, la actividad y los montos. Un mes cerrado no se repite.
+   */
+  async function cerrarMes(actor, tipo, mes, { ajustes = {} } = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia cierran meses de aportes.');
+    tipoValido(tipo);
+    if (!MES.test(String(mes))) invalido({ mes: 'Elige el mes.' });
+    if (mes >= mesHoy()) throw new HttpError(409, 'Solo se cierran meses ya terminados.');
+    const cfg = await vigente(tipo);
+    if (!cfg) throw new HttpError(409, `Primero configura el ${NOMBRE[tipo].toLowerCase()}.`);
+    let cerradosAhora = 0; const participaciones = [];
+    for (const p of await data.list('aporteParticipaciones', { tipo })) {
+      if (!evaluable(p)) continue;
+      const cerrados = await data.list('aportePeriodos', { participacionId: p.id });
+      const faltan = mesesPendientes(p, cerrados, mes);
+      if (!faltan.length) continue;
+      let activacion = p.fechaActivacion;
+      for (const m of faltan) {
+        const calc = await calcularMes(p, m, cfg, cerrados, m === mes ? ajustes[p.id] ?? {} : {});
+        let fila;
+        try {
+          fila = await data.insert('aportePeriodos', { participacionId: p.id, tipo, mes: m, configId: cfg.id, ...calc, fuente: 'cierre', cerradoPor: actor.id });
+        } catch (err) { if (err?.code === '23505') continue; throw err; } // otro cierre simultáneo ya lo guardó
+        cerrados.push(fila); cerradosAhora++;
+        if (!activacion && calc.generado > 0) activacion = `${m}-01`;
+      }
+      if (activacion !== p.fechaActivacion) await data.update('aporteParticipaciones', p.id, { fechaActivacion: activacion });
+      participaciones.push(p.id);
+    }
+    await audit({ actorId: actor.id, action: 'aporte_mes_cerrado', entity: 'aporte', entityId: `${tipo}:${mes}`, after: { tipo, mes, configVersion: cfg.version, meses: cerradosAhora, participaciones: participaciones.length } });
+    return { tipo, mes, mesesCerrados: cerradosAhora, participaciones: participaciones.length };
+  }
+
+  // ------------------------------------------------------------ ciclos, por pagar y pagos
+  /** Ciclos anuales con su liquidación. Lo pendiente de elegibilidad de un ciclo pasa al siguiente. */
+  function ciclosAnuales(p, periodos, cfg) {
+    const meta = p.metaMeses ?? cfg?.config.metaMeses ?? 12;
+    const porCiclo = new Map();
+    for (const x of periodos) { if (!porCiclo.has(x.ciclo)) porCiclo.set(x.ciclo, []); porCiclo.get(x.ciclo).push(x); }
+    const ini = mesInicial(p);
+    const ult = periodos.length ? Math.max(...periodos.map((x) => x.ciclo ?? 1)) : 1;
+    let arrastre = {}; const out = [];
+    for (let c = 1; c <= ult; c++) {
+      const ps = (porCiclo.get(c) ?? []).sort((a, b) => a.mes.localeCompare(b.mes));
+      const liq = liquidarCicloAnual({ periodos: ps.map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
+      const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado })), ...liq, arrastreRecibido: arrastre });
+      if (liq.completo) arrastre = liq.pendienteElegibilidad;
+    }
+    return out;
+  }
+  async function porPagarDe(p, periodos, pagos, cfgs) {
+    const pagado = new Set(pagos.map((x) => x.clave));
+    const out = [];
+    if (p.tipo === 'anual') {
+      const cfg = cfgs[0];
+      for (const c of ciclosAnuales(p, periodos, cfg)) {
+        const clave = `ciclo-${c.ciclo}`;
+        if (!c.completo || c.pagable <= 0 || pagado.has(clave)) continue;
+        out.push({ clave, titulo: `Ciclo ${c.ciclo} (${nombreMes(c.desde)} a ${nombreMes(c.hasta)})`, monto: c.pagable, meses: c.meses.map((m) => m.mes), desde: c.hasta, listo: true, isrPct: cfg?.config.isrPct ?? null });
+      }
+      return out;
+    }
+    const porId = new Map(cfgs.map((c) => [c.id, c]));
+    for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes))) {
+      const cfg = porId.get(x.configId) ?? cfgs[0];
+      const desde = fechaPagoMes(x.mes, cfg?.config.diaPago);
+      out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, listo: hoy() >= desde, isrPct: cfg?.config.isrPct ?? null });
+    }
+    return out;
+  }
+  async function resumen(p, cfgsPorTipo, medicos) {
+    const periodos = (await data.list('aportePeriodos', { participacionId: p.id })).sort((a, b) => a.mes.localeCompare(b.mes));
+    const pagos = (await data.list('aportePagos', { participacionId: p.id })).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const cfgs = cfgsPorTipo[p.tipo];
+    const porPagar = await porPagarDe(p, periodos, pagos, cfgs);
+    const ciclos = p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs[0]) : null;
+    const generado = r2(periodos.reduce((s, x) => s + x.generado, 0));
+    const pagado = r2(pagos.reduce((s, x) => s + x.monto, 0));
+    const pendiente = p.tipo === 'anual'
+      ? r2(Object.values(ciclos.at(-1)?.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0) + (ciclos.at(-1)?.completo ? 0 : ciclos.at(-1)?.generado ?? 0))
+      : r2(periodos.reduce((d, x) => (x.pagable > 0 ? 0 : d) + (Number(x.diferido) || 0), 0));
+    const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
+    const m = medicos.get(p.medicoId);
+    const cicloActual = ciclos?.at(-1) ?? null;
+    return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, estado, totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
+      proyeccionAnual: p.tipo === 'mensual' ? r2((p.montoMensual ?? 0) * 12) : null,
+      cicloActual: cicloActual && { ciclo: cicloActual.ciclo, meta: cicloActual.meta, logrados: cicloActual.logrados, fallidos: cicloActual.fallidos, faltan: cicloActual.faltan, desde: cicloActual.desde, hasta: cicloActual.hasta, meses: cicloActual.meses },
+      porPagar, ultimoMes: periodos.at(-1)?.mes ?? null };
+  }
+  async function cfgsTodas() { return Object.fromEntries(await Promise.all(TIPOS.map(async (t) => [t, await configs(t)]))); }
+  async function listar(actor, { tipo } = {}) {
+    permitir(activo(actor) && VER.includes(actor.role));
+    if (tipo) tipoValido(tipo);
+    const cfgs = await cfgsTodas(); const medicos = new Map((await data.list('medicos')).map((m) => [m.id, m]));
+    const ps = await data.list('aporteParticipaciones', tipo ? { tipo } : {});
+    const items = await Promise.all(ps.map((p) => resumen(p, cfgs, medicos)));
+    return { items: items.sort((a, b) => a.medico.localeCompare(b.medico, 'es')), configurado: Object.fromEntries(TIPOS.map((t) => [t, Boolean(cfgs[t][0])])) };
+  }
+  async function detalle(actor, id) {
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    const medico = await data.get('medicos', p.medicoId);
+    const propio = actor?.role === 'medico' && medico?.usuarioId === actor.id;
+    permitir(activo(actor) && (VER.includes(actor.role) || propio));
+    const cfgs = await cfgsTodas();
+    const r = await resumen(p, cfgs, new Map([[medico.id, medico]]));
+    const periodos = (await data.list('aportePeriodos', { participacionId: p.id })).sort((a, b) => a.mes.localeCompare(b.mes));
+    const versiones = new Map(cfgs[p.tipo].map((c) => [c.id, c.version]));
+    const pagos = await data.list('aportePagos', { participacionId: p.id });
+    return { ...r, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos: p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs.anual[0]) : null };
+  }
+  /**
+   * Paga lo que está listo. Recalcula en el servidor qué se puede pagar; el índice único impide pagar dos veces
+   * el mismo mes o ciclo aunque dos personas lo intenten a la vez.
+   */
+  async function pagar(actor, id, { clave, referencia } = {}) {
+    permitir(activo(actor) && PAGAR.includes(actor.role), 'Solo la administración, la gerencia o finanzas registran pagos de aportes.');
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    if (p.estadoManual) throw new HttpError(409, `El aporte está ${p.estadoManual}: no se paga.`);
+    const cfgs = await cfgsTodas();
+    const periodos = await data.list('aportePeriodos', { participacionId: p.id });
+    const pagos = await data.list('aportePagos', { participacionId: p.id });
+    if (pagos.some((x) => x.clave === clave)) throw new HttpError(409, 'Ese período ya está pagado.');
+    const item = (await porPagarDe(p, periodos, pagos, cfgs[p.tipo])).find((x) => x.clave === clave);
+    if (!item) throw new HttpError(409, 'Ese período no tiene monto por pagar.');
+    if (!item.listo) throw new HttpError(409, `Todavía no se puede pagar: desde el ${item.desde}.`);
+    const { monto, isr, neto } = retencion(item.monto, item.isrPct);
+    let fila;
+    try {
+      fila = await data.insert('aportePagos', { participacionId: p.id, tipo: p.tipo, clave, meses: item.meses, monto, isr, neto, detalle: { titulo: item.titulo, isrPct: item.isrPct ?? 0 }, pagadoPor: actor.id, referencia: String(referencia ?? '').trim().slice(0, 120) || null });
+    } catch (err) { if (err?.code === '23505') throw new HttpError(409, 'Ese período ya está pagado.'); throw err; }
+    await audit({ actorId: actor.id, action: 'aporte_pagado', entity: 'aporte_participacion', entityId: p.id, after: { clave, monto, isr, neto, meses: item.meses } });
+    return fila;
+  }
+  /** El médico ve sus propios aportes (solo lectura). */
+  async function mios(actor) {
+    permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
+    const med = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
+    if (!med) return { items: [] };
+    const cfgs = await cfgsTodas();
+    const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
+    return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))) };
+  }
+
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios };
+}

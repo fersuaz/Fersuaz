@@ -29,6 +29,10 @@ export const COLECCIONES = {
   preregistros: { tabla: 'preregistros', campos: ['email', 'nombre', 'telefono', 'posicion', 'provincias', 'estado', 'usuarioId', 'creadoPor'], json: ['provincias'] },
   preciosMedicamento: { tabla: 'precios_medicamento', campos: ['medicamentoId', 'precio', 'vigenteDesde', 'fuente', 'registradoPor'], json: [] },
   nochesFuera: { tabla: 'noches_fuera', campos: ['representanteId', 'fecha', 'provincia', 'municipio', 'hotelId', 'nota', 'creadoPor'], json: [] },
+  aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
+  aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor'], json: ['medicamentos'] },
+  aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
+  aportePagos: { tabla: 'aporte_pagos', campos: ['participacionId', 'tipo', 'clave', 'meses', 'monto', 'isr', 'neto', 'detalle', 'pagadoPor', 'referencia'], json: ['meses', 'detalle'] },
   cronogramas: { tabla: 'cronogramas', campos: ['representanteId', 'fecha', 'lugares', 'nota', 'estado', 'motivo', 'creadoPor', 'kmEstimado', 'minutosEstimados', 'kmOrigen', 'duermeFuera', 'hotelId'], json: ['lugares'] },
   notificaciones: { tabla: 'notificaciones', campos: ['usuarioId', 'tipo', 'titulo', 'texto', 'enlace', 'leida', 'correo'], json: [] },
   presupuestos: { tabla: 'presupuestos_viatico', campos: ['representanteId', 'mes', 'detalle', 'supuestos', 'total', 'estado', 'montoAprobado', 'aprobadoPor', 'motivo', 'desembolsos', 'gastos', 'liquidacion', 'ajustes', 'origen'], json: ['detalle', 'supuestos', 'desembolsos', 'gastos', 'liquidacion', 'ajustes'] },
@@ -80,7 +84,7 @@ export class PgData {
     for (const f of c.campos) {
       let v = r[snake(f)];
       if (v instanceof Date) v = v.toISOString().slice(0, 10);
-      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno'].includes(f)) v = Number(v);
+      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
       out[f] = v;
     }
     return out;

@@ -1207,3 +1207,35 @@ span.lugar-mini.vacia { display: inline-block; }
 @media (max-width: 600px) { .kpi-periodo .field { width: auto; flex: 1 1 8rem; } .kpi-total { justify-items: stretch; } }
 .kpi-cifras { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
 .kpi-fuente .segmentos, .kpi-ver .segmentos { margin: 0; }
+
+/* Aportes a médicos */
+.ciclo-visual { display: grid; gap: .3rem; min-width: 9rem; }
+.ciclo-cajas { display: flex; flex-wrap: wrap; gap: 3px; }
+.ciclo-mes { width: 14px; height: 14px; border-radius: 4px; background: #E9F0F6; border: 1px solid #C7D6E3; }
+.ciclo-mes.logrado { background: #003463; border-color: #003463; }
+.ciclo-mes.fallido { background: #fff; border: 1px dashed #C0462C; }
+.ap-fechas { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 1rem; }
+.ap-fechas input[type=date], #dialogo .field input:not([type=checkbox]), #dialogo .field select { font: inherit; font-size: .95rem; color: #0F2A44; background: #fff; border: 1px solid #C7D6E3; border-radius: 10px; padding: .55rem .7rem; width: 100%; min-height: 44px; }
+.ap-meds { display: grid; gap: .5rem; margin-bottom: .5rem; }
+.ap-med { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 8rem auto; gap: .5rem; align-items: end; }
+.ap-med label, .ap-cat label { display: grid; gap: .25rem; font-size: .8rem; color: #52677A; min-width: 0; }
+.ap-med select, .ap-med input, .ap-cat select, .ap-cat input:not([type=checkbox]) { font: inherit; font-size: .95rem; color: #0F2A44; background: #fff; border: 1px solid #C7D6E3; border-radius: 10px; padding: .5rem .6rem; width: 100%; min-height: 44px; min-width: 0; }
+.ap-med :is(select, input):focus-visible, .ap-cat :is(select, input):focus-visible, .ap-fechas input:focus-visible { border-color: #246C8E; outline: none; box-shadow: 0 0 0 3px rgba(36, 108, 142, .25); }
+.ap-cats { display: grid; gap: .6rem; margin: .5rem 0; }
+.ap-cat { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; padding: .75rem; border: 1px solid #C7D6E3; border-radius: 12px; background: #F5F8FB; }
+.ap-cat > label { flex: 1 1 7.5rem; }
+.ap-cat > .btn-enlace { flex: 0 0 auto; min-height: 44px; }
+.ap-cat-id { flex: 0 0 2.5rem; min-height: 44px; display: flex; align-items: center; font-family: Poppins, sans-serif; font-weight: 600; color: #003463; align-self: center; }
+.ap-cat .check { display: flex; align-items: center; gap: .4rem; font-size: .9rem; color: #0F2A44; min-height: 44px; }
+.ap-ciclos, .ap-mios { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.ap-ciclo h3, .ap-mio h2 { font-family: Poppins, sans-serif; font-weight: 600; color: #003463; font-size: 1.05rem; margin: 0 0 .6rem; }
+.ap-liq { display: grid; gap: .35rem; margin: .75rem 0; }
+.ap-liq > div { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #E9F0F6; padding-bottom: .3rem; }
+.ap-liq dt { color: #52677A; font-size: .9rem; }
+.ap-liq dd { margin: 0; font-weight: 600; color: #0F2A44; }
+@media (max-width: 700px) { .ap-med { grid-template-columns: 1fr 1fr; } .ap-med > label:first-child { grid-column: 1 / -1; } .ap-cat-id { flex-basis: 100%; min-height: 0; } }
+.ap-cifras dd { font-size: clamp(1.15rem, 1.6vw, 1.5rem); overflow-wrap: anywhere; }
+.ap-cifras .chip { white-space: normal; }
+.ap-h2 { margin: 2rem 0 .75rem; }
+.ap-rango { display: block; font-family: Figtree, sans-serif; font-weight: 400; margin-top: .15rem; }
+.ap-liq dd { white-space: nowrap; }

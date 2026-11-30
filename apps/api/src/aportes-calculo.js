@@ -1,0 +1,190 @@
+// Cálculo de los aportes a médicos. Funciones puras: no leen la base de datos ni la hora.
+// Tres modalidades independientes, cada una con su propia configuración:
+// - Anual: monto por categoría (fijo o por rangos de 2 a 7 tramos) por cada mes con actividad; se paga al
+//   completar el ciclo (meta de meses) lo que el médico logró. Lo diferido se suma al pago del ciclo cuando el
+//   medicamento alcanza sus meses mínimos; si no los alcanza, pasa al ciclo siguiente sin perderse.
+// - Mensual: monto fijo del médico por cada mes elegible; si aún no cumple los meses mínimos, queda diferido
+//   y se libera junto al primer mes que sí los cumpla.
+// - Rango: recetas válidas del mes × valor por receta (con mínimo de recetas opcional).
+
+export const TIPOS = ['anual', 'mensual', 'rango'];
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+export const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function mesSerial(m) { const [y, n] = String(m).split('-').map(Number); return y * 12 + n - 1; }
+export function mesDeSerial(s) { return `${Math.floor(s / 12)}-${String((s % 12) + 1).padStart(2, '0')}`; }
+export const sumarMeses = (m, d) => mesDeSerial(mesSerial(m) + d);
+export const mesDeFecha = (f) => (f ? String(f).slice(0, 7) : null);
+
+/** Porcentaje de cumplimiento de un medicamento en el mes: cajas recetadas contra las requeridas por su categoría. */
+export function pctDeActividad(cajas, requeridas) {
+  const c = Number(cajas) || 0; const req = Number(requeridas) || 0;
+  if (c <= 0) return 0;
+  return req > 0 ? Math.min(100, r2((c / req) * 100)) : 100;
+}
+
+/** Monto de una categoría según el porcentaje: fijo (todo si hay actividad) o por rangos (tramo alcanzado ÷ tramos). */
+export function montoCategoria(cat, pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const monto = Math.max(0, Number(cat?.monto) || 0);
+  if (p <= 0 || p < (Number(cat?.pctMinimo) || 0)) return 0;
+  if (cat?.modo !== 'rangos') return r2(monto);
+  const n = Math.max(2, Math.min(7, Number(cat.rangos) || 4));
+  // Tolerancia: los porcentajes vienen redondeados a 2 decimales (20 de 30 = 66.67 %, que es el 2.º tramo de 3).
+  const nivel = Math.max(1, Math.min(n, Math.ceil(p / (100 / n) - 1e-3)));
+  return r2((monto * nivel) / n);
+}
+
+const categoriaDe = (config, id) => (config?.categorias ?? []).find((c) => c.id === id) ?? null;
+
+/**
+ * Un mes del aporte anual. `actividad`: { medicamentoId: cajas } del médico en el mes.
+ * `meses`: { medicamentoId: meses con actividad ya contados en el ciclo }. `ajustes`: { medicamentoId: pct } (revisión).
+ */
+export function evaluarMesAnual({ config, medicamentos = [], actividad = {}, meses = {}, ajustes = {} }) {
+  const meds = medicamentos.map((m) => {
+    const cat = categoriaDe(config, m.categoria);
+    const cajas = Number(actividad[m.medicamentoId]) || 0;
+    const pct = ajustes[m.medicamentoId] != null ? Math.max(0, Math.min(100, Number(ajustes[m.medicamentoId]))) : pctDeActividad(cajas, cat?.unidadesRequeridas);
+    const monto = cat ? montoCategoria(cat, pct) : 0;
+    const mesesCalificados = (meses[m.medicamentoId] ?? 0) + (pct > 0 ? 1 : 0);
+    return { medicamentoId: m.medicamentoId, categoria: m.categoria, cajas, pct, monto, mesesCalificados, mesesMinimos: Number(m.mesesMinimos ?? cat?.mesesMinimos) || 1 };
+  });
+  const generado = r2(meds.reduce((s, m) => s + m.monto, 0));
+  // Mes logrado: al menos un medicamento generó aporte (las categorías sin monto cuentan como apoyo, no como logro).
+  return { meds, generado, logrado: generado > 0, pagable: 0, diferido: generado };
+}
+
+/**
+ * Ciclo anual. `periodos`: meses cerrados del ciclo (resultado de evaluarMesAnual). `arrastre`: { medicamentoId:
+ * { monto, meses } } pendiente de elegibilidad de ciclos anteriores. Completo cuando están cerrados los `meta` meses.
+ * Se paga lo logrado: cada medicamento que llegó a sus meses mínimos aporta todo lo que generó (incluido lo diferido
+ * y lo arrastrado); el que no llegó pasa al ciclo siguiente.
+ */
+export function liquidarCicloAnual({ periodos = [], meta = 12, arrastre = {} }) {
+  const porMed = new Map();
+  for (const [id, a] of Object.entries(arrastre)) porMed.set(id, { monto: Number(a.monto) || 0, meses: Number(a.meses) || 0, minimos: Number(a.minimos) || 1, deArrastre: Number(a.monto) || 0 });
+  let logrados = 0;
+  for (const p of periodos) {
+    if (p.logrado) logrados++;
+    for (const m of p.meds ?? []) {
+      const x = porMed.get(m.medicamentoId) ?? { monto: 0, meses: 0, minimos: 1, deArrastre: 0 };
+      x.monto += Number(m.monto) || 0; if (m.monto > 0) x.meses += 1; x.minimos = Math.max(1, Number(m.mesesMinimos) || x.minimos);
+      porMed.set(m.medicamentoId, x);
+    }
+  }
+  const completo = periodos.length >= meta;
+  let pagable = 0; const pendiente = {}; const detalle = [];
+  for (const [id, x] of porMed) {
+    const cumple = x.meses >= x.minimos;
+    if (cumple) pagable += x.monto;
+    else if (x.monto > 0) pendiente[id] = { monto: r2(x.monto), meses: x.meses, minimos: x.minimos };
+    detalle.push({ medicamentoId: id, monto: r2(x.monto), meses: x.meses, minimos: x.minimos, deArrastre: r2(x.deArrastre), cumple });
+  }
+  const generado = r2(periodos.reduce((s, p) => s + (Number(p.generado) || 0), 0));
+  return { completo, meta, cerrados: periodos.length, logrados, fallidos: periodos.length - logrados, faltan: Math.max(0, meta - periodos.length), generado, pagable: r2(pagable), pendienteElegibilidad: pendiente, detalle };
+}
+
+/**
+ * Un mes del aporte mensual: el monto fijo del médico si tiene al menos un medicamento elegible con actividad.
+ * Si ningún medicamento activo cumple aún sus meses mínimos, queda diferido; el primer mes que cumpla libera lo diferido.
+ */
+export function evaluarMesMensual({ config, montoMensual, medicamentos = [], actividad = {}, meses = {}, ajustes = {}, diferidoPrevio = 0 }) {
+  const meds = medicamentos.map((m) => {
+    const cat = categoriaDe(config, m.categoria);
+    const cajas = Number(actividad[m.medicamentoId]) || 0;
+    const pct = ajustes[m.medicamentoId] != null ? Math.max(0, Math.min(100, Number(ajustes[m.medicamentoId]))) : pctDeActividad(cajas, cat?.unidadesRequeridas);
+    const elegible = Boolean(cat) && cat.elegible !== false && pct > 0 && pct >= (Number(cat.pctMinimo) || 0);
+    const mesesCalificados = (meses[m.medicamentoId] ?? 0) + (elegible ? 1 : 0);
+    return { medicamentoId: m.medicamentoId, categoria: m.categoria, cajas, pct, elegible, mesesCalificados, mesesMinimos: Number(m.mesesMinimos ?? cat?.mesesMinimos) || 1 };
+  });
+  const activos = meds.filter((m) => m.elegible);
+  const generado = activos.length ? r2(Math.max(0, Number(montoMensual) || 0)) : 0;
+  const cumple = activos.some((m) => m.mesesCalificados >= m.mesesMinimos);
+  const pagable = generado > 0 && cumple ? r2(generado + (Number(diferidoPrevio) || 0)) : 0;
+  const diferido = generado > 0 && !cumple ? generado : 0;
+  return { meds, generado, logrado: generado > 0, cumpleMinimos: cumple, pagable, diferido, liberado: pagable > 0 ? r2(Number(diferidoPrevio) || 0) : 0 };
+}
+
+/** Un mes del aporte rango: recetas válidas (aprobadas, con medicamento elegible) × valor por receta. */
+export function evaluarMesRango({ config, recetas = [] }) {
+  const elegibles = new Set(config?.medicamentos ?? []);
+  const validas = recetas.filter((r) => (r.items ?? []).some((l) => !elegibles.size || elegibles.has(l.medicamentoId)));
+  const n = validas.length; const valor = Math.max(0, Number(config?.valorPorReceta) || 0); const min = Math.max(0, Number(config?.minRecetas) || 0);
+  const generado = n >= min && n > 0 ? r2(n * valor) : 0;
+  return { recetas: n, recetaIds: validas.map((r) => r.id), valorPorReceta: valor, minRecetas: min, generado, logrado: generado > 0, pagable: generado, diferido: 0 };
+}
+
+/** Desde qué fecha se puede pagar un mes (mensual y rango): el día configurado del mes siguiente. */
+export function fechaPagoMes(mes, diaPago) {
+  const d = Math.max(1, Math.min(28, Number(diaPago) || 1));
+  return `${sumarMeses(mes, 1)}-${String(d).padStart(2, '0')}`;
+}
+
+/** ISR retenido y neto de un pago. `isrPct` lo configura la administración (vacío = no se retiene). */
+export function retencion(monto, isrPct) {
+  const m = r2(monto); const p = Math.max(0, Math.min(100, Number(isrPct) || 0));
+  const isr = r2((m * p) / 100);
+  return { monto: m, isr, neto: r2(m - isr) };
+}
+
+/** Ciclo (1, 2, …) al que pertenece un mes, contando desde el mes de inicio en bloques de `meta` meses. */
+export function cicloDe(mes, inicio, meta) {
+  const d = mesSerial(mes) - mesSerial(inicio);
+  return d < 0 ? 0 : Math.floor(d / Math.max(1, meta)) + 1;
+}
+
+/**
+ * Estado de la participación según fechas, meses y pagos. `manual` (suspendido o cerrado) manda.
+ * `hayPorPagar`: algún monto listo para pagar; `hayPendiente`: diferido o pendiente de elegibilidad.
+ */
+export function estadoParticipacion({ manual, fechaAceptacion, fechaInicio, fechaActivacion, hoy, hayPorPagar, hayPendiente, ultimoPago }) {
+  if (manual === 'suspendido') return 'suspendido';
+  if (manual === 'cerrado') return 'cerrado';
+  if (!fechaAceptacion) return 'pendiente_aceptacion';
+  if (!fechaInicio) return 'aceptado';
+  if (fechaInicio > hoy) return 'pendiente_inicio';
+  if (hayPorPagar) return 'pendiente_pago';
+  if (!fechaActivacion) return 'en_evaluacion';
+  if (hayPendiente) return 'pendiente_cumplimiento';
+  if (ultimoPago) return 'pagado';
+  return 'activo';
+}
+
+/** Valida y normaliza la configuración de una modalidad. Devuelve { config, errores }. */
+export function validarConfig(tipo, x = {}) {
+  const e = {};
+  const num = (v, k, { min = 0, max = 1e9, entero = false, requerido = false } = {}) => {
+    if (v === '' || v == null) { if (requerido) e[k] = 'Requerido.'; return null; }
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || n > max || (entero && !Number.isInteger(n))) { e[k] = `Debe ser un número${entero ? ' entero' : ''} entre ${min} y ${max}.`; return null; }
+    return n;
+  };
+  const config = { isrPct: num(x.isrPct, 'isrPct', { max: 100 }) };
+  if (tipo === 'anual' || tipo === 'mensual') {
+    const cats = Array.isArray(x.categorias) ? x.categorias : [];
+    if (!cats.length) e.categorias = 'Agrega al menos una categoría.';
+    if (cats.length > 7) e.categorias = 'Máximo 7 categorías (C1 a C7).';
+    const ids = new Set();
+    config.categorias = cats.map((c, i) => {
+      const id = `C${i + 1}`; ids.add(id);
+      const modo = c.modo === 'rangos' ? 'rangos' : 'fijo';
+      return {
+        id, etiqueta: String(c.etiqueta ?? '').trim().slice(0, 60) || id, modo, elegible: c.elegible !== false,
+        monto: tipo === 'anual' ? num(c.monto, `categorias.${i}.monto`, { requerido: true }) ?? 0 : null,
+        rangos: modo === 'rangos' ? num(c.rangos, `categorias.${i}.rangos`, { min: 2, max: 7, entero: true, requerido: true }) ?? 4 : null,
+        unidadesRequeridas: num(c.unidadesRequeridas, `categorias.${i}.unidadesRequeridas`, { max: 100000 }),
+        pctMinimo: num(c.pctMinimo, `categorias.${i}.pctMinimo`, { max: 100 }) ?? 0,
+        mesesMinimos: num(c.mesesMinimos, `categorias.${i}.mesesMinimos`, { min: 1, max: 60, entero: true }) ?? 1,
+      };
+    });
+  }
+  if (tipo === 'anual') config.metaMeses = num(x.metaMeses, 'metaMeses', { min: 1, max: 60, entero: true, requerido: true }) ?? 12;
+  if (tipo === 'mensual' || tipo === 'rango') config.diaPago = num(x.diaPago, 'diaPago', { min: 1, max: 28, entero: true, requerido: true }) ?? 1;
+  if (tipo === 'rango') {
+    config.valorPorReceta = num(x.valorPorReceta, 'valorPorReceta', { min: 0.01, max: 1e6, requerido: true });
+    config.minRecetas = num(x.minRecetas, 'minRecetas', { max: 100000, entero: true }) ?? 0;
+    config.medicamentos = Array.isArray(x.medicamentos) ? [...new Set(x.medicamentos.map(String))] : [];
+  }
+  return { config, errores: e };
+}
