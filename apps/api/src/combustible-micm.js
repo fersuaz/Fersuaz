@@ -17,10 +17,11 @@ const ETIQUETAS = [
   ['glp', /^(gas licuado|glp\b)/],
 ];
 
-/** "del 14 al 20 de noviembre del 2026" · "del 31 de octubre al 06 noviembre del 2026" · "del 27 de diciembre del 2025 al 02 de enero del 2026" */
+/** "del 14 al 20 de noviembre del 2026" · "28 de noviembre al 04 de diciembre del 2026" · "del 31 de octubre al 06 noviembre del 2026" · "del 27 de diciembre del 2025 al 02 de enero del 2026" */
 export function vigenciaDeTitulo(titulo) {
   const t = sin(titulo).replace(/\s+/g, ' ');
-  const m = t.match(/del? (\d{1,2})(?: de)? ?([a-z]+)?(?: (?:de|del) (\d{4}))? al (\d{1,2})(?: de)? ([a-z]+)(?: (?:de|del) (\d{4}))?/);
+  // El "del" inicial es opcional: el MICM a veces titula "28 de noviembre al 04 de diciembre del 2026".
+  const m = t.match(/(?:^|\bdel? |\s)(\d{1,2})(?: de)? ?([a-z]+)?(?: (?:de|del) (\d{4}))? al (\d{1,2})(?: de)? ([a-z]+)(?: (?:de|del) (\d{4}))?/);
   if (!m) return null;
   const [, d1, m1, y1, d2, m2, y2] = m;
   const mesFin = MESES[m2]; const mesIni = m1 && MESES[m1] ? MESES[m1] : mesFin;
@@ -34,14 +35,17 @@ export function vigenciaDeTitulo(titulo) {
 /** Primer aviso del listado: título, enlace al PDF y vigencia. */
 export function avisoMasReciente(html) {
   const limpio = String(html).replace(/\s+/g, ' ');
-  const re = /Aviso Precios Combustibles ([^<]{6,120}?)\s*<\/h\d>[\s\S]{0,3000}?href="([^"]+\.pdf)"/i;
-  const m = limpio.match(re);
-  if (!m) return null;
-  const titulo = `Aviso Precios Combustibles ${m[1].trim()}`;
-  const v = vigenciaDeTitulo(m[1]);
-  if (!v) return null;
-  const pdf = new URL(m[2].replace(/&amp;/g, '&'), URL_AVISOS).href;
-  return { titulo, pdf, ...v };
+  const re = /Aviso Precios Combustibles ([^<]{6,120}?)\s*<\/h\d>[\s\S]{0,3000}?href="([^"]+\.pdf)"/gi;
+  // El listado va del más nuevo al más viejo: el primero cuyo título se entienda. Si un título viene con otra
+  // redacción, se usa el siguiente y no se queda sin aviso; el más reciente por fecha gana.
+  const avisos = [];
+  for (const m of limpio.matchAll(re)) {
+    const v = vigenciaDeTitulo(m[1]);
+    if (!v) continue;
+    avisos.push({ titulo: `Aviso Precios Combustibles ${m[1].trim()}`, pdf: new URL(m[2].replace(/&amp;/g, '&'), URL_AVISOS).href, ...v });
+    if (avisos.length >= 4) break;
+  }
+  return avisos.sort((a, b) => b.desde.localeCompare(a.desde))[0] ?? null;
 }
 
 const NUM = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/;

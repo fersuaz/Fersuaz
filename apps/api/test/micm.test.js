@@ -14,6 +14,8 @@ test('vigencia: lee los tres formatos de título del MICM', () => {
   assert.deepEqual(vigenciaDeTitulo('del 31 de octubre al 06 noviembre del 2026'), { desde: '2026-10-31', hasta: '2026-11-06' });
   assert.deepEqual(vigenciaDeTitulo('del 27 de diciembre del 2025 al 02 de enero del 2026'), { desde: '2025-12-27', hasta: '2026-01-02' });
   assert.deepEqual(vigenciaDeTitulo('del 27 de diciembre al 02 de enero del 2026'), { desde: '2025-12-27', hasta: '2026-01-02' });
+  assert.deepEqual(vigenciaDeTitulo('28 de noviembre al 04 de diciembre del 2026'), { desde: '2026-11-28', hasta: '2026-12-04' }, 'sin "del" al inicio');
+  assert.deepEqual(vigenciaDeTitulo('Aviso Precios Combustibles 28 de noviembre al 04 de diciembre del 2026'), { desde: '2026-11-28', hasta: '2026-12-04' });
   assert.equal(vigenciaDeTitulo('semana próxima'), null);
 });
 
@@ -21,6 +23,12 @@ test('listado: toma el aviso más reciente y su PDF', () => {
   const a = avisoMasReciente(fx('listado-micm-ejemplo.html').toString());
   assert.equal(a.desde, '2026-11-14');
   assert.equal(a.pdf, 'https://micm.gob.do/wp-content/uploads/2026/11/AVISO-PRE.-SEM.CORTE-14-20-NOV-DE-2026.pdf');
+  // Título sin "del" al inicio (así salió el aviso del 28 nov al 4 dic de 2026) y uno que no se entiende
+  const nuevo = '<h2>Aviso Precios Combustibles 28 de noviembre al 04 de diciembre del 2026</h2><a href="/wp-content/uploads/2026/11/AVISO-PRE.-SEM.CORTE-28-NOV-04-DIC-DE-2026.pdf">Descargar .PDF</a>';
+  const b = avisoMasReciente(nuevo + fx('listado-micm-ejemplo.html').toString());
+  assert.deepEqual([b.desde, b.hasta, b.pdf], ['2026-11-28', '2026-12-04', 'https://micm.gob.do/wp-content/uploads/2026/11/AVISO-PRE.-SEM.CORTE-28-NOV-04-DIC-DE-2026.pdf']);
+  const raro = '<h2>Aviso Precios Combustibles semana especial</h2><a href="/x.pdf">PDF</a>';
+  assert.equal(avisoMasReciente(raro + fx('listado-micm-ejemplo.html').toString()).desde, '2026-11-14', 'si el primero no se entiende, usa el siguiente');
 });
 
 test('PDF: reconstruye filas por posición y verifica que los componentes sumen el precio oficial', () => {
