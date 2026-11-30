@@ -3,6 +3,10 @@
 # del mismo nombre; ${fersuaz-db.*} los resuelve DigitalOcean. Ningún secreto vive en este archivo.
 name: fersuaz-api
 region: nyc
+# Dominio propio de la API. El DNS vive en Cloudflare (CNAME api → la URL ondigitalocean.app, solo DNS, sin
+# proxy) y DigitalOcean emite el certificado. La URL ondigitalocean.app sigue funcionando.
+domains:
+  - { domain: api.fersuaz.net, type: ALIAS }
 services:
   - name: api
     github:
