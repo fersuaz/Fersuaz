@@ -57,32 +57,40 @@ export function evaluarMesAnual({ config, medicamentos = [], actividad = {}, mes
 
 /**
  * Ciclo anual. `periodos`: meses cerrados del ciclo (resultado de evaluarMesAnual). `arrastre`: { medicamentoId:
- * { monto, meses } } pendiente de elegibilidad de ciclos anteriores. Completo cuando están cerrados los `meta` meses.
- * Se paga lo logrado: cada medicamento que llegó a sus meses mínimos aporta todo lo que generó (incluido lo diferido
- * y lo arrastrado); el que no llegó pasa al ciclo siguiente.
+ * { monto, meses, minimos } } pendiente de elegibilidad de ciclos anteriores. Completo cuando están cerrados los `meta` meses.
+ * El aporte es UNA VEZ por medicamento en el ciclo (como en el portal anterior: C1 RD$ 40,000 por medicamento), no cada mes:
+ * es el promedio de lo que valió en los meses con actividad (en monto fijo, el monto de su categoría; por rangos, según su
+ * % de prescripción). Se paga lo logrado: el medicamento que llegó a sus meses mínimos paga su monto (más lo arrastrado);
+ * el que no llegó pasa al ciclo siguiente.
  */
 export function liquidarCicloAnual({ periodos = [], meta = 12, arrastre = {} }) {
   const porMed = new Map();
-  for (const [id, a] of Object.entries(arrastre)) porMed.set(id, { monto: Number(a.monto) || 0, meses: Number(a.meses) || 0, minimos: Number(a.minimos) || 1, deArrastre: Number(a.monto) || 0 });
+  const nuevo = () => ({ suma: 0, conMonto: 0, meses: 0, pctSuma: 0, minimos: 1, deArrastre: 0 });
+  for (const [id, a] of Object.entries(arrastre)) porMed.set(id, { ...nuevo(), meses: Number(a.meses) || 0, minimos: Number(a.minimos) || 1, deArrastre: Number(a.monto) || 0 });
   let logrados = 0;
   for (const p of periodos) {
     if (p.logrado) logrados++;
     for (const m of p.meds ?? []) {
-      const x = porMed.get(m.medicamentoId) ?? { monto: 0, meses: 0, minimos: 1, deArrastre: 0 };
-      x.monto += Number(m.monto) || 0; if (m.monto > 0) x.meses += 1; x.minimos = Math.max(1, Number(m.mesesMinimos) || x.minimos);
+      const x = porMed.get(m.medicamentoId) ?? nuevo();
+      const monto = Number(m.monto) || 0;
+      if (monto > 0) { x.suma += monto; x.conMonto += 1; x.meses += 1; }
+      x.pctSuma += Number(m.pct) || 0;
+      x.minimos = Math.max(1, Number(m.mesesMinimos) || x.minimos);
       porMed.set(m.medicamentoId, x);
     }
   }
   const completo = periodos.length >= meta;
-  let pagable = 0; const pendiente = {}; const detalle = [];
+  let pagable = 0; let generado = 0; const pendiente = {}; const detalle = [];
   for (const [id, x] of porMed) {
+    const delCiclo = x.conMonto ? x.suma / x.conMonto : 0;
+    const monto = r2(delCiclo + x.deArrastre);
     const cumple = x.meses >= x.minimos;
-    if (cumple) pagable += x.monto;
-    else if (x.monto > 0) pendiente[id] = { monto: r2(x.monto), meses: x.meses, minimos: x.minimos };
-    detalle.push({ medicamentoId: id, monto: r2(x.monto), meses: x.meses, minimos: x.minimos, deArrastre: r2(x.deArrastre), cumple });
+    generado += monto;
+    if (cumple) pagable += monto;
+    else if (monto > 0) pendiente[id] = { monto, meses: x.meses, minimos: x.minimos };
+    detalle.push({ medicamentoId: id, monto, delCiclo: r2(delCiclo), meses: x.meses, minimos: x.minimos, pctPromedio: periodos.length ? r2(x.pctSuma / periodos.length) : 0, deArrastre: r2(x.deArrastre), cumple });
   }
-  const generado = r2(periodos.reduce((s, p) => s + (Number(p.generado) || 0), 0));
-  return { completo, meta, cerrados: periodos.length, logrados, fallidos: periodos.length - logrados, faltan: Math.max(0, meta - periodos.length), generado, pagable: r2(pagable), pendienteElegibilidad: pendiente, detalle };
+  return { completo, meta, cerrados: periodos.length, logrados, fallidos: periodos.length - logrados, faltan: Math.max(0, meta - periodos.length), generado: r2(generado), pagable: r2(pagable), pendienteElegibilidad: pendiente, detalle };
 }
 
 /**
