@@ -1281,6 +1281,82 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
   return [puedeGestionAportes() ? form : h('div', { class: 'aviso' }, 'Solo la administración o la gerencia cambian la configuración.'), hist ? [h('h3', { class: 'rev-sub', style: 'margin-top:1.5rem' }, 'Historial de versiones'), h('p', { class: 'hint' }, 'Cada mes cerrado guarda la versión que usó. Cambiar la configuración no reescribe lo cerrado.'), hist] : null].flat().filter(Boolean);
 }
 
+/** Recorta la copia del portal anterior antes de subirla: solo perfiles con sus aportes y los pagos. Nada de usuarios ni claves. */
+function recortarPortalAnterior(estado) {
+  const med = (m) => (m && typeof m === 'object' ? { nombre: m.nombre ?? m.name, categoria: m.categoria ?? m.category, estado: m.estado, esCompetencia: m.esCompetencia, prescriptionPct: m.prescriptionPct ?? m.porcentajePrescripciones, generatedAmount: m.generatedAmount, payableAmount: m.payableAmount, deferredBalance: m.deferredBalance, monthsQualified: m.monthsQualified, minMonths: m.minMonths ?? m.mesesMinimos } : null);
+  const reg = (r) => (r && typeof r === 'object' ? { medicamentos: Array.isArray(r.medicamentos) ? r.medicamentos.map(med).filter(Boolean) : [], generatedTotal: r.generatedTotal, payableTotal: r.payableTotal, deferredTotal: r.deferredTotal, aporteBruto: r.aporteBruto, montoPagar: r.montoPagar, pagar: r.pagar, montoMensual: r.montoMensual, closeUp: r.closeUp, recetas: r.recetas, estado: r.estado, goalStatus: r.goalStatus } : null);
+  const snap = (s) => (s && typeof s === 'object' ? { tipoAporte: s.tipoAporte, fechaAceptacion: s.fechaAceptacion, fechaInicio: s.fechaInicio, fechaActivacion: s.fechaActivacion, mesesCumplimientoMeta: s.mesesCumplimientoMeta, montoMensual: s.montoMensual, estado: s.estado,
+    medicamentos: Array.isArray(s.medicamentos) ? s.medicamentos.map(med).filter(Boolean) : [], monthlyRecords: Object.fromEntries(Object.entries(s.monthlyRecords && typeof s.monthlyRecords === 'object' ? s.monthlyRecords : {}).filter(([k]) => /^\d{4}-\d{2}$/.test(k)).map(([k, r]) => [k, reg(r)])) } : null);
+  return {
+    doctorProfiles: (estado.doctorProfiles ?? []).filter((p) => p && typeof p === 'object').map((p) => ({ nombre: p.nombre, especialidad: p.especialidad, centro: p.centro, zona: p.zona, ...snap(p), tipoAporte: p.tipoAporte,
+      aportesPorTipo: p.aportesPorTipo && typeof p.aportesPorTipo === 'object' ? Object.fromEntries(Object.entries(p.aportesPorTipo).map(([t, s]) => [t, snap(s)])) : undefined })),
+    maPayments: (estado.maPayments ?? []).filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id, doctorName: x.doctorName, type: x.type, period: x.period, amount: x.amount, processedAt: x.processedAt })),
+  };
+}
+
+/** Importar el historial de aportes del portal anterior: archivo → vista previa → decisión → importar. */
+function seccionImportarAportes() {
+  const caja = h('div', { class: 'ap-importar' });
+  const res = h('div', { 'aria-live': 'polite' });
+  const inp = h('input', { type: 'file', id: 'ap-archivo', accept: '.json,application/json,text/plain' });
+  let fuente = null;
+  const revisar = async () => {
+    res.replaceChildren(h('p', { class: 'cargando' }, 'Leyendo el archivo…'));
+    const f = inp.files?.[0]; if (!f) { res.replaceChildren(); return; }
+    let estado;
+    try { const j = JSON.parse(await f.text()); estado = j?.state ?? j; } catch { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'El archivo no es un JSON válido. Guarda la página del paso 2 tal como aparece (Ctrl+S) y súbela otra vez.')); return; }
+    if (!Array.isArray(estado?.doctorProfiles)) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'Ese archivo no trae los perfiles de médicos. Revisa que sea la página del paso 2 y que entraste como administrador.')); return; }
+    fuente = recortarPortalAnterior(estado);
+    let v;
+    try { v = await api('POST', '/api/aportes/importar', { fuente }); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, e.message)); return; }
+    pintar(v);
+  };
+  inp.addEventListener('change', revisar);
+  const lista = (titulo, xs, abierto = false) => (xs.length ? h('details', { class: 'ap-det', ...(abierto ? { open: true } : {}) }, h('summary', {}, `${titulo} (${fmtN.format(xs.length)})`), h('ul', {}, ...xs.slice(0, 400).map((x) => h('li', {}, x))), xs.length > 400 ? h('p', { class: 'hint' }, `Y ${fmtN.format(xs.length - 400)} más.`) : null) : null);
+  const pintar = (v) => {
+    const r = v.resumen;
+    const radios = v.sinPago.cantidad ? h('fieldset', { class: 'ap-decision' },
+      h('legend', {}, `Lo pagable del historial sin pago registrado: ${fmtN.format(v.sinPago.cantidad)} mes(es) o ciclo(s), ${RD(v.sinPago.monto)}`),
+      h('p', { class: 'hint' }, 'El portal anterior no tiene el pago de estos períodos. Tú sabes si se pagaron por fuera.'),
+      ...[['pagado', 'Ya se pagaron', 'Se registran como pagados en el portal anterior, sin comprobante. No aparecerán por pagar.'], ['pendiente', 'Siguen por pagar', 'Quedan en "Listo para pagar" para pagarlos desde aquí.']].map(([val, t, d]) =>
+        h('label', { class: 'ap-opcion' }, h('input', { type: 'radio', name: 'ap-sinpago', value: val }), h('span', {}, h('strong', {}, t), h('small', { class: 'hint', style: 'display:block' }, d))))) : null;
+    const err = h('div', { role: 'alert' });
+    const boton = h('button', { class: 'btn', type: 'button' }, 'Importar historial');
+    boton.addEventListener('click', async () => {
+      const sinPago = v.sinPago.cantidad ? document.querySelector('[name=ap-sinpago]:checked')?.value : 'pendiente';
+      err.replaceChildren(); if (!sinPago) { err.append(h('div', { class: 'aviso error' }, 'Elige si lo pagable sin pago ya se pagó o sigue por pagar.')); return; }
+      if (!(await confirmar('Importar historial del portal anterior', `Se agregan ${fmtN.format(r.medicos)} médico(s) (${fmtN.format(r.nuevos)} nuevos), ${fmtN.format(r.meses)} mes(es) cerrados y ${fmtN.format(r.pagos)} pago(s). Lo que ya existe no se duplica ni se cambia. Los meses importados quedan como históricos y no se recalculan.`, { okTexto: 'Importar' }))) return;
+      boton.disabled = true; boton.textContent = 'Importando…';
+      try {
+        const a = (await api('POST', '/api/aportes/importar', { fuente, aplicar: true, sinPago })).aplicado;
+        res.replaceChildren(h('div', { class: 'aviso ok', role: 'status' }, `Listo. ${fmtN.format(a.medicosCreados)} médico(s) nuevo(s), ${fmtN.format(a.participacionesCreadas)} participación(es), ${fmtN.format(a.meses)} mes(es) y ${fmtN.format(a.pagos)} pago(s) importados${a.marcadosPagados ? ` (${fmtN.format(a.marcadosPagados)} marcados como pagados en el portal anterior)` : ''}.${a.mesesYaEstaban ? ` ${fmtN.format(a.mesesYaEstaban)} mes(es) ya estaban y no se tocaron.` : ''}${a.mesesAntesDeInicio ? ` ${fmtN.format(a.mesesAntesDeInicio)} mes(es) no se importaron porque son anteriores al inicio que ya tenía el médico en el portal nuevo; si debe empezar antes, corrige su fecha de inicio y vuelve a importar.` : ''}`),
+          h('p', {}, h('a', { href: '#aportes?tipo=anual&sec=medicos' }, 'Ver los aportes importados')));
+      } catch (e) { boton.disabled = false; boton.textContent = 'Importar historial'; err.append(h('div', { class: 'aviso error' }, e.message)); }
+    });
+    res.replaceChildren(...[
+      h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
+        kpi('Médicos', fmtN.format(r.medicos), `${fmtN.format(r.nuevos)} nuevo(s), ${fmtN.format(r.existentes)} ya en el portal`),
+        kpi('Aportes', fmtN.format(r.aportes.anual + r.aportes.mensual + r.aportes.rango), `Anual ${fmtN.format(r.aportes.anual)}, mensual ${fmtN.format(r.aportes.mensual)}, rango ${fmtN.format(r.aportes.rango)}`),
+        kpi('Meses cerrados', fmtN.format(r.meses), `${RD(r.generado)} generado`),
+        kpi('Pagos registrados', fmtN.format(r.pagos), RD(r.pagado))),
+      v.medicamentosSinEmparejar.length ? h('div', { class: 'aviso' }, h('strong', {}, `${fmtN.format(v.medicamentosSinEmparejar.length)} medicamento(s) del portal anterior no están en el catálogo. `),
+        'Su historial se importa igual con el nombre viejo, pero no se agregan a la participación. Si son productos actuales, agrégalos primero en ', h('a', { href: '#catalogo' }, 'Catálogo'), ' con el mismo nombre y vuelve a elegir el archivo.') : null,
+      lista('Medicamentos sin emparejar', v.medicamentosSinEmparejar.map((m) => m.nombre)),
+      lista('Médicos que se crean', v.nuevos),
+      lista('Avisos', v.avisos),
+      radios, err, h('div', { class: 'acciones' }, boton),
+    ].filter(Boolean));
+  };
+  caja.append(
+    h('ol', { class: 'ap-pasos' },
+      h('li', {}, 'Entra a ', h('a', { href: 'https://kpi.fersuaz.net', target: '_blank', rel: 'noopener' }, 'kpi.fersuaz.net'), ' como administrador.'),
+      h('li', {}, 'En esa misma pestaña abre ', h('a', { href: 'https://kpi.fersuaz.net/api.php?action=state_get', target: '_blank', rel: 'noopener' }, 'kpi.fersuaz.net/api.php?action=state_get'), ' y guarda la página en tu computadora (Ctrl+S o Archivo, Guardar como).'),
+      h('li', {}, 'Elige ese archivo aquí. Primero verás qué se va a importar; nada se guarda hasta que confirmes.')),
+    h('p', { class: 'hint' }, 'Del archivo solo salen de tu computadora los médicos, sus aportes y los pagos. Usuarios y claves del portal anterior se quedan fuera. El portal anterior no se modifica.'),
+    h('div', { class: 'field' }, h('label', { for: 'ap-archivo' }, 'Archivo del portal anterior (.json)'), inp), res);
+  return caja;
+}
+
 V.aportes = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const tipo = APORTE_TIPOS.some(([t]) => t === q.tipo) ? q.tipo : 'anual';
@@ -1332,12 +1408,13 @@ V.aportes = async () => {
       ].filter(Boolean));
     } catch (e) { cierre.append(h('div', { class: 'aviso error' }, e.message)); }
   } else cierre.append(h('div', { class: 'aviso' }, 'Primero configura esta modalidad.'));
-  return vistaS('aportes', ['medicos', 'cerrar', 'config'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (por receta). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
+  return vistaS('aportes', ['medicos', 'cerrar', 'config', 'importar'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (por receta). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
     h('div', { class: 'kpi-ver', style: 'margin-top:0' }, h('span', { class: 'kpi-etq' }, 'Modalidad'), segmentos('Modalidad de aporte', APORTE_TIPOS, tipo, (t) => irA('aportes', { tipo: t, sec: q.sec || 'medicos' }))),
     cifras,
     S('medicos', 'Médicos', puedeGestionAportes() ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarParticipacion(tipo)) recargar(); } }, 'Agregar médico')) : null, tablaMedicos),
     S('cerrar', 'Cerrar mes', h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'ap-mes' }, 'Mes'), mesIn)), cierre),
-    S('config', 'Configuración', ...formConfigAporte(tipo, cfg, meds, recargar)));
+    S('config', 'Configuración', ...formConfigAporte(tipo, cfg, meds, recargar)),
+    yo.role === 'administrador' ? S('importar', 'Importar historial', seccionImportarAportes()) : null);
 };
 
 /** Detalle de un médico en una modalidad: fechas, ciclos, meses cerrados, por pagar y pagos. */

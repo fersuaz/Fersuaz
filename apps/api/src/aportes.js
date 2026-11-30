@@ -7,6 +7,10 @@ import {
   TIPOS, MES, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
   liquidarCicloAnual, fechaPagoMes, retencion, estadoParticipacion, validarConfig,
 } from './aportes-calculo.js';
+import { provinciaOficial, municipioOficial } from './territorio.js';
+import { POR_CONFIRMAR } from './medicos.js';
+import { planImportacion, recortarFuente, norm as norm2 } from './aportes-importar.js';
+import { createHash } from 'node:crypto';
 
 const GESTION = ['administrador', 'gerencia'];
 const VER = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -328,5 +332,105 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))) };
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios };
+  // ------------------------------------------------------------ importar el historial del portal anterior
+  let importando = false;
+  /**
+   * body: { fuente: { doctorProfiles, maPayments }, aplicar: bool, sinPago: 'pagado' | 'pendiente' }.
+   * Sin aplicar devuelve la vista previa. Al aplicar, lo que ya existe no se duplica ni se cambia:
+   * meses y pagos tienen índice único y los médicos y participaciones existentes se reutilizan.
+   */
+  async function importarHistorial(actor, body = {}) {
+    permitir(activo(actor) && actor.role === 'administrador', 'Solo la administración importa el historial del portal anterior.');
+    const fuente = recortarFuente(body.fuente ?? {});
+    if (!fuente.doctorProfiles.length) invalido({ fuente: 'El archivo no tiene perfiles de médicos (doctorProfiles).' }, 'Ese archivo no parece la copia del portal anterior.');
+    const [medicos, medicamentos] = await Promise.all([data.list('medicos'), data.list('medicamentos')]);
+    const plan = planImportacion({ fuente, medicos: medicos.filter((m) => m.estado !== 'rechazado'), medicamentos, hastaMes: mesHoy() });
+    const huella = createHash('sha256').update(JSON.stringify(fuente)).digest('hex');
+    // Pagables históricos sin pago registrado en el portal anterior (meses o ciclos completos).
+    const pagadosViejos = new Set(plan.pagos.map((x) => `${x.clave}|${x.tipo}|${x.mes}`));
+    let sinPagoMonto = 0; let sinPagoCant = 0;
+    const metaGeneral = (await vigente('anual'))?.config.metaMeses ?? 12;
+    for (const it of plan.items) for (const a of it.aportes) {
+      if (a.tipo !== 'anual') {
+        for (const per of a.periodos) if (per.pagable > 0 && !pagadosViejos.has(`${it.clave}|${a.tipo}|${per.mes}`)) { sinPagoMonto += per.pagable; sinPagoCant++; }
+        continue;
+      }
+      // Anual: ciclos completos dentro del historial, como los liquidará el portal nuevo.
+      const meta = a.metaMeses ?? metaGeneral; const ini = mesDeFecha(a.fechaInicio) ?? a.periodos[0]?.mes; if (!ini) continue;
+      const porCiclo = new Map();
+      for (const per of a.periodos) { const c = cicloDe(per.mes, ini, meta) || 1; porCiclo.set(c, [...(porCiclo.get(c) ?? []), per]); }
+      let arrastre = {};
+      for (const c of [...porCiclo.keys()].sort((x, y) => x - y)) {
+        const liq = liquidarCicloAnual({ periodos: porCiclo.get(c).map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
+        if (!liq.completo) break;
+        arrastre = liq.pendienteElegibilidad;
+        const pagadoViejo = plan.pagos.some((x) => x.clave === it.clave && x.tipo === 'anual' && porCiclo.get(c).some((y) => y.mes === x.mes));
+        if (liq.pagable > 0 && !pagadoViejo) { sinPagoMonto += liq.pagable; sinPagoCant++; }
+      }
+    }
+    const vista = { huella, resumen: plan.resumen, avisos: plan.avisos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar,
+      nuevos: plan.items.filter((x) => x.nuevo).map((x) => x.nombre), sinPago: { cantidad: sinPagoCant, monto: r2(sinPagoMonto) } };
+    if (!body.aplicar) return vista;
+    if (!['pagado', 'pendiente'].includes(body.sinPago)) invalido({ sinPago: 'Elige qué hacer con lo pagable del historial que no tiene pago registrado.' });
+    if (importando) throw new HttpError(409, 'Ya hay una importación en curso. Espera a que termine.');
+    importando = true;
+    const cont = { medicosCreados: 0, participacionesCreadas: 0, meses: 0, mesesYaEstaban: 0, pagos: 0, pagosYaEstaban: 0, marcadosPagados: 0 };
+    try {
+      const cfgs = await cfgsTodas();
+      const insertar = async (col, fila, clave) => { try { await data.insert(col, fila); cont[clave]++; return true; } catch (e) { if (e.code === '23505' || /duplicad|unique/i.test(e.message)) { cont[`${clave}YaEstaban`] = (cont[`${clave}YaEstaban`] ?? 0) + 1; return false; } throw e; } };
+      for (const it of plan.items) {
+        let medicoId = it.medicoId;
+        if (!medicoId) {
+          const ya = (await data.list('medicos')).find((m) => norm2(m.nombre) === it.clave);
+          const provincia = provinciaOficial(it.zona) ?? POR_CONFIRMAR;
+          medicoId = ya?.id ?? (await data.insert('medicos', { nombre: it.nombre, especialidad: it.especialidad ?? POR_CONFIRMAR, centro: it.centro, provincia, municipio: (provincia !== POR_CONFIRMAR && municipioOficial(provincia, it.zona)) || POR_CONFIRMAR, estado: 'validado', fuente: 'portal-anterior', creadoPor: actor.id })).id;
+          if (!ya) cont.medicosCreados++;
+        }
+        for (const a of it.aportes) {
+          let p = (await data.list('aporteParticipaciones', { medicoId, tipo: a.tipo }))[0];
+          if (!p) {
+            p = await data.insert('aporteParticipaciones', { medicoId, tipo: a.tipo, fechaAceptacion: a.fechaAceptacion, fechaInicio: a.fechaInicio, fechaActivacion: a.fechaActivacion, montoMensual: a.montoMensual, metaMeses: a.metaMeses, medicamentos: a.medicamentos, motivo: 'Importado del portal anterior', creadoPor: actor.id, actualizadoPor: actor.id });
+            cont.participacionesCreadas++;
+          }
+          const meta = p.metaMeses ?? cfgs.anual[0]?.config.metaMeses ?? 12;
+          const yaCerrados = new Set((await data.list('aportePeriodos', { participacionId: p.id })).map((x) => x.mes));
+          for (const per of a.periodos) {
+            if (yaCerrados.has(per.mes)) { cont.mesesYaEstaban++; continue; }
+            if (mesInicial(p) && per.mes < mesInicial(p)) { cont.mesesAntesDeInicio = (cont.mesesAntesDeInicio ?? 0) + 1; continue; } // la participación que ya existía empieza después
+            await insertar('aportePeriodos', { participacionId: p.id, tipo: a.tipo, mes: per.mes, configId: null, entrada: { fuente: 'portal-anterior', tipoOriginal: a.tipoOriginal, huella }, resultado: per.resultado,
+              generado: per.generado, pagable: per.pagable, diferido: per.diferido, logrado: per.logrado, ciclo: a.tipo === 'anual' ? (cicloDe(per.mes, mesInicial(p) ?? a.periodos[0].mes, meta) || 1) : null, fuente: 'historico', cerradoPor: actor.id }, 'meses');
+          }
+          // Pagos del portal anterior de esta modalidad
+          const periodos = await data.list('aportePeriodos', { participacionId: p.id });
+          const ciclos = a.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs.anual[0]) : [];
+          const existentes = await data.list('aportePagos', { participacionId: p.id });
+          const usadas = new Set(existentes.map((x) => x.clave));
+          const importados = new Set(existentes.map((x) => x.detalle?.idOriginal).filter(Boolean));
+          for (const x of plan.pagos.filter((y) => y.clave === it.clave && y.tipo === a.tipo)) {
+            if (importados.has(x.idOriginal)) { cont.pagosYaEstaban++; continue; }
+            let clave = `historico-${x.idOriginal}`;
+            if (a.tipo === 'anual') { const c = x.mes && ciclos.find((y) => y.completo && y.meses.some((m) => m.mes === x.mes)); if (c && !usadas.has(`ciclo-${c.ciclo}`)) clave = `ciclo-${c.ciclo}`; }
+            else if (x.mes && periodos.some((y) => y.mes === x.mes) && !usadas.has(x.mes)) clave = x.mes;
+            if (usadas.has(clave)) { cont.pagosYaEstaban++; continue; }
+            if (await insertar('aportePagos', { participacionId: p.id, tipo: a.tipo, clave, meses: x.mes ? [x.mes] : [], monto: x.monto, isr: 0, neto: x.monto,
+              detalle: { titulo: `Portal anterior${x.periodoOriginal ? `: ${x.periodoOriginal}` : ''}`, fuente: 'portal-anterior', idOriginal: x.idOriginal, procesado: x.procesado, isrPct: 0 }, pagadoPor: actor.id, referencia: 'Pago registrado en el portal anterior' }, 'pagos')) usadas.add(clave);
+          }
+          // Lo pagable del historial sin pago registrado: solo si la administración dijo que ya se pagó.
+          if (body.sinPago === 'pagado') {
+            const pagos = await data.list('aportePagos', { participacionId: p.id });
+            const historicos = new Set(periodos.filter((y) => y.fuente === 'historico').map((y) => y.mes));
+            for (const x of await porPagarDe(p, periodos, pagos, cfgs[p.tipo])) {
+              if (!x.meses.length || !x.meses.every((m) => historicos.has(m))) continue;
+              if (await insertar('aportePagos', { participacionId: p.id, tipo: p.tipo, clave: x.clave, meses: x.meses, monto: x.monto, isr: 0, neto: x.monto,
+                detalle: { titulo: x.titulo, fuente: 'portal-anterior', sinComprobante: true, isrPct: 0 }, pagadoPor: actor.id, referencia: 'Pagado en el portal anterior (sin comprobante registrado)' }, 'pagos')) cont.marcadosPagados++;
+            }
+          }
+        }
+      }
+      await audit({ actorId: actor.id, action: 'aportes_historial_importado', entity: 'aporte_importacion', entityId: null, before: null, after: { huella, resumen: plan.resumen, ...cont, sinPago: body.sinPago } });
+      return { ...vista, aplicado: cont };
+    } finally { importando = false; }
+  }
+
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial };
 }
