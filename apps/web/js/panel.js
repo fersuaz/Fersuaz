@@ -1328,14 +1328,20 @@ function seccionImportarAportes() {
   let fuente = null; const mapeo = {}; let base = { economicos: [], tabla: [] };
   const previsualizar = async () => {
     let v;
-    try { v = await api('POST', '/api/aportes/importar', { fuente, mapeo }); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, e.message)); return; }
+    // Solo es la vista previa: nada se guarda, así que no sale el aviso de "cambios guardados".
+    avisosEnPausa = true;
+    try { v = await api('POST', '/api/aportes/importar', { fuente, mapeo }); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, e.message)); return; } finally { avisosEnPausa = false; }
     await pintar(v);
   };
   const revisar = async () => {
     res.replaceChildren(h('p', { class: 'cargando' }, 'Leyendo el archivo…'));
-    const f = inp.files?.[0]; if (!f) { res.replaceChildren(); return; }
+    const f = inp.files?.[0];
+    const hayBase = base.economicos.length + base.tabla.length > 0;
+    if (!f && !hayBase) { res.replaceChildren(); return; }
     let estado;
-    try { const j = JSON.parse(await f.text()); estado = j?.state ?? j; } catch { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'El archivo no es un JSON válido. Guarda la página del paso 2 tal como aparece (Ctrl+S) y súbela otra vez.')); return; }
+    // Solo con las listas base también hay vista previa: trae los médicos de mensual y rango que faltan.
+    if (!f) estado = { doctorProfiles: [], maPayments: [] };
+    else try { const j = JSON.parse(await f.text()); estado = j?.state ?? j; } catch { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'El archivo no es un JSON válido. Guarda la página del paso 2 tal como aparece (Ctrl+S) y súbela otra vez.')); return; }
     if (!Array.isArray(estado?.doctorProfiles)) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'Ese archivo no trae los perfiles de médicos. Revisa que sea la página del paso 2 y que entraste como administrador.')); return; }
     fuente = recortarPortalAnterior({ ...estado, base });
     await previsualizar();
@@ -1346,7 +1352,7 @@ function seccionImportarAportes() {
     const f = inpBase.files?.[0]; if (!f) return;
     base = listasBasePortalAnterior(await f.text());
     notaBase.textContent = base.economicos.length || base.tabla.length ? `Listas base: ${fmtN.format(base.economicos.length)} médico(s) de mensual y ${fmtN.format(base.tabla.length)} de rango.` : 'Ese archivo no trae las listas base. Revisa que sea fz_core_runtime.js del portal anterior.';
-    if (inp.files?.[0]) await revisar();
+    await revisar();
   });
   const lista = (titulo, xs, abierto = false) => (xs.length ? h('details', { class: 'ap-det', ...(abierto ? { open: true } : {}) }, h('summary', {}, `${titulo} (${fmtN.format(xs.length)})`), h('ul', {}, ...xs.slice(0, 400).map((x) => h('li', {}, x))), xs.length > 400 ? h('p', { class: 'hint' }, `Y ${fmtN.format(xs.length - 400)} más.`) : null) : null);
   let usarCfg = null;
