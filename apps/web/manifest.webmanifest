@@ -2,24 +2,102 @@
   "id": "./panel.html",
   "name": "FERSUAZ Comercial",
   "short_name": "FERSUAZ",
-  "description": "Carga tus vouchers, sigue tu comisión y tus pagos de FERSUAZ.",
+  "description": "Carga vouchers y reportes de tu farmacia, y sigue tu comisión y tus pagos de FERSUAZ, en el celular o en la computadora.",
   "lang": "es-DO",
   "dir": "ltr",
   "start_url": "./panel.html?app=1",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#003463",
   "theme_color": "#003463",
-  "categories": ["business", "productivity"],
+  "categories": [
+    "business",
+    "productivity"
+  ],
   "icons": [
-    { "src": "assets/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "assets/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "assets/app/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "assets/app/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/app/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/app/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Cargar vouchers", "short_name": "Cargar", "url": "./panel.html#voucher", "icons": [{ "src": "assets/app/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Mis vouchers", "short_name": "Vouchers", "url": "./panel.html#misVouchers", "icons": [{ "src": "assets/app/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Mi comisión", "short_name": "Comisión", "url": "./panel.html#comision", "icons": [{ "src": "assets/app/icon-192.png", "sizes": "192x192" }] }
+    {
+      "name": "Cargar vouchers",
+      "short_name": "Vouchers",
+      "url": "./panel.html#voucher",
+      "icons": [
+        {
+          "src": "assets/app/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Cargar reporte de la farmacia",
+      "short_name": "Reporte",
+      "url": "./panel.html#voucher?modo=reporte",
+      "icons": [
+        {
+          "src": "assets/app/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Mis reportes",
+      "short_name": "Mis reportes",
+      "url": "./panel.html#voucher?modo=reporte&sec=mis",
+      "icons": [
+        {
+          "src": "assets/app/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Mi comisión",
+      "short_name": "Comisión",
+      "url": "./panel.html#comision",
+      "icons": [
+        {
+          "src": "assets/app/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "screenshots": [
+    {
+      "src": "assets/app/captura-escritorio.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Cargar el reporte de ventas de la farmacia"
+    },
+    {
+      "src": "assets/app/captura-celular.png",
+      "sizes": "390x844",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Cargar vouchers desde el celular"
+    }
   ]
 }

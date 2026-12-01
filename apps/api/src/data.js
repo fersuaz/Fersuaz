@@ -24,7 +24,7 @@ export const COLECCIONES = {
   establecimientos: { tabla: 'establecimientos', campos: ['tipo', 'nombre', 'provincia', 'municipio', 'sector', 'direccion', 'telefono', 'lat', 'lng', 'placeId', 'fuente', 'estado', 'creadoPor', 'descarteMotivo', 'descartadoPor', 'fotos'], json: ['fotos'] },
   zonas: { tabla: 'zonas_representante', campos: ['representanteId', 'provincias', 'municipios', 'excluidos', 'cartera', 'actualizadoPor'], json: ['provincias', 'municipios', 'excluidos', 'cartera'] },
   vehiculosAgregados: { tabla: 'vehiculos_agregados', campos: ['anio', 'marca', 'modelo', 'version', 'kmPorGalon', 'combustible', 'creadoPor'], json: [] },
-  cuentasBanco: { tabla: 'cuentas_banco', campos: ['usuarioId', 'medicoId', 'banco', 'tipo', 'numero', 'titular', 'correo', 'identificacion', 'actualizadoPor'], json: [] },
+  cuentasBanco: { tabla: 'cuentas_banco', campos: ['usuarioId', 'medicoId', 'farmaciaId', 'banco', 'tipo', 'numero', 'titular', 'correo', 'identificacion', 'actualizadoPor'], json: [] },
   hoteles: { tabla: 'hoteles', campos: ['nombre', 'provincia', 'municipio', 'direccion', 'telefono', 'lat', 'lng', 'placeId', 'calificacion', 'fuente', 'precioNoche', 'requisitos', 'notas', 'verificadoPor', 'verificadoEn', 'estado', 'creadoPor', 'desayunoIncluido', 'valorDesayuno', 'comprobanteFiscal', 'precioIncluyeItbis', 'fotos'], json: ['requisitos', 'fotos'] },
   preregistros: { tabla: 'preregistros', campos: ['email', 'nombre', 'telefono', 'posicion', 'provincias', 'estado', 'usuarioId', 'creadoPor'], json: ['provincias'] },
   preciosMedicamento: { tabla: 'precios_medicamento', campos: ['medicamentoId', 'precio', 'vigenteDesde', 'fuente', 'registradoPor'], json: [] },
@@ -32,6 +32,7 @@ export const COLECCIONES = {
   aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
   aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor'], json: ['medicamentos'] },
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
+  reportesFarmacia: { tabla: 'reportes_farmacia', campos: ['farmaciaId', 'cargadoPor', 'desde', 'hasta', 'paginas', 'montoDeclarado', 'montoAprobado', 'nota', 'estado', 'motivo', 'decididoPor', 'decididoAt', 'pagadoAt', 'pagadoPor', 'pagoReferencia', 'pagoCuenta'], json: ['paginas', 'pagoCuenta'] },
   aportePagos: { tabla: 'aporte_pagos', campos: ['participacionId', 'tipo', 'clave', 'meses', 'monto', 'isr', 'neto', 'detalle', 'pagadoPor', 'referencia'], json: ['meses', 'detalle'] },
   cronogramas: { tabla: 'cronogramas', campos: ['representanteId', 'fecha', 'lugares', 'nota', 'estado', 'motivo', 'creadoPor', 'kmEstimado', 'minutosEstimados', 'kmOrigen', 'duermeFuera', 'hotelId'], json: ['lugares'] },
   notificaciones: { tabla: 'notificaciones', campos: ['usuarioId', 'tipo', 'titulo', 'texto', 'enlace', 'leida', 'correo'], json: [] },
@@ -84,7 +85,7 @@ export class PgData {
     for (const f of c.campos) {
       let v = r[snake(f)];
       if (v instanceof Date) v = v.toISOString().slice(0, 10);
-      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'margenFarmacia', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
+      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'margenFarmacia', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'montoDeclarado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
       out[f] = v;
     }
     return out;

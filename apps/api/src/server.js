@@ -28,6 +28,7 @@ import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico } from './medicos.js';
 import { createMedicosDup } from './medicos-dup.js';
+import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createKpis } from './kpis.js';
@@ -188,6 +189,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
+  const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), now: now ?? (() => new Date()) });
   const altas = createAltaRepresentantes({ store, t, v, data });
   const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
 
@@ -459,6 +461,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha}${item.referencia ? ` (${item.referencia})` : ''} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }));
     return { item };
   });
+  // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
+  ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
+  ruta('POST', '/api/reportes-farmacia', async ({ me, body }) => [201, { item: await reportesF.crear(me, body ?? {}) }], { limite: 40 * 1024 * 1024 });
+  ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => ({ item: await reportesF.decidir(me, p[1], { aprobar: p[2] === 'aprobar', monto: body?.monto, motivo: body?.motivo }) }));
+  ruta('GET', /^\/api\/reportes-farmacia\/([\w-]+)\/pago$/, async ({ me, p }) => reportesF.paraPagar(me, p[1]));
+  ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await reportesF.pagar(me, p[1], body ?? {}) }));
+  ruta('GET', '/api/farmacia/banco', async ({ me, q }) => banco.verFarmacia(me, q.get('farmaciaId') || undefined));
+  ruta('POST', '/api/farmacia/banco', async ({ me, body, q }) => ({ item: await banco.guardarFarmacia(me, q.get('farmaciaId') || body?.farmaciaId || undefined, body ?? {}) }));
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/anular$/, async ({ me, p }) => ({ item: await c.vouchers.anular(me, p[1]) }));
   ruta('GET', '/api/comisiones/config', async ({ me }) => c.comisiones.verConfig(me));
   ruta('POST', '/api/comisiones/config', async ({ me, body }) => ({ item: await c.comisiones.configurar(me, body) }));

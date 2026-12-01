@@ -1419,3 +1419,56 @@ a.av-fila:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px
 .sol-lote .check { font-weight: 600; color: #003463; }
 .sol-lote .acciones { flex-wrap: wrap; gap: .5rem; }
 input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color: #003463; cursor: pointer; }
+/* Reportes de farmacia */
+.rf-cuerpo { display: flex; flex-wrap: wrap; gap: 1.25rem; align-items: flex-start; margin-top: 1rem; }
+.rf-principal { flex: 999 1 34rem; min-width: 0; display: grid; gap: 1rem; }
+.rf-aside { flex: 1 1 16rem; display: grid; gap: 1rem; min-width: 0; }
+.rf-paso { padding: 1.25rem 1.4rem; }
+.rf-paso h2 { display: flex; align-items: center; gap: .75rem; margin: 0 0 .9rem; font-size: 1.15rem; }
+.rf-paso .field { margin: 0; }
+.rf-fechas { display: grid; grid-template-columns: repeat(2, minmax(0, 12.5rem)); gap: 1rem; }
+.rf-paso input[type=date], .rf-monto input, .rf-decidir input { min-height: 46px; font-size: 1rem; }
+.rf-monto { max-width: 20rem; }
+.rf-monto-in { font-size: 1.35rem !important; font-weight: 600; color: var(--azul, #003463); }
+.rf-paginas { display: flex; flex-wrap: wrap; gap: .75rem; }
+.rf-pagina { margin: 0; width: 8.25rem; display: grid; gap: .3rem; }
+.rf-pagina img, .rf-pagina .cm-pdf { width: 100%; height: 10.5rem; object-fit: cover; border-radius: 12px; border: 1px solid #C7D6E3; background: #E9F0F6; display: grid; place-items: center; }
+.rf-pagina figcaption { font-size: .9rem; color: #52677A; }
+.rf-pagina .btn-enlace { justify-self: start; }
+.rf-agregar { width: 8.25rem; height: 10.5rem; border: 2px dashed #C7D6E3; border-radius: 12px; display: grid; place-content: center; gap: .2rem; text-align: center; color: #246C8E; cursor: pointer; background: #fff; }
+.rf-agregar:hover, .rf-agregar:focus-visible { border-color: #3085AC; outline: none; }
+.rf-agregar span { font-size: .85rem; color: #52677A; }
+.rf-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; background: #003463; color: #fff; border-radius: 18px; padding: 1rem 1.25rem; }
+.rf-barra .btn { background: #fff; color: #003463; }
+.rf-lado { padding: 1.15rem 1.3rem; }
+.rf-lado h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
+.rf-lado p { margin: 0 0 .75rem; }
+.rf-falta { color: #C0462C; font-weight: 600; }
+.rf-lista { display: grid; gap: 1rem; }
+.rf-revisar { padding: 1.25rem 1.4rem; display: grid; gap: .9rem; }
+.rf-rev-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .75rem; }
+.rf-rev-cab h2 { margin: 0; font-size: 1.2rem; }
+.rf-rev-cab p { margin: .1rem 0 0; }
+.rf-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .6rem 1.5rem; margin: 0; }
+.rf-datos dt { font-size: .9rem; color: #52677A; }
+.rf-datos dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.rf-aviso { margin: 0; }
+.rf-decidir { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1rem; }
+.rf-decidir .field { margin: 0; }
+.rf-decidir input:disabled { background: #F5F8FB; color: #003463; }
+.rf-revisar textarea { width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .rf-fechas { grid-template-columns: 1fr; }
+  .rf-paso, .rf-revisar, .rf-lado { padding: 1rem; }
+  .rf-barra { flex-direction: column; align-items: stretch; text-align: center; }
+  .rf-barra .btn, .rf-revisar .acciones .btn, .rf-revisar .acciones .btn-sec { width: 100%; }
+  .rf-pagina, .rf-agregar { width: calc(50% - .4rem); }
+  .rf-monto { max-width: none; }
+}
+.rf-cuenta { display: grid; gap: .5rem; margin: 0 0 .9rem; border: 1px solid #C7D6E3; border-radius: 14px; padding: .85rem 1rem; background: #F5F8FB; }
+.rf-cuenta .pg-fila { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .25rem 1rem; }
+.rf-cuenta dt { color: #52677A; font-size: .92rem; }
+.rf-cuenta dd { margin: 0; display: flex; align-items: center; gap: .6rem; font-weight: 600; overflow-wrap: anywhere; }
+.rf-paso textarea, .rf-revisar textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; padding: .6rem .8rem; border: 1px solid #C7D6E3; border-radius: 12px; font: inherit; color: #0F2A44; background: #fff; resize: vertical; }
+.rf-paso .field + .field { margin-top: .75rem; }
+.pg-monto { min-width: 0; }
