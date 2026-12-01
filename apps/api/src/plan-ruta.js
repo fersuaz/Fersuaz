@@ -244,10 +244,11 @@ export function costearPlan(dias, base) {
       comida = r2(base.comidaNoche - rebaja); comidas = { diaCompleto: base.comidaNoche, desayunoEnHotel: Boolean(h?.desayunoIncluido), rebaja };
     }
     const total = [combustible, comida, hotel].every((v) => v != null) ? r2(combustible + comida + hotel) : null;
-    // Reparto por municipio: cada tanda lleva su parte del día; el hotel va al municipio donde se duerme.
+    // Reparto por municipio: km y combustible se reparten entre las tandas del día; la comida del día va completa
+    // al primer municipio (el de la mañana) y el hotel al municipio donde se duerme.
     const n = tandas.length || 1;
-    for (const t of tandas) {
-      const parte = { km: (km ?? 0) / n, combustible: (combustible ?? 0) / n, comida: (comida ?? 0) / n, hotel: 0, tandas: 1, fecha: d.fecha, provincia: t.provincia, nombre: t.municipio };
+    for (const [k, t] of tandas.entries()) {
+      const parte = { km: (km ?? 0) / n, combustible: (combustible ?? 0) / n, comida: k === 0 ? comida ?? 0 : 0, hotel: 0, tandas: 1, fecha: d.fecha, provincia: t.provincia, nombre: t.municipio };
       sumar(porMun, `${t.provincia}|${t.municipio}`, parte); sumar(porProv, t.provincia, { ...parte, nombre: t.provincia });
     }
     if (d.duermeFuera && hotel) { const fin = d.pm?.municipio ? d.pm : tandas.at(-1); sumar(porMun, `${fin.provincia}|${fin.municipio}`, { hotel, noches: 1, provincia: fin.provincia, nombre: fin.municipio }); sumar(porProv, fin.provincia, { hotel, noches: 1, nombre: fin.provincia }); }
