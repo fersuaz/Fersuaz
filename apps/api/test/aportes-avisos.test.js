@@ -107,3 +107,37 @@ test('cuenta de banco del médico: quién la ve completa y quién la registra; a
     assert.deepEqual(det.otras.map((x) => x.tipo), ['rango']);
   } finally { server.close(); }
 });
+
+test('cambiar de modalidad: cierra la actual con su historial, abre la nueva y se puede volver', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-10T16:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const mk = async (k, role) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const ger = await mk('ger', 'gerencia'); const sup = await mk('sup', 'supervisor'); const fin = await mk('fin', 'finanzas');
+    const med = await data.insert('medicos', { nombre: 'Dra. Ejemplo Cambio', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
+    const tab = await data.insert('medicamentos', { nombre: 'Tableta Ejemplo', precio: 100, activo: true });
+    await call('POST', '/api/aportes/config/mensual', { diaPago: 5, categorias: [{ etiqueta: 'C1', mesesMinimos: 1 }] }, ger.t);
+    await call('POST', '/api/aportes/config/anual', { metaMeses: 12, categorias: [{ etiqueta: 'C1', modo: 'fijo', monto: 40000, mesesMinimos: 6 }] }, ger.t);
+    const m = (await call('POST', '/api/aportes/participaciones', { tipo: 'mensual', medicoId: med.id, fechaAceptacion: '2026-09-01', fechaInicio: '2026-09-01', montoMensual: 5000, medicamentos: [{ medicamentoId: tab.id, categoria: 'C1' }] }, ger.t)).body.item;
+    await data.insert('aportePeriodos', { participacionId: m.id, tipo: 'mensual', mes: '2026-10', configId: null, entrada: {}, resultado: { meds: [] }, generado: 5000, pagable: 5000, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
+    const ruta = `/api/aportes/participaciones/${m.id}/modalidad`;
+    assert.equal((await call('POST', ruta, { tipo: 'anual', fechaInicio: '2026-12-01', motivo: 'Pasa al programa anual' }, sup.t)).status, 403);
+    assert.equal((await call('POST', ruta, { tipo: 'mensual', fechaInicio: '2026-12-01', motivo: 'Pasa al programa anual' }, ger.t)).status, 422, 'misma modalidad');
+    assert.equal((await call('POST', ruta, { tipo: 'anual', fechaInicio: '2026-10-01', motivo: 'Pasa al programa anual' }, ger.t)).status, 422, 'no puede empezar en un mes ya cerrado');
+    const c = await call('POST', ruta, { tipo: 'anual', fechaInicio: '2026-12-01', motivo: 'Pasa al programa anual' }, ger.t);
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    assert.deepEqual([c.body.item.tipo, c.body.item.fechaInicio, c.body.item.fechaAceptacion, c.body.item.medicamentos.map((x) => x.categoria)], ['anual', '2026-12-01', '2026-09-01', ['C1']]);
+    const viejo = await data.get('aporteParticipaciones', m.id);
+    assert.equal(viejo.estadoManual, 'cerrado'); assert.match(viejo.motivo, /Cambió al aporte anual/);
+    // Lo ya ganado en mensual se sigue pagando
+    assert.equal((await call('POST', `/api/aportes/participaciones/${m.id}/pagar`, { clave: '2026-10' }, fin.t)).status, 200);
+    // Volver a mensual: reabre la misma participación con su historial
+    const v = await call('POST', `/api/aportes/participaciones/${c.body.item.id}/modalidad`, { tipo: 'mensual', fechaInicio: '2027-01-01', motivo: 'Regresa a mensual' }, ger.t);
+    assert.deepEqual([v.status, v.body.item.id, v.body.item.estadoManual], [200, m.id, null]);
+    assert.equal((await data.list('aporteParticipaciones', { medicoId: med.id })).length, 2);
+    assert.deepEqual((await data.list('aportePeriodos', { participacionId: m.id })).map((x) => [x.mes, x.generado]).sort(), [['2026-10', 5000], ['2026-11', 0], ['2026-12', 0]], 'los meses en anual quedan en cero en mensual');
+    assert.ok(store.audit.filter((a) => a.action === 'aporte_cambio_modalidad').length === 2);
+  } finally { server.close(); }
+});

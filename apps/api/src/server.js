@@ -412,6 +412,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p }) => banco.verMedico(me, p[1]));
   ruta('POST', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p, body }) => ({ item: await banco.guardarMedico(me, p[1], body ?? {}) }));
   ruta('GET', '/api/aportes/bancos', () => ({ bancos: Object.entries(BANCOS_MEDICO).map(([value, label]) => ({ value, label })), tipos: Object.entries(TIPOS_CUENTA).map(([value, label]) => ({ value, label })) }));
+  ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/modalidad$/, async ({ me, p, body }) => aportes.cambiarModalidad(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/mensaje$/, async ({ me, p, body }) => aportes.enviarMensaje(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await aportes.pagar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));

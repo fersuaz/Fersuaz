@@ -62,13 +62,29 @@ test('importar: el recorte no lleva claves ni datos ajenos a los aportes', async
   const r = recortarFuente(fuenteEjemplo());
   const texto = JSON.stringify(r);
   assert.ok(!texto.includes('no-debe-viajar') && !texto.includes('secreta'));
-  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments', 'settings', 'recipeRanges']);
+  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments', 'settings', 'recipeRanges', 'base']);
   const { configRangoVieja } = await import('../src/aportes-importar.js');
   assert.deepEqual(configRangoVieja([{ id: 'rr2', min: 201, max: 300, amount: 7500 }, { id: 'rr1', min: 100, max: 200, amount: 5000 }, { min: 301, max: '', amount: 9000 }]).tabla, [{ min: 100, max: 200, monto: 5000 }, { min: 201, max: 300, monto: 7500 }, { min: 301, max: null, monto: 9000 }]);
   assert.equal(configRangoVieja([]), null);
   const cfg = configAnualVieja({ fz51ContributionCategories: { annual: { categories: [{ id: 'C2', label: 'C2', mode: 'fixed', amount: 26000 }, { id: 'C1', label: 'C1', mode: 'fixed', amount: 40000 }, { id: 'C3', label: 'C3', mode: 'ranges', amount: 13000, rangeCount: 3 }] } }, fz60CategoryMinMonths: { annual: { C1: 12, C2: 6 } } });
   assert.deepEqual(cfg.categorias.map((c) => [c.etiqueta, c.modo, c.monto, c.rangos, c.mesesMinimos]), [['C1', 'fijo', 40000, null, 12], ['C2', 'fijo', 26000, null, 6], ['C3', 'rangos', 13000, 3, 12]]);
   assert.equal(configAnualVieja({}), null);
+});
+
+test('importar: las listas base del portal anterior suman médicos de mensual y rango que faltan', () => {
+  const fuente = recortarFuente({ doctorProfiles: [{ nombre: 'Dra. Ejemplo Uno', tipoAporte: 'Aporte ME', fechaAceptacion: '2026-01-01', monthlyRecords: {} }],
+    base: { economicos: [{ nombre: 'Dra. Ejemplo Uno', tipoAporte: 'Aporte Económico', montoPagar: 10000, fechaAceptacion: '0/00/0000', medicamentos: [{ slot: 'M1', nombre: 'Tableta Ejemplo' }] },
+      { nombre: 'Dr. Ejemplo Mensual', tipoAporte: 'Aporte Económico', montoPagar: 15000, fechaAceptacion: '19/03/2026', especialidad: 'Pediatría' }],
+    tabla: [{ nombre: 'Dr. Ejemplo Mensual', tipoAporte: 'Aporte por Tabla', fechaAceptacion: '0/00/0000' }] } });
+  const plan = planImportacion({ fuente, medicos: [], medicamentos: [{ id: 't', nombre: 'Tableta Ejemplo' }], hastaMes: '2026-12' });
+  assert.equal(plan.resumen.deBase, 3);
+  assert.deepEqual(plan.resumen.aportes, { anual: 1, mensual: 2, rango: 1 });
+  const uno = plan.items.find((x) => x.nombre === 'Dra. Ejemplo Uno').aportes.find((a) => a.tipo === 'mensual');
+  assert.deepEqual([uno.montoMensual, uno.fechaAceptacion, uno.medicamentos[0]?.categoria], [10000, null, 'C1'], 'sin fecha: se importa y se avisa; sin categoría: C1');
+  assert.ok(plan.avisos.some((a) => /sin categoría en el portal anterior; se puso en C1/.test(a)));
+  const dos = plan.items.find((x) => x.nombre === 'Dr. Ejemplo Mensual');
+  assert.deepEqual([dos.especialidad, dos.aportes.map((a) => a.tipo).sort()], ['Pediatría', ['mensual', 'rango']]);
+  assert.equal(dos.aportes.find((a) => a.tipo === 'mensual').fechaAceptacion, '2026-03-19');
 });
 
 test('importar: plan con los tres tipos, huecos en cero, meses en curso fuera y pagos emparejados', () => {

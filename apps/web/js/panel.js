@@ -1300,7 +1300,23 @@ function recortarPortalAnterior(estado) {
     maPayments: (estado.maPayments ?? []).filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id, doctorName: x.doctorName, type: x.type, period: x.period, amount: x.amount, processedAt: x.processedAt })),
     settings: { fz51ContributionCategories: estado.settings?.fz51ContributionCategories ?? null, fz60CategoryMinMonths: estado.settings?.fz60CategoryMinMonths ?? null },
     recipeRanges: (Array.isArray(estado.recipeRanges) ? estado.recipeRanges : []).map((r) => ({ min: r?.min, max: r?.max, amount: r?.amount })),
+    base: Object.fromEntries(['economicos', 'tabla'].map((k) => [k, (estado.base?.[k] ?? []).filter((r) => r && typeof r === 'object').map((r) => ({ nombre: r.nombre, tipoAporte: r.tipoAporte, especialidad: r.especialidad, centro: r.centro, zona: r.zona, estado: r.estado,
+      fechaAceptacion: r.fechaAceptacion, fechaInicio: r.fechaInicio, fechaActivacion: r.fechaActivacion, montoPagar: r.montoPagar, medicamentos: (r.medicamentos ?? []).map(med).filter(Boolean) }))])),
   };
+}
+
+/**
+ * Del archivo de código del portal anterior (fz_core_runtime.js) toma solo las listas base de médicos de mensual
+ * (ECONOMIC_PROFILES) y de rango (TABLE_PROFILES). Lo demás del archivo no se usa ni se sube.
+ */
+function listasBasePortalAnterior(texto) {
+  const lista = (nombre) => {
+    const i = texto.indexOf(`const ${nombre}=`); if (i < 0) return [];
+    let j = i + nombre.length + 7; const ini = j; let d = 0;
+    for (; j < texto.length; j++) { const c = texto[j]; if (c === '[' || c === '{') d++; else if (c === ']' || c === '}') { d--; if (!d) break; } }
+    try { const x = JSON.parse(texto.slice(ini, j + 1)); return Array.isArray(x) ? x : []; } catch { return []; }
+  };
+  return { economicos: lista('ECONOMIC_PROFILES'), tabla: lista('TABLE_PROFILES') };
 }
 
 /** Importar el historial de aportes del portal anterior: archivo → vista previa → decisión → importar. */
@@ -1308,7 +1324,8 @@ function seccionImportarAportes() {
   const caja = h('div', { class: 'ap-importar' });
   const res = h('div', { 'aria-live': 'polite' });
   const inp = h('input', { type: 'file', id: 'ap-archivo', accept: '.json,application/json,text/plain' });
-  let fuente = null; const mapeo = {};
+  const inpBase = h('input', { type: 'file', id: 'ap-base', accept: '.js,text/javascript,application/javascript,text/plain' });
+  let fuente = null; const mapeo = {}; let base = { economicos: [], tabla: [] };
   const previsualizar = async () => {
     let v;
     try { v = await api('POST', '/api/aportes/importar', { fuente, mapeo }); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, e.message)); return; }
@@ -1320,10 +1337,17 @@ function seccionImportarAportes() {
     let estado;
     try { const j = JSON.parse(await f.text()); estado = j?.state ?? j; } catch { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'El archivo no es un JSON válido. Guarda la página del paso 2 tal como aparece (Ctrl+S) y súbela otra vez.')); return; }
     if (!Array.isArray(estado?.doctorProfiles)) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, 'Ese archivo no trae los perfiles de médicos. Revisa que sea la página del paso 2 y que entraste como administrador.')); return; }
-    fuente = recortarPortalAnterior(estado);
+    fuente = recortarPortalAnterior({ ...estado, base });
     await previsualizar();
   };
   inp.addEventListener('change', revisar);
+  const notaBase = h('p', { class: 'hint', role: 'status' });
+  inpBase.addEventListener('change', async () => {
+    const f = inpBase.files?.[0]; if (!f) return;
+    base = listasBasePortalAnterior(await f.text());
+    notaBase.textContent = base.economicos.length || base.tabla.length ? `Listas base: ${fmtN.format(base.economicos.length)} médico(s) de mensual y ${fmtN.format(base.tabla.length)} de rango.` : 'Ese archivo no trae las listas base. Revisa que sea fz_core_runtime.js del portal anterior.';
+    if (inp.files?.[0]) await revisar();
+  });
   const lista = (titulo, xs, abierto = false) => (xs.length ? h('details', { class: 'ap-det', ...(abierto ? { open: true } : {}) }, h('summary', {}, `${titulo} (${fmtN.format(xs.length)})`), h('ul', {}, ...xs.slice(0, 400).map((x) => h('li', {}, x))), xs.length > 400 ? h('p', { class: 'hint' }, `Y ${fmtN.format(xs.length - 400)} más.`) : null) : null);
   let usarCfg = null;
   const nombreCat = (m) => (m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre);
@@ -1405,9 +1429,11 @@ function seccionImportarAportes() {
     h('ol', { class: 'ap-pasos' },
       h('li', {}, 'Entra a ', h('a', { href: 'https://kpi.fersuaz.net', target: '_blank', rel: 'noopener' }, 'kpi.fersuaz.net'), ' como administrador.'),
       h('li', {}, 'En esa misma pestaña abre ', h('a', { href: 'https://kpi.fersuaz.net/api.php?action=state_get', target: '_blank', rel: 'noopener' }, 'kpi.fersuaz.net/api.php?action=state_get'), ' y guarda la página en tu computadora (Ctrl+S o Archivo, Guardar como).'),
-      h('li', {}, 'Elige ese archivo aquí. Primero verás qué se va a importar; nada se guarda hasta que confirmes.')),
+      h('li', {}, 'Para los médicos de mensual y de rango que el portal anterior guarda aparte: abre ', h('a', { href: 'https://kpi.fersuaz.net/assets/fz_core_runtime.js', target: '_blank', rel: 'noopener' }, 'kpi.fersuaz.net/assets/fz_core_runtime.js'), ' y guárdalo también (Ctrl+S). Sin este archivo, faltan médicos de mensual.'),
+      h('li', {}, 'Elige los archivos aquí. Primero verás qué se va a importar; nada se guarda hasta que confirmes.')),
     h('p', { class: 'hint' }, 'Del archivo solo salen de tu computadora los médicos, sus aportes y los pagos. Usuarios y claves del portal anterior se quedan fuera. El portal anterior no se modifica.'),
-    h('div', { class: 'field' }, h('label', { for: 'ap-archivo' }, 'Archivo del portal anterior (.json)'), inp), res);
+    h('div', { class: 'field' }, h('label', { for: 'ap-archivo' }, 'Archivo del portal anterior (.json)'), inp),
+    h('div', { class: 'field' }, h('label', { for: 'ap-base' }, 'Listas base del portal anterior (fz_core_runtime.js)', h('span', { class: 'hint' }, ' (recomendado)')), inpBase, notaBase), res);
   return caja;
 }
 
@@ -1560,6 +1586,37 @@ async function pagarAporte(p, x) {
 
 const iniciales = (n) => String(n ?? '').replace(/^(dra?|lic)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
 
+/** Cambiar al médico a otra modalidad: la actual se cierra con su historial; la nueva empieza en la fecha elegida. */
+async function cambiarModalidadAporte(p) {
+  const otras = APORTE_TIPOS.filter(([tp]) => tp !== p.tipo);
+  const [a, m] = mesActual().split('-').map(Number); const sig = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 10);
+  const sel = h('select', { id: 'cm-tipo' }, ...otras.map(([v, l]) => h('option', { value: v }, l)));
+  const ini = h('input', { id: 'cm-ini', type: 'date', value: sig });
+  const monto = h('input', { id: 'cm-monto', inputmode: 'decimal', value: p.montoMensual ?? '' });
+  const meta = h('input', { id: 'cm-meta', inputmode: 'numeric', placeholder: 'La de la configuración' });
+  const motivo = h('textarea', { id: 'cm-motivo', rows: 3 });
+  const err = h('div', { role: 'alert' });
+  const fMonto = h('div', { class: 'field' }, h('label', { for: 'cm-monto' }, 'Monto mensual RD$'), monto);
+  const fMeta = h('div', { class: 'field' }, h('label', { for: 'cm-meta' }, 'Meta de meses del ciclo', h('span', { class: 'hint' }, ' (opcional)')), meta);
+  const ver = () => { fMonto.hidden = sel.value !== 'mensual'; fMeta.hidden = sel.value !== 'anual'; };
+  sel.addEventListener('change', ver); ver();
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Cambiar de modalidad: ${p.medico}`;
+  $('#dialogo-cuerpo').replaceChildren(
+    h('p', { class: 'hint' }, `Ahora está en el ${APORTE_NOMBRE[p.tipo].toLowerCase()}. Esa modalidad se cierra y conserva su historial; lo que ya esté listo para pagar se puede pagar. Si ya estuvo antes en la modalidad nueva, se reabre con su historial.`),
+    h('div', { class: 'ap-fechas' }, h('div', { class: 'field' }, h('label', { for: 'cm-tipo' }, 'Pasa al'), sel), h('div', { class: 'field' }, h('label', { for: 'cm-ini' }, 'Desde'), ini)),
+    fMonto, fMeta, h('div', { class: 'field' }, h('label', { for: 'cm-motivo' }, 'Motivo del cambio'), motivo),
+    h('p', { class: 'hint' }, 'Los medicamentos pasan con su categoría si existe en la modalidad nueva. Revísalos después en Editar.'), err);
+  $('#dialogo-ok').textContent = 'Cambiar modalidad';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return null;
+    err.replaceChildren();
+    try { return (await api('POST', `/api/aportes/participaciones/${p.id}/modalidad`, { tipo: sel.value, fechaInicio: ini.value, montoMensual: monto.value.replace(/,/g, ''), metaMeses: meta.value || null, motivo: motivo.value })).item; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+
 /** Perfil del médico en una modalidad: encabezado, cifras, por pagar, ciclo, meses, pagos, cuenta y sugerencias. */
 async function detalleAporte(id, { soloLectura = false } = {}) {
   const p = (await api('GET', `/api/aportes/participaciones/${id}`)).item;
@@ -1577,6 +1634,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       h('div', { class: 'pm-chips' }, chipAporte(p.estado), p.medicoConCuenta ? h('span', { class: 'chip ok' }, 'Con cuenta en el portal') : (!soloLectura ? h('span', { class: 'chip pendiente' }, 'Sin cuenta en el portal') : null))),
     !soloLectura && puedeGestionAportes() ? h('div', { class: 'pm-acciones' },
       h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
+      p.estadoManual !== 'cerrado' ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { const n = await cambiarModalidadAporte(p); if (n) { location.hash = `#aporte?id=${n.id}`; } } }, 'Cambiar de modalidad') : null,
       p.medicoConCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
         const texto = await confirmar(`Mensaje a ${p.medico}`, 'Le llega en su campana y por correo, como mensaje del departamento comercial.', { okTexto: 'Enviar', pedirMotivo: true, etiquetaMotivo: 'Mensaje o sugerencia', sugerencias: (p.sugerencias ?? []).slice(0, 3).map((x) => ({ texto: x })) });
         if (!texto) return;
@@ -1595,7 +1653,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   // Por pagar como tarjetas
   const porPagar = p.porPagar.length ? h('div', { class: 'pm-pagos' }, p.porPagar.map((x) => h('article', { class: `pm-pago${x.listo ? ' listo' : ''}` },
     h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.listo ? (x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %: neto ${RD(x.monto - Math.round(x.monto * x.isrPct) / 100)}` : 'Listo para pagar') : `Se puede pagar desde el ${fecha(x.desde)}`)),
-    !soloLectura && puedePagarAportes() && x.listo && !p.estadoManual ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : null)))
+    !soloLectura && puedePagarAportes() && x.listo && p.estadoManual !== 'suspendido' ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : null)))
     : h('p', { class: 'hint pm-vacio' }, 'Nada por pagar todavía.');
   const nombreMed2 = (mid) => { for (const x of p.periodos) for (const m of x.resultado.meds ?? []) if (m.medicamentoId === mid && m.medicamento) return m.medicamento; return (p.medicamentos ?? []).find((m) => m.medicamentoId === mid)?.medicamento ?? 'Medicamento'; };
   const ciclos = p.ciclos?.length ? h('div', { class: 'ap-ciclos' }, ...[...p.ciclos].reverse().map((c) => h('article', { class: 'tarjeta ap-ciclo' },
@@ -1611,7 +1669,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   const nombreMed = new Map([...p.periodos.flatMap((x) => (x.resultado.meds ?? []).map((m) => [m.medicamentoId, m.medicamento])), ...(p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento])].filter(([, n]) => n));
   const periodos = tabla([
     { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null] },
-    { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (p.tipo === 'rango' ? textoRango(x.resultado)
+    { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (x.resultado.fueraDeModalidad ? 'En otra modalidad' : p.tipo === 'rango' ? textoRango(x.resultado)
       : (x.resultado.meds ?? []).filter((m) => m.cajas > 0 || m.pct > 0).map((m) => `${nombreMed.get(m.medicamentoId) ?? m.medicamento ?? 'Medicamento'} ${m.categoria ?? ''}: ${m.cajas != null ? `${fmtN.format(m.cajas)} caja(s), ` : ''}${fmtN.format(m.pct ?? 0)} % de prescripción${p.tipo === 'anual' && m.monto ? `, vale ${RD(m.monto)} en el ciclo` : ''}`).join('; ') || 'Sin actividad') },
     { t: 'Logro', v: (x) => (x.logrado ? h('span', { class: 'chip ok' }, 'Logrado') : h('span', { class: 'chip pendiente' }, 'Sin logro')) },
     ...(p.tipo !== 'anual' ? [{ t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: 'Pagable', num: true, v: (x) => RD(x.pagable) }] : []),
