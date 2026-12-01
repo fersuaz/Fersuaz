@@ -221,3 +221,20 @@ export function leerMargen(v) {
   if (String(v ?? '').trim() === '' || !Number.isFinite(n) || n < 0 || n > 300) return null;
   return Math.round(n * 100) / 100;
 }
+
+/**
+ * Unidades por caja leídas de la presentación o del nombre, cuando el catálogo no las tiene:
+ * "C/30 Cápsulas", "Caja x 30", "x30", "30 tabletas", "10 supositorios". Jarabes ("120 ml") → null. De 2 a 1,000.
+ */
+export function unidadesDePresentacion(...textos) {
+  const t = textos.filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const m = t.match(/\bc\s*\/\s*(\d{1,4})\b/) ?? t.match(/(?:\bcaja|\bfrasco|\bblister|\bpaquete)?\s*\bx\s*(\d{1,4})\b(?!\s*(?:mg|ml|g|mcg|%))/)
+    ?? t.match(/\b(\d{1,4})\s*(?:tabletas?|tabs?|capsulas?|caps|comprimidos?|grageas?|supositorios?|ovulos?|sobres?|unidades|und)\b/);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isInteger(n) && n >= 2 && n <= 1000 ? n : null;
+}
+/** Unidades por caja de un producto: las del catálogo; si faltan, las de su presentación. */
+export function unidadesEfectivas(m) {
+  const u = Number(m?.unidadesPorCaja);
+  return Number.isInteger(u) && u >= 1 ? u : unidadesDePresentacion(m?.presentacion, m?.nombre);
+}

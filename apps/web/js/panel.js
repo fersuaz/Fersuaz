@@ -188,7 +188,8 @@ function confirmar(titulo, cuerpo, { okTexto = 'Confirmar', pedirMotivo = false,
   // Una casilla opcional: la respuesta es { casilla: true | false } en vez de true.
   if (casilla) { caja = h('input', { type: 'checkbox', checked: casilla.marcada !== false }); c.append(h('label', { class: 'check', style: 'margin-top:.75rem' }, caja, h('span', {}, casilla.texto))); }
   // Campos opcionales: la respuesta es { nombre: valor } con lo que se escribió.
-  const entradas = (campos ?? []).map((x) => { const el = h('input', { id: `dlg-${x.name}`, name: x.name, type: x.type ?? 'text', value: x.value ?? '', autocomplete: 'off', ...(x.inputmode ? { inputmode: x.inputmode } : {}) }); c.append(h('div', { class: 'field' }, h('label', { for: `dlg-${x.name}` }, x.label), el)); return el; });
+  const entradas = (campos ?? []).map((x) => { const el = x.opciones ? h('select', { id: `dlg-${x.name}`, name: x.name }, ...x.opciones.map(([v, l]) => h('option', { value: v, selected: String(x.value ?? '') === v }, l)))
+    : h('input', { id: `dlg-${x.name}`, name: x.name, type: x.type ?? 'text', value: x.value ?? '', autocomplete: 'off', ...(x.inputmode ? { inputmode: x.inputmode } : {}) }); c.append(h('div', { class: 'field' }, h('label', { for: `dlg-${x.name}` }, x.label), el)); return el; });
   $('#dialogo-ok').textContent = okTexto;
   d.showModal();
   const soloVer = ['Cerrar', 'Listo', 'Entendido'].includes(okTexto);
@@ -322,6 +323,8 @@ function formaLinea({ prec = null, alCambiar = () => {}, valor = 'caja' } = {}) 
   const ajustar = (m, { proponer = true } = {}) => {
     med = m ?? null; const ok = Number(m?.unidadesPorCaja) > 0;
     el.hidden = !ok; if (!ok) sel.value = 'caja';
+    // Al elegir el producto se pone cómo se indica por defecto (p. ej. Acetafer en unidades); se puede cambiar.
+    else if (proponer) sel.value = m.formaDefecto === 'unidad' ? 'unidad' : 'caja';
     nota.textContent = ok ? `Caja de ${fmtN.format(m.unidadesPorCaja)}${precioSegunForma(m, 'unidad') ? `, ${RD(precioSegunForma(m, 'unidad'))} c/u en farmacia` : ''}` : '';
     if (proponer) sugerir();
   };
@@ -3318,12 +3321,13 @@ V.catalogo = async () => {
       const v = await confirmar(`Editar ${m.nombre}`, 'Cambia lo que necesites. Si cambias el precio, el anterior queda en el historial.', { okTexto: 'Guardar cambios', campos: [
         { name: 'codigo', label: 'Código', value: m.codigo ?? '' }, { name: 'nombre', label: 'Medicamento / Producto', value: m.nombre },
         { name: 'presentacion', label: 'Presentación (opcional)', value: m.presentacion ?? '' }, { name: 'linea', label: 'Línea (opcional)', value: m.linea ?? '' },
-        { name: 'unidadesPorCaja', label: 'Unidades por caja (vacío si es jarabe)', value: m.unidadesPorCaja ?? '', type: 'number', inputmode: 'numeric' },
+        { name: 'unidadesPorCaja', label: `Unidades por caja (vacío si es jarabe)${m.unidadesInferidas ? ', tomadas de la presentación' : ''}`, value: m.unidadesPorCaja ?? '', type: 'number', inputmode: 'numeric' },
+        { name: 'formaDefecto', label: 'En recetas y vouchers se indica por defecto en', value: m.formaDefecto ?? 'caja', opciones: [['caja', 'Cajas'], ['unidad', 'Unidades (tabletas, cápsulas…)']] },
         { name: 'precio', label: 'Costo RD$ (lo que paga la farmacia)', value: m.precio ?? '', type: 'number', inputmode: 'decimal' },
         { name: 'margen', label: `Margen de farmacia % (vacío = el general, ${fmtN.format(margenGen)} %)`, value: m.margenFarmacia ?? '', inputmode: 'decimal' }] });
       if (!v) return;
       try {
-        await api('POST', `/api/catalogo/medicamentos/${m.id}`, { codigo: v.codigo, nombre: v.nombre, presentacion: v.presentacion, linea: v.linea, unidadesPorCaja: v.unidadesPorCaja });
+        await api('POST', `/api/catalogo/medicamentos/${m.id}`, { codigo: v.codigo, nombre: v.nombre, presentacion: v.presentacion, linea: v.linea, unidadesPorCaja: v.unidadesPorCaja, formaDefecto: v.formaDefecto });
         if (String(v.margen ?? '').trim() !== String(m.margenFarmacia ?? '')) await api('POST', `/api/catalogo/medicamentos/${m.id}/margen`, { pct: v.margen });
         if (v.precio !== '' && Number(v.precio) !== Number(m.precio)) { accionPendiente = 'cambiar precio'; await api('POST', `/api/catalogo/medicamentos/${m.id}/precios`, { precio: v.precio, vigenteDesde: hoy() }); }
         cache = {}; router();
@@ -3339,7 +3343,7 @@ V.catalogo = async () => {
       await confirmar(`Precios de ${m.nombre}`, items.length ? items.map((p) => `${fecha(p.vigenteDesde)}: ${RD(p.precio)} (${p.fuente})`).join('  ·  ') : 'Sin historial de precios.', { okTexto: 'Cerrar' });
     };
     bloques.push(S('lista', `Medicamentos (${fmtN.format(ms.length)})`, tabla([{ t: 'Código', v: (m) => (m.codigo ? h('code', { class: 'codigo-med' }, m.codigo) : '') }, { t: 'Medicamento / Producto', v: (m) => [m.nombre, m.presentacion ? h('small', { style: 'display:block;color:var(--texto-2)' }, m.presentacion) : null] }, { t: 'Línea', v: (m) => m.linea ?? '' },
-        { t: 'Costo', num: true, v: (m) => m.precio != null ? h('span', { class: 'precio-unidad' }, h('strong', {}, RD(m.precio)), h('small', {}, m.unidadesPorCaja && precioUnidadMed(m) ? `${RD(precioUnidadMed(m))} c/u` : 'por caja')) : h('span', { class: 'chip pendiente' }, 'Sin precio') },
+        { t: 'Costo', num: true, v: (m) => m.precio != null ? h('span', { class: 'precio-unidad' }, h('strong', {}, RD(m.precio)), h('small', {}, m.unidadesPorCaja && precioUnidadMed(m) ? `${RD(precioUnidadMed(m))} c/u` : 'por caja'), m.formaDefecto === 'unidad' ? h('small', {}, 'Se indica en unidades') : null) : h('span', { class: 'chip pendiente' }, 'Sin precio') },
         { t: 'Margen', num: true, v: (m) => h('span', { class: 'precio-unidad' }, h('strong', {}, `${fmtN.format(m.margenAplicado ?? 15)} %`), h('small', {}, m.margenFarmacia != null ? 'propio' : 'general')) },
         { t: 'Precio en farmacia', num: true, v: (m) => m.precioFarmacia != null ? h('span', { class: 'precio-unidad' }, h('strong', { class: 'precio-cat' }, RD(m.precioFarmacia)), h('small', {}, m.precioFarmaciaUnidad != null ? `${RD(m.precioFarmaciaUnidad)} c/u (caja de ${fmtN.format(m.unidadesPorCaja)})` : 'por caja')) : h('span', { class: 'hint' }, '—') },
         { t: '', v: (m) => h('span', { class: 'acciones-fila' }, ES_GER() ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => editarMed(m) }, 'Editar') : null, ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => ponerPrecio(m) }, m.precio != null ? 'Cambiar precio' : 'Poner precio') : null,
