@@ -1682,3 +1682,5 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .pr-fer-fila input:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; border-color: var(--celeste); }
 .pr-foto.sin { color: #fff; }
 .pr-falta-rep { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .4rem 0 0; }
+.pr-hero-rige { margin: .15rem 0 0; font-size: .9rem; color: var(--celeste-texto); font-weight: 500; }
+.pr-rep-rige { margin: 0; font-size: .85rem; color: var(--celeste-texto); }

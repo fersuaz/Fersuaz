@@ -134,41 +134,77 @@ export function leerPlanRuta(filas, { anio, sectores } = {}) {
   return { zona, mes: mesPlan, dias, avisos: [...new Set(avisos)], anio: y, anioDetectado, coinciden: mejor.coinciden, total: mejor.total };
 }
 
-/**
- * Usa la ruta para otro mes: cada día va a la misma semana y al mismo día de la semana del mes elegido.
- * La semana 1 es la del primer día de trabajo del mes; como en el archivo, puede empezar en el mes anterior.
- */
-export function moverAMes(dias, mes) {
+const DIA = 86400000;
+const isoD = (d) => d.toISOString().slice(0, 10);
+const lunesUno = (mes) => {
   const [y, m] = mes.split('-').map(Number);
   const uno = new Date(Date.UTC(y, m - 1, 1)); const dow1 = uno.getUTCDay() || 7;
   // Si el 1 cae sábado o domingo, la semana 1 empieza el lunes siguiente (su primer día de trabajo).
-  const lunes1 = dow1 >= 6 ? new Date(uno.getTime() + (8 - dow1) * 86400000) : new Date(uno.getTime() - (dow1 - 1) * 86400000);
-  const fin = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  return dias.map((d) => {
-    const dow = d.dow ?? diaSemana(d.fecha);
-    const f = new Date(lunes1.getTime() + ((d.semana - 1) * 7 + ((dow || 7) - 1)) * 86400000).toISOString().slice(0, 10);
-    return { ...d, fecha: f, dow };
-  }).filter((d) => d.fecha <= fin && d.fecha >= lunes1.toISOString().slice(0, 10));
+  return dow1 >= 6 ? new Date(uno.getTime() + (8 - dow1) * DIA) : new Date(uno.getTime() - (dow1 - 1) * DIA);
+};
+export const mesSiguiente = (mes, n = 1) => { const [y, m] = mes.split('-').map(Number); return isoD(new Date(Date.UTC(y, m - 1 + n, 1))).slice(0, 7); };
+/**
+ * Ciclo de un mes: desde el lunes de su semana 1 hasta el día antes de la semana 1 del mes siguiente.
+ * Así cada día pertenece a un solo mes (como en el archivo: octubre empieza el lunes 29 de septiembre).
+ */
+export function cicloDe(mes) {
+  const inicio = lunesUno(mes); const sig = lunesUno(mesSiguiente(mes));
+  return { inicio: isoD(inicio), fin: isoD(new Date(sig.getTime() - DIA)), semanas: Math.round((sig - inicio) / (7 * DIA)) };
+}
+/**
+ * La plantilla en un mes: cada día va a la misma semana y al mismo día de la semana. Si el mes tiene más
+ * semanas que la plantilla, la semana que falta repite desde la semana 1 (marcada `repiteDe`).
+ */
+export function moverAMes(dias, mes) {
+  const { inicio, fin, semanas } = cicloDe(mes);
+  const base = new Date(`${inicio}T00:00:00Z`).getTime();
+  const conDow = dias.map((d) => ({ ...d, dow: d.dow ?? diaSemana(d.fecha) }));
+  const maxT = Math.max(0, ...conDow.map((d) => d.semana));
+  if (!maxT) return [];
+  const out = [];
+  for (let w = 1; w <= semanas; w++) {
+    const src = conDow.some((d) => d.semana === w) ? w : ((w - 1) % maxT) + 1;
+    for (const d of conDow.filter((x) => x.semana === src)) {
+      const fecha = isoD(new Date(base + ((w - 1) * 7 + ((d.dow || 7) - 1)) * DIA));
+      if (fecha < inicio || fecha > fin) continue;
+      out.push({ ...d, fecha, semana: w, repiteDe: src !== w ? src : null });
+    }
+  }
+  return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+/** De los días de un mes a la plantilla: semana, día de la semana y la ruta; sin fechas. */
+export function aPlantilla(dias) {
+  return dias.filter((d) => !d.repiteDe).map((d) => {
+    const { fecha, feriado, seTrabaja, trabajaFeriado, movidas, movidoDe, costo, repiteDe, ...resto } = d;
+    return { ...resto, dow: d.dow ?? diaSemana(fecha) };
+  });
 }
 
-/** Marca los feriados y pasa la ruta de los que no se trabajan al siguiente día de trabajo del plan. */
-export function aplicarFeriados(dias, feriados) {
+/**
+ * Marca los feriados y pasa la ruta de los que no se trabajan al siguiente día de trabajo.
+ * `arrastre`: tandas de un feriado del final del mes anterior que no tuvo día después; van al primer día de trabajo.
+ */
+export function aplicarFeriados(dias, feriados, { arrastre = [] } = {}) {
   const F = new Map(feriados.map((f) => [f.fecha, f.nombre]));
   const out = [...dias].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d) => {
     const nombre = F.get(d.fecha) ?? null;
     // Un feriado no se trabaja salvo que el administrador diga lo contrario; un día normal siempre se trabaja.
     return { ...d, feriado: nombre, seTrabaja: nombre ? d.trabajaFeriado === true : true, trabajaFeriado: nombre ? d.trabajaFeriado === true : null, movidas: [], movidoDe: [] };
   });
-  const avisos = [];
+  const avisos = []; const sobran = [];
+  if (arrastre.length) {
+    const j = out.findIndex((y) => y.seTrabaja);
+    if (j >= 0) { out[j].movidas.push(...arrastre); out[j].movidoDe = [...new Set(arrastre.map((t) => t.deFeriado))]; }
+  }
   for (let i = 0; i < out.length; i++) {
     if (out[i].seTrabaja) continue;
     const llevar = [out[i].am, out[i].pm, ...(out[i].extra ?? [])].filter((t) => t?.municipio || t?.texto).map((t) => ({ ...t, deFeriado: out[i].fecha }));
     const j = out.findIndex((y, k) => k > i && y.seTrabaja);
-    if (j < 0) { avisos.push(`La ruta del ${out[i].fecha} (${out[i].feriado}) no tiene un día de trabajo después en este mes: pásala a otro día.`); continue; }
+    if (j < 0) { sobran.push(...llevar); continue; }
     out[j].movidas.push(...llevar);
     out[j].movidoDe = [...new Set([...out[j].movidoDe, out[i].fecha])];
   }
-  return { dias: out, avisos };
+  return { dias: out, avisos, sobran };
 }
 
 /**
@@ -330,21 +366,58 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     return { am: { desde: hhmm(h?.am?.desde, HORARIO_DEFECTO.am.desde), hasta: hhmm(h?.am?.hasta, HORARIO_DEFECTO.am.hasta) }, pm: { desde: hhmm(h?.pm?.desde, HORARIO_DEFECTO.pm.desde), hasta: hhmm(h?.pm?.hasta, HORARIO_DEFECTO.pm.hasta) } };
   }
 
-  /** Arma el plan completo: feriados, km y costos. */
-  async function armar(repId, dias) {
-    const base = await baseCostos(repId);
-    const f = aplicarFeriados(dias, await feriados());
-    const conKm = await calcularKm(f.dias, base);
+  // ------------------------------------------------------------ versiones: la plantilla que rige cada mes
+  const mesOk = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m ?? ''));
+  /** Versión que rige en un mes: la de mes de inicio más reciente que no pasa de ese mes. */
+  async function versionPara(repId, mes, { soloAprobada = false } = {}) {
+    const xs = (await data.list('planesRuta', { representanteId: repId })).filter((p) => p.mes <= mes && (!soloAprobada || p.estado === 'aprobado'));
+    return xs.sort((a, b) => b.mes.localeCompare(a.mes))[0] ?? null;
+  }
+  /** Tandas de feriados del final del mes anterior que no tuvieron día de trabajo después (pasan a este mes). */
+  async function arrastreDe(repId, mes, F) {
+    const prev = mesSiguiente(mes, -1);
+    const v = await versionPara(repId, prev); if (!v) return [];
+    const dias = moverAMes(v.dias, prev).map((d) => ({ ...d, trabajaFeriado: v.ajustes?.[d.fecha]?.trabajaFeriado === true }));
+    return aplicarFeriados(dias, F).sobran;
+  }
+  /** Los días del mes desde la plantilla: fechas, feriados (y su traslado), km guardados y costos. */
+  async function materializar(p, mes, { conMapa = false } = {}) {
+    const base = await baseCostos(p.representanteId);
+    const F = await feriados();
+    const dias = moverAMes(p.dias, mes).map((d) => ({ ...d, trabajaFeriado: p.ajustes?.[d.fecha]?.trabajaFeriado === true }));
+    const f = aplicarFeriados(dias, F, { arrastre: await arrastreDe(p.representanteId, mes, F) });
+    const avisos = [...f.avisos];
+    if (f.sobran.length) avisos.push(`La ruta del feriado del ${f.sobran[0].deFeriado} pasa al primer día de trabajo del mes siguiente.`);
+    const maxT = Math.max(0, ...p.dias.map((d) => d.semana)); const { semanas } = cicloDe(mes);
+    if (maxT > semanas) avisos.push(`Este mes tiene ${semanas} semanas: la semana ${maxT} de la plantilla no cabe.`);
+    if (maxT && maxT < semanas) avisos.push(`Este mes tiene ${semanas} semanas: la semana ${semanas} repite la semana ${((semanas - 1) % maxT) + 1}.`);
+    const conKm = conMapa ? await calcularKm(f.dias, base) : f.dias;
     const c = costearPlan(conKm, base);
     if (!base.perfil) c.avisos.unshift('El representante no tiene perfil de viático (vehículo, residencia, comida): los costos quedan pendientes.');
     if (!mapas?.activo) c.avisos.push('El mapa no está conectado: escribe los km de cada día.');
-    return { dias: c.dias, costos: { totales: c.totales, porProvincia: c.porProvincia, porMunicipio: c.porMunicipio, avisos: [...f.avisos, ...c.avisos] } };
+    return { dias: c.dias, costos: { totales: c.totales, porProvincia: c.porProvincia, porMunicipio: c.porMunicipio, avisos: [...avisos, ...c.avisos] } };
   }
-
-  async function vista(p) {
+  async function vista(p, mes) {
+    const m = mesOk(mes) && mes >= p.mes ? mes : p.mes;
+    const { dias, costos } = await materializar(p, m);
     const rep = await users.findUserById(p.representanteId);
-    const provincias = [...new Set(p.dias.flatMap((d) => [d.am, d.pm, ...(d.extra ?? [])]).filter((t) => t?.provincia).map((t) => t.provincia))];
-    return { ...p, representante: rep ? { id: rep.id, nombre: rep.fullName, posicion: rep.position ?? null, foto: (await fotoDe(rep.id))?.clave ?? null } : null, provincias };
+    const provincias = [...new Set(dias.flatMap((d) => [d.am, d.pm, ...(d.extra ?? [])]).filter((t) => t?.provincia).map((t) => t.provincia))];
+    const versiones = (await data.list('planesRuta', { representanteId: p.representanteId })).map((x) => ({ id: x.id, desde: x.mes, estado: x.estado })).sort((a, b) => a.desde.localeCompare(b.desde));
+    return { ...p, mes: m, vigenteDesde: p.mes, ciclo: cicloDe(m), dias, costos, versiones,
+      representante: rep ? { id: rep.id, nombre: rep.fullName, posicion: rep.position ?? null, foto: (await fotoDe(rep.id))?.clave ?? null } : null, provincias };
+  }
+  /** Guarda la plantilla desde un mes: si ya rige una versión desde ese mes se cambia; si no, nace una nueva desde ahí. */
+  async function guardarVersion(actor, rep, mes, { dias, ajustes, zona, horario, fuente }) {
+    const vigente = await versionPara(rep.id, mes);
+    const previo = vigente?.mes === mes ? vigente : null;
+    // Km y noches fuera con el mapa, sobre las fechas de este mes; quedan en la plantilla.
+    const tmp = { representanteId: rep.id, mes, dias, ajustes };
+    const m = await materializar(tmp, mes, { conMapa: Boolean(mapas?.activo) });
+    const porDia = new Map(m.dias.filter((d) => !d.repiteDe).map((d) => [`${d.semana}|${d.dow}`, d]));
+    const plantilla = dias.map((d) => { const x = porDia.get(`${d.semana}|${d.dow}`); return x ? { ...d, km: x.km ?? d.km ?? null, kmFuente: x.kmFuente ?? d.kmFuente ?? null, kmClave: x.kmClave ?? d.kmClave ?? null, duermeFuera: Boolean(x.duermeFuera), vueltaKm: x.vueltaKm ?? null } : d; });
+    const datos = { representanteId: rep.id, mes, zona, horario, dias: plantilla, ajustes, costos: m.costos, fuente };
+    const out = previo ? await data.update('planesRuta', previo.id, datos) : await data.insert('planesRuta', { ...datos, estado: 'borrador', creadoPor: actor.id });
+    return { out, previo, vigente };
   }
 
   async function importar(actor, { representanteId, archivo, filas, anio, paraMes, guardar = false } = {}) {
@@ -357,35 +430,47 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     }
     if (!Array.isArray(rows)) invalido({ archivo: 'Elige el archivo del plan.' });
     const leido = leerPlanRuta(rows, { anio, sectores: await sectores() });
-    // Usar la ruta del archivo para otro mes (el archivo es la plantilla).
-    if (paraMes && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(paraMes)) && paraMes !== leido.mes) {
-      leido.mesArchivo = leido.mes; leido.dias = moverAMes(leido.dias, paraMes); leido.mes = paraMes;
-      leido.avisos = leido.avisos.filter((a) => !a.startsWith('Algunos días'));
+    // El archivo es la plantilla: rige desde el mes elegido (o el del archivo) y se repite cada mes.
+    const desde = mesOk(paraMes) ? paraMes : leido.mes;
+    const dias = aPlantilla(leido.dias);
+    const vigente = await versionPara(rep.id, desde);
+    const existe = vigente?.mes === desde ? vigente : null;
+    const ajustes = {};
+    const tmp = { representanteId: rep.id, mes: desde, zona: leido.zona, horario: vigente?.horario ?? HORARIO_DEFECTO, dias, ajustes, estado: existe?.estado ?? 'borrador', id: existe?.id ?? null, fuente: 'excel' };
+    if (!guardar) {
+      const v = await vista(tmp, desde);
+      v.costos.avisos = [...leido.avisos.filter((a) => !a.startsWith('Algunos días') || desde === leido.mes), ...v.costos.avisos];
+      return { vistaPrevia: true, existe: Boolean(existe), reemplazaDesde: vigente && !existe ? vigente.mes : null, archivo: { mes: leido.mes, anio: leido.anio, anioDetectado: leido.anioDetectado, dias: leido.dias.length }, plan: v };
     }
-    const previo = (await data.list('planesRuta', { representanteId: rep.id, mes: leido.mes }))[0] ?? null;
-    const armado = await armar(rep.id, leido.dias);
-    const plan = { representanteId: rep.id, mes: leido.mes, zona: leido.zona, horario: previo?.horario ?? HORARIO_DEFECTO, dias: armado.dias, costos: { ...armado.costos, avisos: [...leido.avisos, ...armado.costos.avisos] }, fuente: 'excel' };
-    if (!guardar) return { vistaPrevia: true, existe: Boolean(previo), archivo: { mes: leido.mesArchivo ?? leido.mes, anio: leido.anio, anioDetectado: leido.anioDetectado, dias: leido.dias.length }, plan: await vista({ ...plan, estado: previo?.estado ?? 'borrador', id: previo?.id ?? null }) };
-    const out = previo ? await data.update('planesRuta', previo.id, { ...plan, estado: 'borrador' }) : await data.insert('planesRuta', { ...plan, estado: 'borrador', creadoPor: actor.id });
+    const { out } = await guardarVersion(actor, rep, desde, { dias, ajustes, zona: leido.zona, horario: tmp.horario, fuente: 'excel' });
+    if (existe) await data.update('planesRuta', out.id, { estado: 'borrador' });
     await aprender(actor, leido.dias);
-    await audit({ actorId: actor.id, action: previo ? 'plan_ruta_reemplazado' : 'plan_ruta_importado', entity: 'plan_ruta', entityId: out.id, after: { representanteId: rep.id, mes: out.mes, dias: out.dias.length, zona: out.zona } });
-    return { plan: await vista(out) };
+    await audit({ actorId: actor.id, action: existe ? 'plan_ruta_reemplazado' : 'plan_ruta_importado', entity: 'plan_ruta', entityId: out.id, after: { representanteId: rep.id, desde, dias: dias.length, zona: out.zona } });
+    return { plan: await vista({ ...out, estado: 'borrador' }, desde) };
   }
 
   async function guardar(actor, input = {}) {
     permitir(esAdmin(actor), 'Solo el administrador crea o cambia el plan de ruta.');
     const rep = await repDe(input.representanteId);
     const mes = String(input.mes ?? '');
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) invalido({ mes: 'Elige el mes.' });
-    const dias = validarDias(input.dias, mes);
-    const armado = await armar(rep.id, dias);
-    const previo = (await data.list('planesRuta', { representanteId: rep.id, mes }))[0] ?? null;
-    const datos = { representanteId: rep.id, mes, zona: normalizeName(input.zona).slice(0, 60) || previo?.zona || null, horario: validarHorario(input.horario ?? previo?.horario), dias: armado.dias, costos: armado.costos, fuente: previo?.fuente ?? 'manual' };
-    const out = previo ? await data.update('planesRuta', previo.id, datos) : await data.insert('planesRuta', { ...datos, estado: 'borrador', creadoPor: actor.id });
-    await aprender(actor, dias);
-    await audit({ actorId: actor.id, action: 'plan_ruta_guardado', entity: 'plan_ruta', entityId: out.id, before: previo ? { dias: previo.dias.length, total: previo.costos?.totales?.total ?? null } : null, after: { dias: out.dias.length, total: out.costos?.totales?.total ?? null } });
-    if (out.estado === 'aprobado') avisar(rep.id, { tipo: 'cronograma', titulo: 'Tu ruta cambió', texto: `Se actualizó tu plan de ruta de ${mes}.`, enlace: `#miRuta?mes=${mes}` });
-    return vista(out);
+    if (!mesOk(mes)) invalido({ mes: 'Elige el mes.' });
+    const delMes = validarDias(input.dias, mes);
+    const vigente = await versionPara(rep.id, mes);
+    // Los días del mes vuelven a la plantilla; las semanas de la plantilla que no salen este mes se conservan.
+    const rep2 = new Map((input.dias ?? []).map((d) => [String(d?.fecha ?? ''), d?.repiteDe ?? null]));
+    const cambiadas = aPlantilla(delMes.map((d) => ({ ...d, repiteDe: rep2.get(d.fecha) ?? null, dow: diaSemana(d.fecha) })));
+    const claves = new Set(cambiadas.map((d) => `${d.semana}|${d.dow}`));
+    const semanasMes = new Set(cambiadas.map((d) => d.semana));
+    const conservadas = (vigente?.dias ?? []).filter((d) => !semanasMes.has(d.semana) && !claves.has(`${d.semana}|${d.dow}`));
+    const dias = [...cambiadas, ...conservadas].sort((a, b) => a.semana - b.semana || a.dow - b.dow);
+    const ajustes = { ...(vigente?.mes === mes ? vigente.ajustes ?? {} : {}) };
+    for (const d of delMes) { if (d.trabajaFeriado) ajustes[d.fecha] = { trabajaFeriado: true }; else delete ajustes[d.fecha]; }
+    const zona = normalizeName(input.zona).slice(0, 60) || vigente?.zona || null;
+    const { out, previo } = await guardarVersion(actor, rep, mes, { dias, ajustes, zona, horario: validarHorario(input.horario ?? vigente?.horario), fuente: vigente?.fuente ?? 'manual' });
+    await aprender(actor, delMes);
+    await audit({ actorId: actor.id, action: previo ? 'plan_ruta_guardado' : 'plan_ruta_version', entity: 'plan_ruta', entityId: out.id, before: vigente ? { desde: vigente.mes, total: vigente.costos?.totales?.total ?? null } : null, after: { desde: mes, total: out.costos?.totales?.total ?? null } });
+    if (out.estado === 'aprobado') avisar(rep.id, { tipo: 'cronograma', titulo: 'Tu ruta cambió', texto: `Se actualizó tu plan de ruta desde ${mes}.`, enlace: `#miRuta?mes=${mes}` });
+    return vista(out, mes);
   }
   const avisar = (id, m) => { if (notificar) Promise.resolve(notificar(id, m)).catch(() => {}); };
 
@@ -394,35 +479,40 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const p = await data.get('planesRuta', String(id));
     if (!p) throw new HttpError(404, 'El plan no existe.');
     const out = await data.update('planesRuta', p.id, { estado: 'aprobado', aprobadoPor: actor.id, aprobadoAt: now().toISOString() });
-    await audit({ actorId: actor.id, action: 'plan_ruta_aprobado', entity: 'plan_ruta', entityId: p.id, after: { mes: p.mes, total: p.costos?.totales?.total ?? null } });
-    avisar(p.representanteId, { tipo: 'cronograma', titulo: 'Tu ruta del mes', texto: `Ya está tu plan de ruta de ${p.mes}: qué provincia y municipio visitas cada día, en la mañana y en la tarde.`, enlace: `#miRuta?mes=${p.mes}` });
-    return vista(out);
+    await audit({ actorId: actor.id, action: 'plan_ruta_aprobado', entity: 'plan_ruta', entityId: p.id, after: { desde: p.mes, total: p.costos?.totales?.total ?? null } });
+    avisar(p.representanteId, { tipo: 'cronograma', titulo: 'Tu plan de ruta', texto: `Ya está tu plan de ruta desde ${p.mes}: qué provincia y municipio visitas cada día, en la mañana y en la tarde. Se repite cada mes.`, enlace: `#miRuta?mes=${p.mes}` });
+    return vista(out, p.mes);
   }
 
-  async function ver(actor, id) {
+  async function ver(actor, id, mes) {
     const p = await data.get('planesRuta', String(id));
     if (!p) throw new HttpError(404, 'El plan no existe.');
     permitir(ven(actor) || (actor?.id === p.representanteId && p.estado === 'aprobado'));
-    return vista(p);
+    return vista(p, mes);
   }
   async function mio(actor, mes) {
     permitir(activo(actor) && actor.role === 'representante', 'Solo para representantes.');
-    const p = (await data.list('planesRuta', { representanteId: actor.id, mes: String(mes ?? '') }))[0];
-    return p && p.estado === 'aprobado' ? vista(p) : null;
+    if (!mesOk(mes)) invalido({ mes: 'Elige el mes.' });
+    const p = await versionPara(actor.id, mes, { soloAprobada: true });
+    return p ? vista(p, mes) : null;
   }
 
-  /** Lista del mes: todos los representantes con su plan (o sin plan), para el tablero y el reporte por posición. */
+  /** Lista del mes: todos los representantes con el plan que rige ese mes (o sin plan), para el tablero y el reporte por posición. */
   async function listar(actor, mes) {
     permitir(ven(actor));
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes ?? ''))) invalido({ mes: 'Elige el mes.' });
-    const [reps, planes, zonas, fotos] = await Promise.all([users.listUsers(), data.list('planesRuta', { mes }), data.list('zonas'), data.list('fotosPerfil')]);
-    const P = new Map(planes.map((p) => [p.representanteId, p])); const Z = new Map(zonas.map((z) => [z.representanteId, z])); const F = new Map(fotos.map((f) => [f.usuarioId, f.adjunto?.clave ?? null]));
-    return reps.filter((u) => u.role === 'representante' && u.status === 'activo').map((u) => {
-      const p = P.get(u.id); const z = Z.get(u.id);
-      const provincias = p ? [...new Set(p.dias.flatMap((d) => [d.am, d.pm]).filter((t) => t?.provincia).map((t) => t.provincia))] : z?.provincias ?? [];
-      return { representanteId: u.id, nombre: u.fullName, posicion: u.position ?? null, foto: F.get(u.id) ?? null, zona: p?.zona ?? null, provincias,
-        plan: p ? { id: p.id, estado: p.estado, dias: p.dias.filter((d) => d.seTrabaja !== false).length, feriados: p.dias.filter((d) => d.feriado).length, totales: p.costos?.totales ?? null, avisos: p.costos?.avisos?.length ?? 0 } : null };
-    }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    if (!mesOk(mes)) invalido({ mes: 'Elige el mes.' });
+    const [reps, planes, zonas, fotos] = await Promise.all([users.listUsers(), data.list('planesRuta'), data.list('zonas'), data.list('fotosPerfil')]);
+    const Z = new Map(zonas.map((z) => [z.representanteId, z])); const F = new Map(fotos.map((f) => [f.usuarioId, f.adjunto?.clave ?? null]));
+    const out = [];
+    for (const u of reps.filter((x) => x.role === 'representante' && x.status === 'activo')) {
+      const p = planes.filter((x) => x.representanteId === u.id && x.mes <= mes).sort((a, b) => b.mes.localeCompare(a.mes))[0] ?? null;
+      const z = Z.get(u.id);
+      const m = p ? await materializar(p, mes) : null;
+      const provincias = m ? [...new Set(m.dias.flatMap((d) => [d.am, d.pm]).filter((t) => t?.provincia).map((t) => t.provincia))] : z?.provincias ?? [];
+      out.push({ representanteId: u.id, nombre: u.fullName, posicion: u.position ?? null, foto: F.get(u.id) ?? null, zona: p?.zona ?? null, provincias,
+        plan: p ? { id: p.id, estado: p.estado, vigenteDesde: p.mes, dias: m.dias.filter((d) => d.seTrabaja !== false).length, feriados: m.dias.filter((d) => d.feriado).length, totales: m.costos.totales, avisos: m.costos.avisos.length } : null });
+    }
+    return out.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 
   async function subirFoto(actor, foto, usuarioId = actor.id) {

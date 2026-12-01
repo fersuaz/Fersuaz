@@ -480,7 +480,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/planes-ruta/mio', async ({ me, q }) => ({ item: await planRuta.mio(me, q.get('mes')) }));
   ruta('POST', '/api/planes-ruta/importar', async ({ me, body }) => planRuta.importar(me, body ?? {}), { limite: 15 * 1024 * 1024 });
   ruta('POST', '/api/planes-ruta', async ({ me, body }) => ({ item: await planRuta.guardar(me, body ?? {}) }));
-  ruta('GET', /^\/api\/planes-ruta\/([\w-]+)$/, async ({ me, p }) => ({ item: await planRuta.ver(me, p[1]) }));
+  ruta('GET', /^\/api\/planes-ruta\/([\w-]+)$/, async ({ me, p, q }) => ({ item: await planRuta.ver(me, p[1], q.get('mes')) }));
   ruta('POST', /^\/api\/planes-ruta\/([\w-]+)\/aprobar$/, async ({ me, p }) => ({ item: await planRuta.aprobar(me, p[1]) }));
   ruta('GET', '/api/cuenta/foto', async ({ me }) => ({ foto: (await planRuta.fotoDe(me.id))?.clave ?? null }));
   ruta('POST', '/api/cuenta/foto', async ({ me, body }) => planRuta.subirFoto(me, body?.foto, body?.usuarioId || me.id), { limite: 8 * 1024 * 1024 });
