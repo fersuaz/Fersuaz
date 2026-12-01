@@ -1558,7 +1558,7 @@ input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color:
 .pr-rep-cab > .chip { grid-column: 2; justify-self: start; }
 .pr-rep-cab > div { display: grid; min-width: 0; flex: 1; }
 .pr-rep-cab strong { font-family: var(--serif); font-weight: 600; color: var(--marino); overflow-wrap: anywhere; }
-.pr-rep-cab span { color: var(--texto-2); font-size: .9rem; }
+.pr-rep-cab > div span { color: var(--texto-2); font-size: .9rem; }
 .pr-rep-zona { margin: 0; color: var(--texto-2); }
 .pr-rep-datos { display: grid; grid-template-columns: auto auto 1fr; gap: .4rem; margin: .2rem 0 0; }
 .pr-rep-datos div { background: var(--canvas); border-radius: 10px; padding: .45rem .6rem; }
@@ -1680,3 +1680,5 @@ button.pr-tanda:focus-visible { outline: 3px solid var(--celeste); outline-offse
 td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .pr-fer-fila input { min-height: 44px; padding: 0 .8rem; border: 1.5px solid var(--linea); border-radius: 12px; background: #fff; font: inherit; color: var(--tinta); width: 100%; }
 .pr-fer-fila input:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; border-color: var(--celeste); }
+.pr-foto.sin { color: #fff; }
+.pr-falta-rep { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .4rem 0 0; }
