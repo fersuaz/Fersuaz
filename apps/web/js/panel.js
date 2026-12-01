@@ -4,6 +4,7 @@ import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
 import { verImagen, verGaleria } from './visor.js';
 import { descargarXlsx, imprimirPdf } from './exportar.js';
+import { instalarApp, instalada } from './pwa.js';
 
 // ---------------------------------------------------------------- utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -512,6 +513,24 @@ function cargaMasiva(cfg) {
   ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, () => zona.classList.remove('activa')));
   zona.addEventListener('drop', (e) => { e.preventDefault(); agregarArchivos([...e.dataTransfer.files]); });
   input.addEventListener('change', () => { agregarArchivos([...input.files]); input.value = ''; });
+  // Fecha común: lo primero es decir de qué día son los vouchers; se pone a todos y la carga de fotos se abre después.
+  // Si uno es de otro día, se cambia en ese voucher y ya no lo toca la fecha común.
+  let pasoFecha = null; let fechaComun = null;
+  if (cfg.fechaComun) {
+    fechaComun = h('input', { type: 'date', id: 'cm-fecha-comun', max: hoy(), required: true });
+    const nota = h('p', { class: 'hint', id: 'cm-fecha-nota' }, 'Se pone a todos los vouchers. Si alguno es de otro día, cámbialo en ese voucher.');
+    fechaComun.setAttribute('aria-describedby', 'cm-fecha-nota');
+    const listo = () => !!fechaComun.value && fechaComun.value <= hoy();
+    const aplicar = () => {
+      zona.hidden = !listo(); pasoFecha.classList.toggle('hecho', listo());
+      if (listo()) for (const f of filas) if (f.fecha && !f.fechaPropia && f.estado !== 'ok') f.fecha.value = fechaComun.value;
+    };
+    fechaComun.addEventListener('change', aplicar); fechaComun.addEventListener('input', aplicar);
+    pasoFecha = h('div', { class: 'cm-paso-fecha' },
+      h('label', { for: 'cm-fecha-comun' }, h('span', { class: 'cm-paso-num', 'aria-hidden': 'true' }, '1'), `¿De qué fecha son los vouchers que vas a cargar?`),
+      fechaComun, nota);
+    zona.hidden = true;
+  }
   const avisoDup = h('p', { class: 'hint', 'aria-live': 'polite' });
   const totalEl = h('strong', {}); const comEl = h('strong', {}); const cuenta = h('span', {});
   const enviarBtn = h('button', { class: 'btn', type: 'button' });
@@ -575,6 +594,7 @@ function cargaMasiva(cfg) {
       f.msg = h('p', { class: 'cm-msg', role: 'status' });
       f.cajaLineas = h('div', { class: 'cm-lineas' });
       f.fecha = cfg.nombre === 'voucher' || cfg.fechaReceta ? h('input', { type: 'date', value: hoy(), max: hoy(), 'aria-label': `Fecha ${cfg.nombre === 'voucher' ? 'del voucher' : 'de la receta'}` }) : null;
+      if (f.fecha && fechaComun?.value) { f.fecha.value = fechaComun.value; f.fecha.addEventListener('input', () => { f.fechaPropia = f.fecha.value !== fechaComun.value; }); }
       f.totalEl = cfg.conPrecio ? h('strong', {}, RD(0)) : null;
       f.extras = cfg.extras ? cfg.extras(f) : null;
       const vista = file.type === 'application/pdf' ? h('span', { class: 'cm-pdf' }, 'PDF') : h('img', { src: f.url, alt: `Foto ${file.name}`, loading: 'lazy' });
@@ -654,7 +674,7 @@ function cargaMasiva(cfg) {
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
   const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.') : null;
-  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
+  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
 }
 
 V.voucher = async () => {
@@ -669,7 +689,7 @@ V.voucher = async () => {
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
     // Las promotoras registran medicamento, médico, centro y especialidad, sin precio ni margen.
-    nombre: 'voucher', meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
+    nombre: 'voucher', fechaComun: true, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
     extras: () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
       const med = selectorMedico(catMed, { ubicacion: () => (selDep ? { dependienteId: selDep.querySelector('select').value } : {}), preferir: depElegida });
@@ -681,7 +701,7 @@ V.voucher = async () => {
     antes: async (n) => { if (selDep && !selDep.querySelector('select').value) { aviso('Elige la dependiente de la farmacia.', 'error'); selDep.querySelector('select').focus(); return false; } return true; },
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, medicoId: await extras.medico.valor(), establecimientoId: extras.establecimientoId }),
   });
-  return vista('Cargar vouchers', `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, cm.el);
+  return vista('Cargar vouchers', `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, cm.el);
 };
 // Filtros de una lista ya cargada: se aplican en el momento y la tabla vuelve a la página 1.
 // campos: [{ id, etiqueta, tipo: 'buscar' | 'opciones' | 'desde' | 'hasta' | 'minimo', opciones, valor(fila) }]
@@ -5363,7 +5383,8 @@ async function inicioDependiente(r) {
       tg('Ventas aprobadas por mes', 'Últimos 6 meses, en RD$', columnas(meses, { fmt: RD, corto: (n) => fmtC.format(n) }), meses.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2, cols: ['Mes', 'Ventas'] }),
       tg('Ventas por medicamento', 'Período actual', barras(porMed, { fmt: RD, vacio: c.configurado ? 'Aún no hay vouchers aprobados en este período.' : 'Se muestra cuando la gerencia configure la comisión.' }), porMed.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
       tg('Tus vouchers', `${fmtN.format(r.vouchers.total)} en total`, barras(porEstado, { enlace: () => '#misVouchers', vacio: 'Aún no has cargado vouchers.' }), porEstado.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      h('section', { class: 'tg tg-1 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y suma a tu comisión.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher'))),
+      h('section', { class: 'tg tg-1 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y suma a tu comisión.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher')),
+      instalada() ? null : h('section', { class: 'tg tg-1 tg-accion' }, h('h2', {}, 'Tenla en tu celular'), h('p', {}, 'Instala FERSUAZ como una app: abre directo, sin buscar la página, y cargas los vouchers con la cámara.'), h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app'))),
   ];
 }
 

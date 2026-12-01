@@ -9,6 +9,11 @@
   <!-- URL pública de la API (DigitalOcean). Se completa en el despliegue. -->
   <meta name="fersuaz-api" content="">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/app/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="FERSUAZ">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
@@ -47,6 +52,10 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
               Mi cuenta
             </a>
+            <button type="button" class="perfil-cuenta perfil-instalar" data-instalar hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 7v7m-3-3 3 3 3-3M10 18.5h4"/></svg>
+              Instalar la app
+            </button>
             <button type="button" class="perfil-salir" id="salir">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg>
               Cerrar sesión
@@ -91,5 +100,6 @@
     </form>
   </dialog>
   <script type="module" src="js/panel.js"></script>
+  <script type="module" src="js/pwa.js"></script>
 </body>
 </html>

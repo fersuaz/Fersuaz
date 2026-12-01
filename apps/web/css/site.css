@@ -332,3 +332,13 @@ select:disabled { cursor: not-allowed; }
 .dsp-buscar-casillas svg { left: .75rem; }
 .dsp-buscar-casillas input { flex: 1; background: #fff !important; border-color: var(--linea) !important; }
 .dsp-contar { margin: 0; white-space: nowrap; font-size: .88rem; color: var(--celeste-texto); font-weight: 600; }
+
+/* App instalable: pasos para instalar en iPhone o Chrome */
+.pwa-pasos { border: 0; border-radius: 20px; padding: 1.75rem; max-width: min(26rem, calc(100vw - 2rem)); color: #0F2A44; box-shadow: 0 24px 60px rgba(0, 52, 99, .25); }
+.pwa-pasos::backdrop { background: rgba(15, 42, 68, .55); }
+.pwa-pasos h2 { font-family: Poppins, system-ui, sans-serif; font-weight: 600; font-size: 1.25rem; color: #003463; margin: 0 0 1rem; }
+.pwa-pasos ol { margin: 0 0 1.5rem; padding-left: 1.25rem; line-height: 1.6; }
+.pwa-pasos li + li { margin-top: .4rem; }
+.pwa-pasos .btn { width: 100%; }
+.pwa-enlace { display: block; margin: 1.25rem auto 0; }
+.pwa-enlace[hidden] { display: none; }
