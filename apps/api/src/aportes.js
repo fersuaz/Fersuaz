@@ -9,6 +9,7 @@ import {
 } from './aportes-calculo.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { POR_CONFIRMAR } from './medicos.js';
+import { avisoMes, avisoPago, sugerencias } from './aportes-avisos.js';
 import { planImportacion, recortarFuente, norm as norm2 } from './aportes-importar.js';
 import { createHash } from 'node:crypto';
 
@@ -21,7 +22,7 @@ const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const nombreMes = (m) => `${MESES_ES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-export function createAportes({ data, audit = async () => {}, hoy }) {
+export function createAportes({ data, audit = async () => {}, hoy, notificar = null }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para los aportes a médicos.') => { if (!ok) throw new HttpError(403, msg); };
   const invalido = (fields, msg = 'Revisa los datos marcados.') => { throw new HttpError(422, msg, fields); };
@@ -189,7 +190,7 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
    * Cierra un mes (y los anteriores que falten, en orden) para toda la modalidad. Solo meses ya terminados. Lo
    * cerrado se congela: guarda la versión de configuración, la actividad y los montos. Un mes cerrado no se repite.
    */
-  async function cerrarMes(actor, tipo, mes, { ajustes = {} } = {}) {
+  async function cerrarMes(actor, tipo, mes, { ajustes = {}, mensaje = null } = {}) {
     permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia cierran meses de aportes.');
     tipoValido(tipo);
     if (!MES.test(String(mes))) invalido({ mes: 'Elige el mes.' });
@@ -216,7 +217,8 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
       participaciones.push(p.id);
     }
     await audit({ actorId: actor.id, action: 'aporte_mes_cerrado', entity: 'aporte', entityId: `${tipo}:${mes}`, after: { tipo, mes, configVersion: cfg.version, meses: cerradosAhora, participaciones: participaciones.length } });
-    return { tipo, mes, mesesCerrados: cerradosAhora, participaciones: participaciones.length };
+    const avisados = await avisarCierre(tipo, mes, participaciones, cfg, String(mensaje ?? '').trim().slice(0, 800) || null);
+    return { tipo, mes, mesesCerrados: cerradosAhora, participaciones: participaciones.length, avisados };
   }
 
   // ------------------------------------------------------------ ciclos, por pagar y pagos
@@ -272,7 +274,7 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
     const m = medicos.get(p.medicoId);
     const cicloActual = ciclos?.at(-1) ?? null;
-    return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, estado, totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
+    return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, medicoConCuenta: Boolean(m?.usuarioId), estado, totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
       proyeccionAnual: p.tipo === 'mensual' ? r2((p.montoMensual ?? 0) * 12) : null,
       cicloActual: cicloActual && { ciclo: cicloActual.ciclo, meta: cicloActual.meta, logrados: cicloActual.logrados, fallidos: cicloActual.fallidos, faltan: cicloActual.faltan, desde: cicloActual.desde, hasta: cicloActual.hasta, meses: cicloActual.meses },
       porPagar, ultimoMes: periodos.at(-1)?.mes ?? null };
@@ -297,7 +299,12 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     const periodos = (await data.list('aportePeriodos', { participacionId: p.id })).sort((a, b) => a.mes.localeCompare(b.mes));
     const versiones = new Map(cfgs[p.tipo].map((c) => [c.id, c.version]));
     const pagos = await data.list('aportePagos', { participacionId: p.id });
-    return { ...r, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos: p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs.anual[0]) : null };
+    const ciclos = p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs.anual[0]) : null;
+    // Sugerencias del departamento comercial según el último mes cerrado.
+    const ultimo = periodos.at(-1);
+    const cfgUlt = cfgs[p.tipo].find((c) => c.id === ultimo?.configId) ?? cfgs[p.tipo][0];
+    const sug = ultimo ? sugerencias({ tipo: p.tipo, periodo: ultimo, ciclo: ciclos?.find((c) => c.ciclo === ultimo.ciclo) ?? null, config: cfgUlt?.config ?? {}, nombres: await nombresMeds(p, periodos) }) : [];
+    return { ...r, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug };
   }
   /**
    * Paga lo que está listo. Recalcula en el servidor qué se puede pagar; el índice único impide pagar dos veces
@@ -321,6 +328,7 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
       fila = await data.insert('aportePagos', { participacionId: p.id, tipo: p.tipo, clave, meses: item.meses, monto, isr, neto, detalle: { titulo: item.titulo, isrPct: item.isrPct ?? 0 }, pagadoPor: actor.id, referencia: String(referencia ?? '').trim().slice(0, 120) || null });
     } catch (err) { if (err?.code === '23505') throw new HttpError(409, 'Ese período ya está pagado.'); throw err; }
     await audit({ actorId: actor.id, action: 'aporte_pagado', entity: 'aporte_participacion', entityId: p.id, after: { clave, monto, isr, neto, meses: item.meses } });
+    try { const u = await usuarioDelMedico(p); if (u && notificar) { const a = avisoPago({ titulo: item.titulo, monto, isr, neto, referencia: fila.referencia }); await notificar(u, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` }); } } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
   }
   /** El médico ve sus propios aportes (solo lectura). */
@@ -331,6 +339,46 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     const cfgs = await cfgsTodas();
     const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
     return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))) };
+  }
+
+  // ------------------------------------------------------------ avisos al médico (campana y correo)
+  /** Usuario del médico de una participación (solo si tiene cuenta en el portal). */
+  async function usuarioDelMedico(p) { const m = await data.get('medicos', p.medicoId); return m?.usuarioId ?? null; }
+  async function nombresMeds(p, periodos) {
+    const ns = new Map((p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento]));
+    for (const x of periodos) for (const m of x.resultado?.meds ?? []) if (m.medicamento && !ns.has(m.medicamentoId)) ns.set(m.medicamentoId, m.medicamento);
+    for (const m of await data.list('medicamentos')) if (!ns.has(m.id)) ns.set(m.id, m.nombre);
+    return ns;
+  }
+  /** Tras cerrar un mes: a cada médico con cuenta, su resultado del mes y sugerencias. Nunca bloquea el cierre. */
+  async function avisarCierre(tipo, mes, ids, cfg, mensaje) {
+    if (!notificar) return 0;
+    let n = 0;
+    for (const id of ids) {
+      try {
+        const p = await data.get('aporteParticipaciones', id); const usuario = p && (await usuarioDelMedico(p)); if (!usuario) continue;
+        const periodos = (await data.list('aportePeriodos', { participacionId: p.id })).sort((a, b) => a.mes.localeCompare(b.mes));
+        const periodo = periodos.find((x) => x.mes === mes); if (!periodo) continue;
+        const ciclo = tipo === 'anual' ? ciclosAnuales(p, periodos, cfg).find((c) => c.ciclo === periodo.ciclo) ?? null : null;
+        const a = avisoMes({ tipo, periodo, ciclo, config: cfg.config, nombres: await nombresMeds(p, periodos), mensaje });
+        await notificar(usuario, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+        n++;
+      } catch (e) { console.error('Aviso de aporte:', e.message); }
+    }
+    return n;
+  }
+  /** Mensaje o sugerencia del departamento comercial a un médico (campana y correo). */
+  async function enviarMensaje(actor, id, { texto } = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia envían mensajes a los médicos.');
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    const t = String(texto ?? '').trim();
+    if (t.length < 5) invalido({ texto: 'Escribe el mensaje (al menos 5 caracteres).' });
+    const usuario = await usuarioDelMedico(p);
+    if (!usuario) throw new HttpError(409, 'Este médico no tiene cuenta en el portal todavía: no se le puede avisar.');
+    await notificar?.(usuario, { tipo: 'aporte', titulo: 'Mensaje del departamento comercial', texto: t.slice(0, 1500), enlace: `#miAporte?id=${p.id}` });
+    await audit({ actorId: actor.id, action: 'aporte_mensaje_medico', entity: 'aporte_participacion', entityId: p.id, after: { texto: t.slice(0, 1500) } });
+    return { enviado: true };
   }
 
   // ------------------------------------------------------------ importar el historial del portal anterior
@@ -455,5 +503,5 @@ export function createAportes({ data, audit = async () => {}, hoy }) {
     } finally { importando = false; }
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial };
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje };
 }

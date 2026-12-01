@@ -1334,3 +1334,8 @@ a.av-fila:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px
 .margen-gen .aviso { grid-column: 1 / -1; }
 @media (max-width: 700px) { .margen-gen { grid-template-columns: 1fr; } }
 .acciones-fila { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; min-width: 11rem; }
+.ap-sug { margin: 1rem 0; border-left: 4px solid #3085AC; }
+.ap-sug h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+.ap-sug ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .4rem; }
+#ap-mensaje { font: inherit; width: 100%; border: 1px solid #C7D6E3; border-radius: 10px; padding: .6rem .7rem; }
+#ap-mensaje:focus-visible { border-color: #246C8E; outline: none; box-shadow: 0 0 0 3px rgba(36, 108, 142, .25); }

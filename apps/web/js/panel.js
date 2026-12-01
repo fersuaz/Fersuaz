@@ -1441,9 +1441,11 @@ V.aportes = async () => {
             : [{ t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: 'Pagable', num: true, v: (x) => RD(x.pagable) }]),
           ...(tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
         ], v.items, ['Nadie para evaluar en ese mes', 'Revisa que los médicos tengan fecha de aceptación e inicio.']),
+        puedeGestionAportes() && v.puedeCerrar && abiertos.length ? h('div', { class: 'field' }, h('label', { for: 'ap-mensaje' }, 'Mensaje del departamento comercial para los médicos', h('span', { class: 'hint' }, ' (opcional; va en el aviso del mes junto con sus sugerencias)')), h('textarea', { id: 'ap-mensaje', rows: 3, maxlength: 800 })) : null,
         puedeGestionAportes() && v.puedeCerrar && abiertos.length ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => {
-          if (!(await confirmar(`Cerrar ${nombreMesLargo(mes)}: ${APORTE_NOMBRE[tipo].toLowerCase()}`, `Se guardan los montos de ${fmtN.format(abiertos.length)} médico(s) con la versión ${v.config.version} de la configuración. Un mes cerrado no se vuelve a calcular.`, { okTexto: 'Cerrar mes' }))) return;
-          try { const r = (await api('POST', `/api/aportes/${tipo}/cerrar`, { mes })).item; aviso(`Listo: ${fmtN.format(r.mesesCerrados)} mes(es) cerrado(s).`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); }
+          const mensaje = document.getElementById('ap-mensaje')?.value ?? '';
+          if (!(await confirmar(`Cerrar ${nombreMesLargo(mes)}: ${APORTE_NOMBRE[tipo].toLowerCase()}`, `Se guardan los montos de ${fmtN.format(abiertos.length)} médico(s) con la versión ${v.config.version} de la configuración. Un mes cerrado no se vuelve a calcular. Cada médico con cuenta en el portal recibe su resultado y sugerencias en la campana y por correo.`, { okTexto: 'Cerrar mes' }))) return;
+          try { const r = (await api('POST', `/api/aportes/${tipo}/cerrar`, { mes, mensaje })).item; aviso(`Listo: ${fmtN.format(r.mesesCerrados)} mes(es) cerrado(s); ${fmtN.format(r.avisados ?? 0)} médico(s) avisado(s).`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); }
         } }, `Cerrar ${nombreMesLargo(mes)}`)) : null,
       ].filter(Boolean));
     } catch (e) { cierre.append(h('div', { class: 'aviso error' }, e.message)); }
@@ -1500,10 +1502,17 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   ], p.pagos, ['Sin pagos todavía', '']);
   const acciones = !soloLectura && puedeGestionAportes() ? h('div', { class: 'acciones' },
     h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
+    p.medicoConCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      const texto = await confirmar(`Mensaje a ${p.medico}`, 'Le llega en su campana y por correo, como mensaje del departamento comercial.', { okTexto: 'Enviar', pedirMotivo: true, etiquetaMotivo: 'Mensaje o sugerencia', sugerencias: (p.sugerencias ?? []).slice(0, 3).map((x) => ({ texto: x })) });
+      if (!texto) return;
+      try { await api('POST', `/api/aportes/participaciones/${p.id}/mensaje`, { texto }); aviso('Mensaje enviado.', 'ok'); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+    } }, 'Enviar mensaje al médico') : null,
     p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
       : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null;
+  const sug = p.sugerencias?.length ? h('section', { class: 'tarjeta ap-sug', 'aria-labelledby': 'ap-sug-t' }, h('h2', { id: 'ap-sug-t' }, 'Sugerencias del departamento comercial'),
+    h('ul', {}, p.sugerencias.map((x) => h('li', {}, x))), !soloLectura ? h('p', { class: 'hint' }, p.medicoConCuenta ? 'El médico las recibe en su campana y por correo al cerrar cada mes.' : 'Este médico no tiene cuenta en el portal: no recibe avisos.') : null) : null;
   return [h('p', {}, h('a', { href: soloLectura ? '#misAportes' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Mis aportes' : APORTE_NOMBRE[p.tipo]}`)), h('h1', {}, `${APORTE_NOMBRE[p.tipo]}: ${p.medico}`), p.especialidad ? h('p', { class: 'vista-sub' }, p.especialidad) : null,
-    acciones, fechas, h('h2', { class: 'ap-h2' }, 'Por pagar'), porPagar, ciclos ? [h('h2', { class: 'ap-h2' }, 'Ciclos'), ciclos] : null, h('h2', { class: 'ap-h2' }, 'Meses cerrados'), periodos, h('h2', { class: 'ap-h2' }, 'Pagos'), pagos].flat().filter(Boolean);
+    acciones, fechas, sug, h('h2', { class: 'ap-h2' }, 'Por pagar'), porPagar, ciclos ? [h('h2', { class: 'ap-h2' }, 'Ciclos'), ciclos] : null, h('h2', { class: 'ap-h2' }, 'Meses cerrados'), periodos, h('h2', { class: 'ap-h2' }, 'Pagos'), pagos].flat().filter(Boolean);
 }
 V.aporte = () => detalleAporte(param('id'));
 V.misAportes = async () => {

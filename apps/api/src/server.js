@@ -180,7 +180,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
   const movimiento = createMovimiento({ data, users: store });
   const kpis = createKpis({ data, users: store });
-  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m) });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -408,6 +408,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/aportes/participaciones', async ({ me, body }) => ({ item: await aportes.guardarParticipacion(me, body ?? {}) }));
   ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => ({ item: await aportes.detalle(me, p[1]) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
+  ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/mensaje$/, async ({ me, p, body }) => aportes.enviarMensaje(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await aportes.pagar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
   ruta('POST', '/api/aportes/importar', async ({ me, body }) => aportes.importarHistorial(me, body ?? {}), { limite: 24 * 1024 * 1024 });
@@ -468,6 +469,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     const r = await data.get('recetas', id); if (!r) return;
     const est = r.estado === 'aprobada' ? 'aprobada' : 'rechazada';
     await n.notificar(r.cargadoPor ?? r.promotoraId, { tipo: 'receta', titulo: `Receta ${est}`, texto: `Tu receta del ${r.fecha} fue ${est}${r.motivo ? `: ${r.motivo}` : '.'}`, enlace: '#misRecetas' });
+    // Al médico de la receta (si tiene cuenta y no la cargó él): queda en su campana; el correo le llega con el resumen del mes.
+    const med = r.estado === 'aprobada' && r.medicoId ? await data.get('medicos', r.medicoId) : null;
+    if (med?.usuarioId && med.usuarioId !== (r.cargadoPor ?? r.promotoraId)) {
+      const lista = (r.items ?? []).map((i) => `${i.medicamento} (${i.forma === 'unidad' ? `${i.unidades} unidad(es)` : `${i.unidades} caja(s)`})`).join(', ');
+      await n.notificar(med.usuarioId, { tipo: 'receta', titulo: 'Receta tuya aprobada', texto: `Se registró una receta tuya del ${r.fecha}${lista ? `: ${lista}` : ''}. Cuenta para tus KPI y tus aportes del mes.`, enlace: '#misAportes' }, { conCorreo: false });
+    }
   });
   ruta('POST', /^\/api\/recetas\/([\w-]+)\/completar$/, async ({ me, p, body }) => ({ item: await c.promotoras.completarReceta(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/recetas\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => {

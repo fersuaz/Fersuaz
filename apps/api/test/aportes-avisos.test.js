@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createApp } from '../src/server.js';
+import { MemoryStore } from '../src/store.js';
+import { MemoryData } from '../src/data.js';
+import { MemoryFiles } from '../src/files.js';
+import { hashPassword } from '../src/security.js';
+import { sugerencias, avisoMes, avisoPago } from '../src/aportes-avisos.js';
+import { liquidarCicloAnual } from '../src/aportes-calculo.js';
+
+const nombres = new Map([['a', 'Tableta Ejemplo'], ['b', 'Crema Ejemplo']]);
+const mes = (m, meds) => ({ mes: m, resultado: { meds }, generado: 0, pagable: 0 });
+
+test('sugerencias anuales: meses que faltan, mes sin receta, ya no llega y tramo por rangos', () => {
+  const cfg = { categorias: [{ id: 'C1', modo: 'fijo', monto: 40000 }, { id: 'C2', modo: 'rangos', monto: 30000, rangos: 3, unidadesRequeridas: 6 }] };
+  const p1 = mes('2026-01', [{ medicamentoId: 'a', categoria: 'C1', pct: 100, monto: 40000, mesesMinimos: 3 }, { medicamentoId: 'b', categoria: 'C2', pct: 50, monto: 20000, mesesMinimos: 1 }]);
+  const p2 = mes('2026-02', [{ medicamentoId: 'a', categoria: 'C1', pct: 0, monto: 0, mesesMinimos: 3 }, { medicamentoId: 'b', categoria: 'C2', pct: 50, monto: 20000, mesesMinimos: 1 }]);
+  const ciclo = liquidarCicloAnual({ periodos: [p1.resultado, p2.resultado], meta: 3 });
+  const s = sugerencias({ tipo: 'anual', periodo: p2, ciclo, config: cfg, nombres });
+  assert.match(s[0], /Tableta Ejemplo ya no llega a sus 3 meses/, 'lleva 1 de 3 y queda 1 mes: urgente');
+  assert.ok(s.some((x) => /En febrero 2026 no hubo recetas aprobadas de Tableta Ejemplo/.test(x)));
+  assert.ok(s.some((x) => /Crema Ejemplo va en 50 % .*la meta es 6.*RD\$ 30,000.00/.test(x)));
+  const bien = liquidarCicloAnual({ periodos: [p1.resultado], meta: 3 });
+  const s2 = sugerencias({ tipo: 'anual', periodo: p1, ciclo: bien, config: cfg, nombres });
+  assert.match(s2[0], /A Tableta Ejemplo le faltan 2 meses con receta \(lleva 1 de 3\) para cobrar RD\$ 40,000.00. Quedan 2/);
+});
+
+test('sugerencias mensual y rango, y textos de aviso', () => {
+  assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 0 }] }, pagable: 0 } })[0], /no hubo recetas aprobadas/);
+  assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 100 }] }, pagable: 0 } })[0], /quedó en espera/);
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 3 } }, config: { minRecetas: 5, valorPorReceta: 100 } })[0], /Te faltaron 2 receta\(s\) para el mínimo de 5.*RD\$ 100.00/);
+  const a = avisoMes({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 6 }, generado: 600 }, config: { minRecetas: 5, valorPorReceta: 100 }, mensaje: 'Gracias por su apoyo.' });
+  assert.equal(a.titulo, 'Tu aporte de marzo 2026');
+  assert.match(a.texto, /6 receta\(s\) válida\(s\)[\s\S]*RD\$ 600.00[\s\S]*Mensaje del departamento comercial: Gracias por su apoyo./);
+  assert.match(avisoPago({ titulo: 'Ciclo 1', monto: 1000, isr: 100, neto: 900, referencia: 'TR-1' }).texto, /RD\$ 1,000.00, ISR RD\$ 100.00, neto RD\$ 900.00. Referencia: TR-1/);
+});
+
+test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del comercial solo si tiene cuenta', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-10T16:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const mk = async (k, role) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const ger = await mk('ger', 'gerencia'); const doc = await mk('doc', 'medico');
+    const conCuenta = await data.insert('medicos', { nombre: 'Dra. Ejemplo Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual', usuarioId: doc.u.id });
+    const sinCuenta = await data.insert('medicos', { nombre: 'Dr. Ejemplo Sin Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
+    await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, minRecetas: 0, medicamentos: [] }, ger.t);
+    const p1 = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: conCuenta.id, fechaAceptacion: '2026-11-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
+    const p2 = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: sinCuenta.id, fechaAceptacion: '2026-11-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
+    const cfgR = await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, medicamentos: [] }, ger.t); assert.equal(cfgR.status, 200, JSON.stringify(cfgR.body)); assert.ok(p1 && p2, 'participaciones');
+    const cr = await call('POST', '/api/aportes/rango/cerrar', { mes: '2026-11', mensaje: 'Gracias por su apoyo.' }, ger.t); assert.equal(cr.status, 200, JSON.stringify(cr.body)); const c = cr.body.item;
+    assert.equal(c.avisados, 1, 'solo el médico con cuenta');
+    const notis = (await call('GET', '/api/notificaciones', null, doc.t)).body.items;
+    assert.ok(notis.some((x) => x.titulo === 'Tu aporte de noviembre 2026' && /Mensaje del departamento comercial: Gracias/.test(x.texto)));
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Hola' }, ger.t)).status, 422);
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Le sugerimos mantener la receta de Tableta Ejemplo.' }, doc.t)).status, 403);
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Le sugerimos mantener la receta de Tableta Ejemplo.' }, ger.t)).status, 200);
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p2.id}/mensaje`, { texto: 'Le sugerimos mantener la receta.' }, ger.t)).status, 409);
+    assert.ok((await call('GET', '/api/notificaciones', null, doc.t)).body.items.some((x) => x.titulo === 'Mensaje del departamento comercial'));
+    assert.ok(store.audit.some((a) => a.action === 'aporte_mensaje_medico'));
+    // Pago: aviso al médico con monto, ISR y neto (rango de noviembre: 0 recetas, sin monto → nada que pagar)
+    await data.insert('aportePeriodos', { participacionId: p1.id, tipo: 'rango', mes: '2026-10', configId: null, entrada: {}, resultado: { recetas: 4, recetaIds: [] }, generado: 400, pagable: 400, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
+    const pg = await call('POST', `/api/aportes/participaciones/${p1.id}/pagar`, { clave: '2026-10', referencia: 'TR-9' }, ger.t);
+    assert.equal(pg.status, 200, JSON.stringify(pg.body));
+    const pago = (await call('GET', '/api/notificaciones', null, doc.t)).body.items.find((x) => x.titulo === 'Pago de tu aporte registrado');
+    assert.match(pago.texto, /RD\$ 400.00.*Referencia: TR-9/);
+  } finally { server.close(); }
+});
