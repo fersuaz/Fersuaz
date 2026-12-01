@@ -1166,17 +1166,6 @@ function cicloVisual(c) {
     h('small', { class: 'hint' }, `Ciclo ${c.ciclo}: ${fmtN.format(c.logrados)} logrado(s) de ${fmtN.format(c.meta)}${c.faltan ? `, faltan ${fmtN.format(c.faltan)} mes(es)` : ', completo'}`));
 }
 
-/** Pagar un mes o ciclo: confirma el monto, el ISR y el neto (lo recalcula y valida el servidor). */
-async function pagarAporte(p, x) {
-  const isr = Math.round(x.monto * (Number(x.isrPct) || 0)) / 100;
-  const r = await confirmar(`Pagar ${APORTE_NOMBRE[p.tipo].toLowerCase()}: ${x.titulo}`,
-    `${p.medico}. Monto ${RD(x.monto)}${x.isrPct ? `, ISR ${fmtN.format(x.isrPct)} % ${RD(isr)}, neto ${RD(x.monto - isr)}` : ' (sin retención de ISR configurada)'}. Un período pagado no se puede pagar otra vez.`,
-    { okTexto: 'Registrar pago', campos: [{ name: 'referencia', label: 'Referencia del pago (opcional: transferencia, cheque…)' }] });
-  if (!r) return false;
-  try { await api('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: x.clave, referencia: r.referencia }); return true; }
-  catch (e) { aviso(e.message, 'error'); return false; }
-}
-
 /** Crear o editar la participación de un médico en una modalidad. */
 async function editarParticipacion(tipo, p = null) {
   const [cat, meds, cfg] = await Promise.all([catalogoMedicos(), medicamentos(), api('GET', `/api/aportes/config/${tipo}`)]);
@@ -1461,31 +1450,136 @@ V.aportes = async () => {
 };
 
 /** Detalle de un médico en una modalidad: fechas, ciclos, meses cerrados, por pagar y pagos. */
+/** Copiar al portapapeles con aviso visible; si el navegador no deja, selecciona el texto para copiarlo a mano. */
+function botonCopiar(valor, etiqueta) {
+  const b = h('button', { type: 'button', class: 'btn-sec btn-peq ap-copiar', 'aria-label': `Copiar ${etiqueta}` }, 'Copiar');
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(String(valor)); b.textContent = 'Copiado'; setTimeout(() => { b.textContent = 'Copiar'; }, 1800); }
+    catch { aviso(`Copia a mano: ${valor}`, 'info'); }
+  });
+  return b;
+}
+const opcionesBanco = () => (cache.bancosMed ??= api('GET', '/api/aportes/bancos'));
+const cuentaMedico = (medicoId) => api('GET', `/api/aportes/medicos/${medicoId}/banco`).catch(() => ({ cuenta: null }));
+
+/** Registrar o cambiar la cuenta de banco del médico (finanzas, gerencia, administración o el propio médico). */
+async function editarBancoMedico(medicoId, nombre) {
+  const [{ bancos, tipos }, actual] = await Promise.all([opcionesBanco(), cuentaMedico(medicoId)]);
+  const c = actual.cuenta;
+  const sel = (id, opts, v, etq) => { const s = h('select', { id }, h('option', { value: '' }, etq), ...opts.map((o) => h('option', { value: o.value }, o.label))); s.value = v ?? ''; return s; };
+  const banco = sel('bm-banco', bancos, c?.banco, 'Elige el banco'); const tipo = sel('bm-tipo', tipos, c?.tipo, 'Ahorro o corriente');
+  const numero = h('input', { id: 'bm-numero', inputmode: 'numeric', autocomplete: 'off', value: c?.completo ? c.numero : '', placeholder: c && !c.completo ? c.numero : 'Solo dígitos' });
+  const titular = h('input', { id: 'bm-titular', value: c?.titular ?? actual.titularSugerido ?? nombre ?? '' });
+  const correo = h('input', { id: 'bm-correo', type: 'email', value: c?.correo || actual.correoSugerido || '' });
+  const err = h('div', { role: 'alert' });
+  const f = (id, etq, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq, ayuda ? h('span', { class: 'hint' }, ` ${ayuda}`) : null), el);
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Cuenta de banco de ${nombre}`;
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Es la cuenta donde se le transfieren sus aportes. El número completo solo lo ven el médico, finanzas, la gerencia y la administración.'),
+    h('div', { class: 'ap-fechas' }, f('bm-banco', 'Banco', banco), f('bm-tipo', 'Tipo de cuenta', tipo)), f('bm-numero', 'Número de cuenta', numero), f('bm-titular', 'Titular', titular),
+    f('bm-correo', 'Correo para el aviso de pago', correo, '(opcional; si el médico no tiene cuenta en el portal, el aviso le llega aquí)'), err);
+  $('#dialogo-ok').textContent = c ? 'Guardar cambios' : 'Guardar cuenta';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    try { await api('POST', `/api/aportes/medicos/${medicoId}/banco`, { banco: banco.value, tipo: tipo.value, numero: numero.value || (c?.completo ? c.numero : ''), titular: titular.value, correo: correo.value }); aviso('Cuenta de banco guardada.', 'ok'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+
+/** Tarjeta de la cuenta de banco en el perfil del médico. */
+function tarjetaBanco(p, cuenta, { editable }) {
+  const c = cuenta?.cuenta;
+  return h('section', { class: 'tarjeta pm-banco', 'aria-labelledby': 'pm-banco-t' },
+    h('div', { class: 'pm-tarjeta-cab' }, h('h2', { id: 'pm-banco-t' }, 'Cuenta de banco'), editable ? h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (await editarBancoMedico(p.medicoId, p.medico)) router(); } }, c ? 'Cambiar' : 'Agregar') : null),
+    c ? h('dl', { class: 'pm-banco-datos' },
+      h('div', {}, h('dt', {}, 'Banco'), h('dd', {}, c.bancoNombre)), h('div', {}, h('dt', {}, 'Tipo'), h('dd', {}, c.tipoNombre)),
+      h('div', {}, h('dt', {}, 'Número'), h('dd', { class: 'pm-numero' }, c.numero, c.completo ? botonCopiar(c.numero, 'el número de cuenta') : null)),
+      h('div', {}, h('dt', {}, 'Titular'), h('dd', {}, c.titular)))
+      : h('p', { class: 'hint' }, editable ? 'Todavía no tiene cuenta registrada. Agrégala para poder transferirle.' : 'Todavía no tiene cuenta registrada.'));
+}
+
+/**
+ * Pagar un mes o un ciclo: monto a transferir (neto), cuenta del médico con botones para copiar, referencia y
+ * "Ya pagué". El servidor recalcula el monto; al registrar, el médico recibe el aviso en su campana y por correo.
+ */
+async function pagarAporte(p, x) {
+  const cuenta = (await cuentaMedico(p.medicoId)).cuenta;
+  const isr = Math.round(x.monto * (Number(x.isrPct) || 0)) / 100; const neto = Math.round((x.monto - isr) * 100) / 100;
+  const ref = h('input', { id: 'pg-ref', autocomplete: 'off', placeholder: 'Número de transferencia o cheque' });
+  const err = h('div', { role: 'alert' });
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Pagar a ${p.medico}`;
+  $('#dialogo-cuerpo').replaceChildren(
+    h('p', { class: 'hint' }, `${APORTE_NOMBRE[p.tipo]}: ${x.titulo}`),
+    h('div', { class: 'pg-monto' }, h('span', {}, 'Monto a transferir'), h('strong', {}, RD(neto)), botonCopiar(neto.toFixed(2), 'el monto')),
+    h('dl', { class: 'pg-desglose' }, h('div', {}, h('dt', {}, 'Monto del período'), h('dd', {}, RD(x.monto))), h('div', {}, h('dt', {}, x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %` : 'ISR'), h('dd', {}, x.isrPct ? `− ${RD(isr)}` : 'No se retiene'))),
+    cuenta ? h('div', { class: 'pg-cuenta' }, h('div', {}, h('span', { class: 'hint' }, `${cuenta.bancoNombre}, cuenta de ${cuenta.tipoNombre.toLowerCase()}`), h('strong', { class: 'pm-numero' }, cuenta.numero), h('span', { class: 'hint' }, cuenta.titular)),
+      cuenta.completo ? botonCopiar(cuenta.numero, 'el número de cuenta') : null)
+      : h('div', { class: 'aviso' }, 'El médico no tiene cuenta de banco registrada. Puedes pagar por otra vía (cheque, efectivo) y anotarlo en la referencia, o agregar la cuenta en su perfil.'),
+    h('div', { class: 'field' }, h('label', { for: 'pg-ref' }, 'Referencia del pago', h('span', { class: 'hint' }, ' (opcional)')), ref),
+    h('p', { class: 'hint' }, 'Haz la transferencia en tu banco y luego confirma aquí. El médico recibe el aviso en su campana y por correo. Un período pagado no se puede pagar otra vez.'), err);
+  $('#dialogo-ok').textContent = 'Ya pagué: registrar el pago';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    try { await api('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: x.clave, referencia: ref.value }); aviso(`Pago registrado: ${RD(neto)} a ${p.medico}.`, 'ok'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
+  }
+}
+
+const iniciales = (n) => String(n ?? '').replace(/^(dra?|lic)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
+
+/** Perfil del médico en una modalidad: encabezado, cifras, por pagar, ciclo, meses, pagos, cuenta y sugerencias. */
 async function detalleAporte(id, { soloLectura = false } = {}) {
   const p = (await api('GET', `/api/aportes/participaciones/${id}`)).item;
+  const verBanco = !soloLectura ? ['administrador', 'gerencia', 'finanzas', 'supervisor'].includes(yo.role) : yo.role === 'medico';
+  const cuenta = verBanco ? await cuentaMedico(p.medicoId) : null;
   const recargar = () => router();
   const sub = (x) => (x ? h('small', { class: 'hint', style: 'display:block' }, x) : null);
-  const fechas = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
-    kpi('Estado', chipAporte(p.estado), p.motivo ? `Motivo: ${p.motivo}` : null),
-    kpi('Aceptación', p.fechaAceptacion ? fecha(p.fechaAceptacion) : 'Pendiente', 'Acepta las condiciones'),
-    kpi('Inicio', p.fechaInicio ? fecha(p.fechaInicio) : 'Pendiente', 'Primer mes que participa'),
-    kpi('Activación', p.fechaActivacion ? fecha(p.fechaActivacion) : 'Aún no', 'Primer mes con aporte'),
-    kpi(p.tipo === 'mensual' ? 'Proyección anual' : 'Generado', RD(p.tipo === 'mensual' ? p.proyeccionAnual : p.totales.generado), p.tipo === 'mensual' ? `${RD(p.montoMensual)} × 12, informativa` : `${fmtN.format(p.totales.mesesCerrados)} mes(es) cerrado(s)`, { destacada: true }));
-  const porPagar = p.porPagar.length ? tabla([
-    { t: 'Período', v: (x) => x.titulo }, { t: 'Monto', num: true, v: (x) => RD(x.monto) },
-    { t: 'Se puede pagar', v: (x) => (x.listo ? h('span', { class: 'chip alerta' }, 'Ya') : `Desde el ${fecha(x.desde)}`) },
-    ...(!soloLectura && puedePagarAportes() ? [{ t: '', v: (x) => (x.listo && !p.estadoManual ? h('button', { class: 'btn btn-peq', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : '') }] : []),
-  ], p.porPagar, ['', '']) : h('p', { class: 'hint' }, 'Nada por pagar todavía.');
-  const nombreMed2 = (id) => { for (const x of p.periodos) for (const m of x.resultado.meds ?? []) if (m.medicamentoId === id && m.medicamento) return m.medicamento; return (p.medicamentos ?? []).find((m) => m.medicamentoId === id)?.medicamento ?? 'Medicamento'; };
-  const ciclos = p.ciclos?.length ? h('div', { class: 'ap-ciclos' }, ...p.ciclos.map((c) => h('article', { class: 'tarjeta ap-ciclo' },
+  const ruta = soloLectura ? 'miAporte' : 'aporte';
+  const real = (x) => (x && x !== 'Por confirmar' ? x : null);
+  const lugar = [real(p.medicoCentro), [real(p.medicoMunicipio), real(p.medicoProvincia)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  // Encabezado
+  const hero = h('header', { class: 'pm-hero' },
+    h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(p.medico) || 'M'),
+    h('div', { class: 'pm-id' }, h('h1', {}, p.medico), h('p', {}, [real(p.especialidad), lugar].filter(Boolean).join(' · ') || 'Médico del programa'),
+      h('div', { class: 'pm-chips' }, chipAporte(p.estado), p.medicoConCuenta ? h('span', { class: 'chip ok' }, 'Con cuenta en el portal') : (!soloLectura ? h('span', { class: 'chip pendiente' }, 'Sin cuenta en el portal') : null))),
+    !soloLectura && puedeGestionAportes() ? h('div', { class: 'pm-acciones' },
+      h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
+      p.medicoConCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+        const texto = await confirmar(`Mensaje a ${p.medico}`, 'Le llega en su campana y por correo, como mensaje del departamento comercial.', { okTexto: 'Enviar', pedirMotivo: true, etiquetaMotivo: 'Mensaje o sugerencia', sugerencias: (p.sugerencias ?? []).slice(0, 3).map((x) => ({ texto: x })) });
+        if (!texto) return;
+        try { await api('POST', `/api/aportes/participaciones/${p.id}/mensaje`, { texto }); aviso('Mensaje enviado.', 'ok'); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+      } }, 'Enviar mensaje') : null,
+      p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
+        : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null);
+  // Pestañas por modalidad (si participa en más de una)
+  const pestanas = (p.otras ?? []).length > 1 ? h('nav', { class: 'pm-tabs', 'aria-label': 'Modalidades de aporte' }, p.otras.map((o) => h('a', { href: `#${ruta}?id=${o.id}`, class: o.id === p.id ? 'activa' : '', 'aria-current': o.id === p.id ? 'page' : null }, APORTE_NOMBRE[o.tipo]))) : null;
+  const listos = p.porPagar.filter((x) => x.listo);
+  const cifras = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
+    kpi('Listo para pagar', RD(listos.reduce((s, x) => s + x.monto, 0)), listos.length ? `${fmtN.format(listos.length)} período(s)` : 'Nada listo todavía', { destacada: true }),
+    kpi(p.tipo === 'mensual' ? 'Proyección anual' : 'Generado', RD(p.tipo === 'mensual' ? p.proyeccionAnual : p.totales.generado), p.tipo === 'mensual' ? `${RD(p.montoMensual)} al mes` : `${fmtN.format(p.totales.mesesCerrados)} mes(es) cerrado(s)`),
+    kpi('Pendiente o diferido', RD(p.totales.pendiente), 'Espera cumplir condiciones'),
+    kpi('Pagado', RD(p.totales.pagado), `${fmtN.format(p.pagos.length)} pago(s)`));
+  // Por pagar como tarjetas
+  const porPagar = p.porPagar.length ? h('div', { class: 'pm-pagos' }, p.porPagar.map((x) => h('article', { class: `pm-pago${x.listo ? ' listo' : ''}` },
+    h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.listo ? (x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %: neto ${RD(x.monto - Math.round(x.monto * x.isrPct) / 100)}` : 'Listo para pagar') : `Se puede pagar desde el ${fecha(x.desde)}`)),
+    !soloLectura && puedePagarAportes() && x.listo && !p.estadoManual ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : null)))
+    : h('p', { class: 'hint pm-vacio' }, 'Nada por pagar todavía.');
+  const nombreMed2 = (mid) => { for (const x of p.periodos) for (const m of x.resultado.meds ?? []) if (m.medicamentoId === mid && m.medicamento) return m.medicamento; return (p.medicamentos ?? []).find((m) => m.medicamentoId === mid)?.medicamento ?? 'Medicamento'; };
+  const ciclos = p.ciclos?.length ? h('div', { class: 'ap-ciclos' }, ...[...p.ciclos].reverse().map((c) => h('article', { class: 'tarjeta ap-ciclo' },
     h('h3', {}, `Ciclo ${c.ciclo}`, h('small', { class: 'hint ap-rango' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)}`)), cicloVisual(c),
     h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(c.generado))), h('div', {}, h('dt', {}, c.completo ? 'A pagar' : 'A pagar si se completa hoy'), h('dd', {}, RD(c.pagable))),
       Object.keys(c.pendienteElegibilidad).length ? h('div', {}, h('dt', {}, 'Pasa al ciclo siguiente'), h('dd', {}, RD(Object.values(c.pendienteElegibilidad).reduce((s, x) => s + x.monto, 0)))) : null,
       Object.keys(c.arrastreRecibido ?? {}).length ? h('div', {}, h('dt', {}, 'Recibido del ciclo anterior'), h('dd', {}, RD(Object.values(c.arrastreRecibido).reduce((s, x) => s + x.monto, 0)))) : null),
-    c.detalle?.length ? h('ul', { class: 'ap-ciclo-meds' }, c.detalle.filter((d) => d.monto > 0 || d.meses > 0).map((d) => h('li', {},
-      h('strong', {}, nombreMed2(d.medicamentoId)),
-      h('span', {}, `${fmtN.format(d.pctPromedio)} % de prescripción promedio. ${fmtN.format(d.meses)} mes(es) con receta; necesita ${fmtN.format(d.minimos)}.`),
-      h('span', { class: d.cumple ? 'chip ok' : 'chip pendiente' }, `${RD(d.monto)} ${d.cumple ? 'cumple' : c.completo ? 'pasa al siguiente ciclo' : 'aún no cumple'}`)))) : null))) : null;
+    c.detalle?.length ? h('ul', { class: 'ap-ciclo-meds' }, c.detalle.filter((dd) => dd.monto > 0 || dd.meses > 0).map((dd) => h('li', {},
+      h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : c.completo ? 'Pasa al siguiente' : 'Aún no cumple')),
+      h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(dd.minimos), 'aria-valuenow': String(Math.min(dd.meses, dd.minimos)), 'aria-label': `${nombreMed2(dd.medicamentoId)}: ${dd.meses} de ${dd.minimos} meses con receta` },
+        h('span', { class: `av-fill ${dd.cumple ? 'bien' : 'atencion'}`, style: `--w:${Math.min(100, Math.round((dd.meses / Math.max(1, dd.minimos)) * 100))}%` })),
+      h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción · ${RD(dd.monto)}`)))) : null))) : null;
   const nombreMed = new Map([...p.periodos.flatMap((x) => (x.resultado.meds ?? []).map((m) => [m.medicamentoId, m.medicamento])), ...(p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento])].filter(([, n]) => n));
   const periodos = tabla([
     { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null] },
@@ -1495,25 +1589,25 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     ...(p.tipo !== 'anual' ? [{ t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: 'Pagable', num: true, v: (x) => RD(x.pagable) }] : []),
     ...(p.tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
     { t: 'Configuración', v: (x) => (x.fuente === 'historico' ? 'Portal anterior' : x.configVersion ? `v${x.configVersion}` : '') },
-  ], p.periodos, ['Sin meses cerrados', 'Aparecen cuando la administración cierra cada mes.'], { exportar: { nombre: `aporte-${p.tipo}-${p.medico}`, titulo: `${APORTE_NOMBRE[p.tipo]}: ${p.medico}` } });
+  ], [...p.periodos].reverse(), ['Sin meses cerrados', 'Aparecen cuando la administración cierra cada mes.'], { exportar: { nombre: `aporte-${p.tipo}-${p.medico}`, titulo: `${APORTE_NOMBRE[p.tipo]}: ${p.medico}` } });
   const pagos = tabla([
     { t: 'Fecha', v: (x) => fecha(x.createdAt) }, { t: 'Período', v: (x) => x.detalle?.titulo ?? x.clave },
     { t: 'Monto', num: true, v: (x) => RD(x.monto) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '') }, { t: 'Neto', num: true, v: (x) => RD(x.neto) },
     { t: 'Referencia', v: (x) => x.referencia ?? '' },
-  ], p.pagos, ['Sin pagos todavía', '']);
-  const acciones = !soloLectura && puedeGestionAportes() ? h('div', { class: 'acciones' },
-    h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
-    p.medicoConCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
-      const texto = await confirmar(`Mensaje a ${p.medico}`, 'Le llega en su campana y por correo, como mensaje del departamento comercial.', { okTexto: 'Enviar', pedirMotivo: true, etiquetaMotivo: 'Mensaje o sugerencia', sugerencias: (p.sugerencias ?? []).slice(0, 3).map((x) => ({ texto: x })) });
-      if (!texto) return;
-      try { await api('POST', `/api/aportes/participaciones/${p.id}/mensaje`, { texto }); aviso('Mensaje enviado.', 'ok'); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
-    } }, 'Enviar mensaje al médico') : null,
-    p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
-      : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null;
-  const sug = p.sugerencias?.length ? h('section', { class: 'tarjeta ap-sug', 'aria-labelledby': 'ap-sug-t' }, h('h2', { id: 'ap-sug-t' }, 'Sugerencias del departamento comercial'),
-    h('ul', {}, p.sugerencias.map((x) => h('li', {}, x))), !soloLectura ? h('p', { class: 'hint' }, p.medicoConCuenta ? 'El médico las recibe en su campana y por correo al cerrar cada mes.' : 'Este médico no tiene cuenta en el portal: no recibe avisos.') : null) : null;
-  return [h('p', {}, h('a', { href: soloLectura ? '#misAportes' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Mis aportes' : APORTE_NOMBRE[p.tipo]}`)), h('h1', {}, `${APORTE_NOMBRE[p.tipo]}: ${p.medico}`), p.especialidad ? h('p', { class: 'vista-sub' }, p.especialidad) : null,
-    acciones, fechas, sug, h('h2', { class: 'ap-h2' }, 'Por pagar'), porPagar, ciclos ? [h('h2', { class: 'ap-h2' }, 'Ciclos'), ciclos] : null, h('h2', { class: 'ap-h2' }, 'Meses cerrados'), periodos, h('h2', { class: 'ap-h2' }, 'Pagos'), pagos].flat().filter(Boolean);
+  ], [...p.pagos].reverse(), ['Sin pagos todavía', 'Aparecen aquí cuando se registra cada transferencia.']);
+  const fechas = h('section', { class: 'tarjeta pm-fechas', 'aria-labelledby': 'pm-fechas-t' }, h('h2', { id: 'pm-fechas-t' }, 'Fechas del aporte'),
+    h('ol', { class: 'pm-linea' },
+      [['Aceptación', p.fechaAceptacion, 'Aceptó las condiciones'], ['Inicio', p.fechaInicio, 'Primer mes que participa'], ['Activación', p.fechaActivacion, 'Primer mes con aporte']].map(([t, f, ayuda]) =>
+        h('li', { class: f ? 'hecho' : '' }, h('strong', {}, t), h('span', {}, f ? fecha(f) : 'Pendiente'), h('small', { class: 'hint' }, ayuda)))),
+    p.motivo ? h('p', { class: 'hint' }, `Nota: ${p.motivo}`) : null);
+  const sug = p.sugerencias?.length ? h('section', { class: 'tarjeta ap-sug', 'aria-labelledby': 'ap-sug-t' }, h('h2', { id: 'ap-sug-t' }, soloLectura ? 'Sugerencias para ti' : 'Sugerencias del departamento comercial'),
+    h('ul', {}, p.sugerencias.map((x) => h('li', {}, x))), !soloLectura ? h('p', { class: 'hint' }, p.medicoConCuenta ? 'El médico las recibe en su campana y por correo al cerrar cada mes.' : 'Este médico no tiene cuenta en el portal: no recibe avisos en la campana.') : null) : null;
+  const seccion = (t, ...hijos) => h('section', { class: 'pm-seccion' }, h('h2', { class: 'ap-h2' }, t), ...hijos);
+  return [h('p', { class: 'pm-volver' }, h('a', { href: soloLectura ? '#misAportes' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Mis aportes' : `Aportes: ${APORTE_NOMBRE[p.tipo].toLowerCase()}`}`)),
+    hero, pestanas, cifras,
+    h('div', { class: 'pm-grid' },
+      h('div', { class: 'pm-main' }, seccion('Por pagar', porPagar), ciclos ? seccion('Ciclos', ciclos) : null, seccion('Meses cerrados', periodos), seccion('Pagos', pagos)),
+      h('aside', { class: 'pm-lado' }, verBanco ? tarjetaBanco(p, cuenta, { editable: soloLectura || ['administrador', 'gerencia', 'finanzas'].includes(yo.role) }) : null, sug, fechas))].filter(Boolean);
 }
 V.aporte = () => detalleAporte(param('id'));
 V.misAportes = async () => {

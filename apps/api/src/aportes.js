@@ -22,7 +22,7 @@ const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const nombreMes = (m) => `${MESES_ES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-export function createAportes({ data, audit = async () => {}, hoy, notificar = null }) {
+export function createAportes({ data, audit = async () => {}, hoy, notificar = null, correoMedico = null }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para los aportes a médicos.') => { if (!ok) throw new HttpError(403, msg); };
   const invalido = (fields, msg = 'Revisa los datos marcados.') => { throw new HttpError(422, msg, fields); };
@@ -304,7 +304,9 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const ultimo = periodos.at(-1);
     const cfgUlt = cfgs[p.tipo].find((c) => c.id === ultimo?.configId) ?? cfgs[p.tipo][0];
     const sug = ultimo ? sugerencias({ tipo: p.tipo, periodo: ultimo, ciclo: ciclos?.find((c) => c.ciclo === ultimo.ciclo) ?? null, config: cfgUlt?.config ?? {}, nombres: await nombresMeds(p, periodos) }) : [];
-    return { ...r, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug };
+    // Las demás modalidades del mismo médico, para cambiar de pestaña en su perfil.
+    const otras = (await data.list('aporteParticipaciones', { medicoId: p.medicoId })).map((x) => ({ id: x.id, tipo: x.tipo })).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo));
+    return { ...r, medicoCentro: medico.centro ?? null, medicoProvincia: medico.provincia ?? null, medicoMunicipio: medico.municipio ?? null, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug, otras };
   }
   /**
    * Paga lo que está listo. Recalcula en el servidor qué se puede pagar; el índice único impide pagar dos veces
@@ -328,7 +330,13 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       fila = await data.insert('aportePagos', { participacionId: p.id, tipo: p.tipo, clave, meses: item.meses, monto, isr, neto, detalle: { titulo: item.titulo, isrPct: item.isrPct ?? 0 }, pagadoPor: actor.id, referencia: String(referencia ?? '').trim().slice(0, 120) || null });
     } catch (err) { if (err?.code === '23505') throw new HttpError(409, 'Ese período ya está pagado.'); throw err; }
     await audit({ actorId: actor.id, action: 'aporte_pagado', entity: 'aporte_participacion', entityId: p.id, after: { clave, monto, isr, neto, meses: item.meses } });
-    try { const u = await usuarioDelMedico(p); if (u && notificar) { const a = avisoPago({ titulo: item.titulo, monto, isr, neto, referencia: fila.referencia }); await notificar(u, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` }); } } catch (e) { console.error('Aviso de pago:', e.message); }
+    // Aviso del pago: campana y correo si el médico tiene cuenta; si no, correo al de su cuenta de banco.
+    try {
+      const a = avisoPago({ titulo: item.titulo, monto, isr, neto, referencia: fila.referencia });
+      const u = await usuarioDelMedico(p);
+      if (u && notificar) await notificar(u, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+      else if (correoMedico) { const m = await data.get('medicos', p.medicoId); if (m) await correoMedico(m, { titulo: a.titulo, texto: a.texto }); }
+    } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
   }
   /** El médico ve sus propios aportes (solo lectura). */

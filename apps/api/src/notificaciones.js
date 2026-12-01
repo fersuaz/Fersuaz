@@ -42,5 +42,12 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
     for (const x of xs) await data.update('notificaciones', x.id, { leida: true });
     return { marcadas: xs.length };
   }
-  return { notificar, notificarRoles, listar, marcar, marcarTodas };
+  /** Correo directo a una dirección (por ejemplo, el médico que aún no tiene cuenta en el portal). Sin campana. */
+  async function correoA(email, nombre, { titulo, texto, enlace = null }) {
+    if (!correo?.activo || !email) return { enviado: false };
+    const p = plantilla({ nombre: String(nombre ?? '').split(' ')[0] || 'doctor(a)', titulo, texto, enlace, sitio });
+    try { await correo.enviar({ para: email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); return { enviado: true }; }
+    catch (e) { log.error?.('Correo no enviado (directo):', e.message); return { enviado: false }; }
+  }
+  return { notificar, notificarRoles, listar, marcar, marcarTodas, correoA };
 }

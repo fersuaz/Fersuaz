@@ -24,7 +24,7 @@ import { createVentas } from './ventas.js';
 import { hoyRD } from './periodos.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
-import { createBanco, BANCOS, TIPOS_CUENTA } from './banco.js';
+import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico } from './medicos.js';
 import { createMetas } from './metas.js';
@@ -180,7 +180,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
   const movimiento = createMovimiento({ data, users: store });
   const kpis = createKpis({ data, users: store });
-  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m) });
+  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m),
+    correoMedico: async (medico, m) => { const email = await banco.correoMedico(medico.id); return email ? n.correoA(email, medico.nombre, m) : { enviado: false }; } });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -408,6 +409,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/aportes/participaciones', async ({ me, body }) => ({ item: await aportes.guardarParticipacion(me, body ?? {}) }));
   ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => ({ item: await aportes.detalle(me, p[1]) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
+  ruta('GET', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p }) => banco.verMedico(me, p[1]));
+  ruta('POST', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p, body }) => ({ item: await banco.guardarMedico(me, p[1], body ?? {}) }));
+  ruta('GET', '/api/aportes/bancos', () => ({ bancos: Object.entries(BANCOS_MEDICO).map(([value, label]) => ({ value, label })), tipos: Object.entries(TIPOS_CUENTA).map(([value, label]) => ({ value, label })) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/mensaje$/, async ({ me, p, body }) => aportes.enviarMensaje(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await aportes.pagar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
