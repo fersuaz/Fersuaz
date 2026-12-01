@@ -1,0 +1,187 @@
+// Reportes de ventas de farmacia. Una dependiente ligada a una farmacia del catálogo sube las páginas del reporte
+// de un período (desde y hasta) con el monto total de medicamentos FERSUAZ. La revisión (supervisión, finanzas,
+// gerencia o administración) lo aprueba con ese monto o con uno corregido (con motivo), o lo rechaza con motivo.
+// FERSUAZ le paga el monto aprobado a la FARMACIA, no a la dependiente: no suma a su comisión de vouchers.
+// Un reporte aprobado no se borra ni se cambia; el pago se registra una vez en la misma fila.
+import { createHash } from 'node:crypto';
+import { AuthError as HttpError } from './auth.js';
+import { STATUS } from './roles.js';
+import { normalizeName } from './validation.js';
+import { guardarAdjunto } from './adjuntos.js';
+import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
+import { esFechaISO, hoyRD } from './periodos.js';
+import { enmascarar, BANCOS_MEDICO, TIPOS_CUENTA } from './banco.js';
+
+export const MAX_PAGINAS = 10;
+export const MAX_DIAS = 93;
+export const MAX_MONTO = 10_000_000;
+const REVISAN = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
+// El pago a la farmacia lo registra finanzas (la administración puede hacerlo como respaldo).
+const PAGAN = ['finanzas', 'administrador'];
+
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
+/** "48,350.00", "RD$ 48350" o 48350 → 48350; null si no es un monto válido. */
+export function leerMonto(v) {
+  const t = String(v ?? '').replace(/RD\$|\s|,/gi, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const n = r2(t);
+  return n > 0 && n <= MAX_MONTO ? n : null;
+}
+const dias = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000) + 1;
+/** Días que dos períodos tienen en común (0 si no se cruzan). */
+export function diasCruzados(a, b) {
+  const ini = a.desde > b.desde ? a.desde : b.desde; const fin = a.hasta < b.hasta ? a.hasta : b.hasta;
+  return ini <= fin ? dias(ini, fin) : 0;
+}
+
+export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, now = () => new Date() }) {
+  const hoy = () => hoyRD(now());
+  const activo = (u) => u?.status === STATUS.ACTIVO;
+  const revisa = (u) => activo(u) && REVISAN.includes(u.role);
+  const paga = (u) => activo(u) && PAGAN.includes(u.role);
+  const permitir = (ok, msg = 'No tienes permiso para esta acción.') => { if (!ok) throw new HttpError(403, msg); };
+  const invalido = (e, msg = 'Revisa los campos marcados.') => { throw new HttpError(422, msg, e); };
+  const avisar = (userId, aviso) => { if (notificar && userId) Promise.resolve(notificar(userId, aviso)).catch(() => {}); };
+  const RD = (n) => `RD$ ${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  /** La farmacia de quien carga: la dependiente activa ligada a una farmacia del catálogo. */
+  async function farmaciaDe(actor) {
+    permitir(activo(actor) && actor.role === 'dependiente', 'Solo las farmacias (sus dependientes) cargan reportes.');
+    if (!actor.farmaciaId) throw new HttpError(409, 'Tu cuenta todavía no está ligada a una farmacia del catálogo. Pide a la gerencia que la ligue en Solicitudes de cuenta.');
+    const f = await data.get('farmacias', actor.farmaciaId);
+    if (!f) throw new HttpError(409, 'Tu farmacia ya no está en el catálogo. Pide a la gerencia que lo revise.');
+    return f;
+  }
+  // Cada página se compara como una foto más: contra las páginas de otros reportes y contra los vouchers.
+  const paginasRegistradas = async () => {
+    const reps = (await data.list('reportesFarmacia')).filter((r) => r.estado !== 'rechazado');
+    const out = [];
+    for (const r of reps) for (const p of r.paginas ?? []) out.push({ fotoHuella: p.huella, fotoDhash: p.dhash, fecha: r.desde, createdAt: r.createdAt, registradoPor: r.cargadoPor });
+    return out;
+  };
+
+  async function crear(actor, input = {}) {
+    const f = await farmaciaDe(actor);
+    const e = {};
+    if (!esFechaISO(input.desde)) e.desde = 'Elige la fecha en que empieza el reporte.';
+    if (!esFechaISO(input.hasta)) e.hasta = 'Elige la fecha en que termina el reporte.';
+    if (!e.desde && !e.hasta) {
+      if (input.hasta < input.desde) e.hasta = 'La fecha final no puede ser antes de la inicial.';
+      else if (input.hasta > hoy()) e.hasta = 'El reporte no puede terminar en una fecha futura.';
+      else if (dias(input.desde, input.hasta) > MAX_DIAS) e.hasta = `Un reporte cubre como máximo ${MAX_DIAS} días.`;
+    }
+    const monto = leerMonto(input.monto);
+    if (monto == null) e.monto = 'Escribe el monto total del reporte (mayor que cero).';
+    const pags = Array.isArray(input.paginas) ? input.paginas : [];
+    if (!pags.length) e.paginas = 'Sube al menos una página del reporte.';
+    else if (pags.length > MAX_PAGINAS) e.paginas = `Sube como máximo ${MAX_PAGINAS} páginas.`;
+    const nota = normalizeName(input.nota).slice(0, 500) || null;
+    if (Object.keys(e).length) invalido(e);
+    // Huellas de cada página, para no aceptar la misma foto dos veces.
+    const huellas = pags.map((p) => {
+      const huella = esHuella(p?.huella) ? p.huella : createHash('sha256').update(Buffer.from(String(p?.foto?.base64 ?? ''), 'base64')).digest('hex');
+      return { huella, dhash: esDhash(p?.dhash) ? p.dhash : null };
+    });
+    for (let i = 0; i < huellas.length; i++) for (let j = 0; j < i; j++) if (huellas[i].huella === huellas[j].huella) invalido({ paginas: `La página ${i + 1} es la misma foto que la página ${j + 1}.` });
+    const registradas = [...await paginasRegistradas(), ...(await data.list('vouchers')).filter((v) => !['anulado', 'rechazado'].includes(v.estado))];
+    for (const [i, h] of huellas.entries()) {
+      const rep = buscarRepetida(registradas, h);
+      if (rep) throw new HttpError(409, `Página ${i + 1}: ${textoRepetida(rep, rep.registro.dependienteId ? 'voucher' : 'reporte', actor.id)}`, { paginas: 'Foto repetida.' });
+    }
+    const paginas = [];
+    for (const [i, p] of pags.entries()) {
+      const adj = await guardarAdjunto(files, actor, p?.foto, `reporte-pagina-${i + 1}`);
+      paginas.push({ adjunto: adj, huella: huellas[i].huella, dhash: huellas[i].dhash });
+    }
+    const r = await data.insert('reportesFarmacia', { farmaciaId: f.id, cargadoPor: actor.id, desde: input.desde, hasta: input.hasta, paginas, montoDeclarado: monto, nota, estado: 'pendiente' });
+    await audit({ actorId: actor.id, action: 'reporte_farmacia_cargado', entity: 'reporte_farmacia', entityId: r.id, after: { farmaciaId: f.id, desde: r.desde, hasta: r.hasta, monto, paginas: paginas.length } });
+    return r;
+  }
+
+  /** Avisos para quien revisa: vouchers aprobados de la misma farmacia en el período y reportes que se cruzan. */
+  async function avisosDe(r, { reportes, vouchers, depsDe }) {
+    const deps = depsDe.get(r.farmaciaId) ?? new Set();
+    const vs = vouchers.filter((v) => v.estado === 'aprobado' && deps.has(v.dependienteId) && v.fecha >= r.desde && v.fecha <= r.hasta);
+    const cruzados = reportes.filter((x) => x.id !== r.id && x.farmaciaId === r.farmaciaId && x.estado !== 'rechazado' && diasCruzados(x, r) > 0);
+    const out = [];
+    if (vs.length) out.push({ tipo: 'vouchers', texto: `La farmacia tiene ${vs.length} voucher(s) aprobado(s) en este período por ${RD(vs.reduce((s, v) => s + Number(v.total), 0))}. Si el reporte los incluye, se pagarían dos veces.`, cantidad: vs.length, total: r2(vs.reduce((s, v) => s + Number(v.total), 0)) });
+    for (const x of cruzados) out.push({ tipo: 'reporte', texto: `Se cruza ${diasCruzados(x, r)} día(s) con otro reporte ${x.estado === 'aprobado' ? 'aprobado' : 'por revisar'} de esta farmacia (${x.desde} al ${x.hasta}, ${RD(x.montoAprobado ?? x.montoDeclarado)}).`, reporteId: x.id });
+    return out;
+  }
+
+  async function listar(actor, filtro = {}) {
+    const ve = revisa(actor);
+    permitir(ve || (activo(actor) && actor.role === 'dependiente'));
+    const [todos, farmacias, us] = await Promise.all([data.list('reportesFarmacia'), data.list('farmacias'), users.listUsers()]);
+    let xs = todos;
+    if (!ve) { const f = await farmaciaDe(actor); xs = todos.filter((r) => r.farmaciaId === f.id); }
+    if (filtro.estado) xs = xs.filter((r) => r.estado === filtro.estado);
+    const F = new Map(farmacias.map((f) => [f.id, f])); const N = new Map(us.map((u) => [u.id, u.fullName]));
+    const ctx = ve ? { reportes: todos, vouchers: await data.list('vouchers'), depsDe: us.filter((u) => u.role === 'dependiente' && u.farmaciaId).reduce((m, u) => m.set(u.farmaciaId, (m.get(u.farmaciaId) ?? new Set()).add(u.id)), new Map()) } : null;
+    const out = [];
+    for (const r of xs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
+      const f = F.get(r.farmaciaId);
+      out.push({ ...r, paginas: (r.paginas ?? []).map((p) => ({ clave: p.adjunto?.clave ?? null, tipo: p.adjunto?.tipo ?? null, nombre: p.adjunto?.nombre ?? null })),
+        farmacia: f?.nombre ?? '', municipio: f?.municipio ?? null, provincia: f?.provincia ?? null, cargadoPorNombre: N.get(r.cargadoPor) ?? '',
+        ajustado: r.estado === 'aprobado' && Number(r.montoAprobado) !== Number(r.montoDeclarado), pagado: Boolean(r.pagadoAt),
+        avisos: ve && r.estado === 'pendiente' ? await avisosDe(r, ctx) : [] });
+    }
+    return out;
+  }
+
+  /** Aprobar (con el monto del reporte o uno corregido, con motivo) o rechazar (con motivo). */
+  async function decidir(actor, id, { aprobar, monto, motivo } = {}) {
+    permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
+    const r = await data.get('reportesFarmacia', String(id));
+    if (!r) throw new HttpError(404, 'El reporte no existe.');
+    if (r.estado !== 'pendiente') throw new HttpError(409, 'Este reporte ya fue revisado.');
+    const m = normalizeName(motivo).slice(0, 500);
+    let patch;
+    if (aprobar) {
+      const aprobado = monto === undefined || monto === null || monto === '' ? Number(r.montoDeclarado) : leerMonto(monto);
+      if (aprobado == null) invalido({ monto: 'Escribe el monto aprobado (mayor que cero).' });
+      const cambia = aprobado !== Number(r.montoDeclarado);
+      if (cambia && m.length < 3) invalido({ motivo: 'Explica por qué cambia el monto: la farmacia lo verá.' }, 'Explica por qué cambia el monto.');
+      patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null };
+    } else {
+      if (m.length < 3) invalido({ motivo: 'Escribe el motivo del rechazo.' }, 'Explica por qué se rechaza.');
+      patch = { estado: 'rechazado', montoAprobado: null, motivo: m };
+    }
+    const out = await data.update('reportesFarmacia', r.id, { ...patch, decididoPor: actor.id, decididoAt: now().toISOString() });
+    await audit({ actorId: actor.id, action: `reporte_farmacia_${patch.estado}`, entity: 'reporte_farmacia', entityId: r.id, before: { estado: r.estado, montoDeclarado: r.montoDeclarado }, after: { estado: patch.estado, montoAprobado: patch.montoAprobado, motivo: patch.motivo } });
+    const periodo = `del ${r.desde} al ${r.hasta}`;
+    avisar(r.cargadoPor, aprobar
+      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)}): ${m}` : '.'} FERSUAZ se lo paga a la farmacia.`, enlace: '#voucher?modo=reporte&sec=mis' }
+      : { tipo: 'reporte', titulo: 'Reporte rechazado', texto: `Tu reporte ${periodo} se rechazó: ${m}`, enlace: '#voucher?modo=reporte&sec=mis' });
+    return out;
+  }
+
+  /** Lo que finanzas necesita para pagar: monto, farmacia y su cuenta (completa). */
+  async function paraPagar(actor, id) {
+    permitir(paga(actor), 'El pago a la farmacia lo registra finanzas.');
+    const r = await data.get('reportesFarmacia', String(id));
+    if (!r) throw new HttpError(404, 'El reporte no existe.');
+    const f = await data.get('farmacias', r.farmaciaId);
+    const c = await cuentaFarmacia(r.farmaciaId);
+    return { reporte: { id: r.id, desde: r.desde, hasta: r.hasta, monto: r.montoAprobado, estado: r.estado, pagado: Boolean(r.pagadoAt) }, farmacia: { id: f?.id, nombre: f?.nombre ?? '' },
+      cuenta: c ? { banco: c.banco, bancoNombre: BANCOS_MEDICO[c.banco], tipo: c.tipo, tipoNombre: TIPOS_CUENTA[c.tipo], numero: c.numero, titular: c.titular, identificacion: c.identificacion ?? null } : null };
+  }
+
+  /** "Ya pagué": registra el pago a la farmacia una sola vez, con la cuenta usada (enmascarada) y la referencia. */
+  async function pagar(actor, id, { referencia } = {}) {
+    permitir(paga(actor), 'El pago a la farmacia lo registra finanzas.');
+    const r = await data.get('reportesFarmacia', String(id));
+    if (!r) throw new HttpError(404, 'El reporte no existe.');
+    if (r.estado !== 'aprobado') throw new HttpError(409, 'Solo se pagan reportes aprobados.');
+    if (r.pagadoAt) throw new HttpError(409, 'Este reporte ya está pagado.');
+    const c = await cuentaFarmacia(r.farmaciaId);
+    if (!c) throw new HttpError(409, 'La farmacia no tiene cuenta de banco registrada. Regístrala antes de pagar.');
+    const ref = normalizeName(referencia).slice(0, 120) || null;
+    const out = await data.update('reportesFarmacia', r.id, { pagadoAt: now().toISOString(), pagadoPor: actor.id, pagoReferencia: ref, pagoCuenta: { banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero), titular: c.titular } });
+    await audit({ actorId: actor.id, action: 'reporte_farmacia_pagado', entity: 'reporte_farmacia', entityId: r.id, after: { monto: r.montoAprobado, referencia: ref, cuenta: enmascarar(c.numero) } });
+    avisar(r.cargadoPor, { tipo: 'reporte', titulo: 'Reporte pagado', texto: `FERSUAZ pagó ${RD(r.montoAprobado)} a la farmacia por el reporte del ${r.desde} al ${r.hasta}${ref ? ` (referencia ${ref})` : ''}.`, enlace: '#voucher?modo=reporte&sec=mis' });
+    return out;
+  }
+
+  return { crear, listar, decidir, paraPagar, pagar };
+}

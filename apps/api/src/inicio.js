@@ -177,7 +177,9 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
     if (!(actor?.status === 'activo' && ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para esta acción.');
     const ds = (await users.listUsers()).filter((u) => u.role === 'dependiente' && u.status === 'activo');
     const out = [];
-    for (const u of ds) { const { farmacia, candidatas } = await farmaciaDe(u); out.push({ id: u.id, nombre: u.fullName, escrita: u.pharmacy ?? null, provinciaEscrita: u.province ?? null, farmacia: farmacia && { id: farmacia.id, nombre: farmacia.nombre, provincia: farmacia.provincia, municipio: farmacia.municipio, sector: farmacia.sector ?? null }, candidatas: candidatas.map((f) => ({ id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio })) }); }
+    // Encargada: la dependiente que ya cargó un reporte de su farmacia (sigue cargando vouchers también).
+    const encargadas = new Set((await data.list('reportesFarmacia')).map((r) => r.cargadoPor));
+    for (const u of ds) { const { farmacia, candidatas } = await farmaciaDe(u); out.push({ id: u.id, nombre: u.fullName, encargada: encargadas.has(u.id), escrita: u.pharmacy ?? null, provinciaEscrita: u.province ?? null, farmacia: farmacia && { id: farmacia.id, nombre: farmacia.nombre, provincia: farmacia.provincia, municipio: farmacia.municipio, sector: farmacia.sector ?? null }, candidatas: candidatas.map((f) => ({ id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio })) }); }
     return out.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 

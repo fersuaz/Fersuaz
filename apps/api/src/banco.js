@@ -19,10 +19,10 @@ export const enmascarar = (numero) => `····${String(numero ?? '').slice(-4)}
 export function createBanco({ data, users, audit }) {
   const activo = (a) => a?.status === STATUS.ACTIVO;
   // Cédula: 001-1234567-8 cuando son 11 dígitos; enmascarada igual que el número para quien no la ve completa.
-  const cedulaVisible = (x) => (/^\d{11}$/.test(x) ? `${x.slice(0, 3)}-${x.slice(3, 10)}-${x.slice(10)}` : x);
+  const cedulaVisible = (x) => (/^\d{11}$/.test(x) ? `${x.slice(0, 3)}-${x.slice(3, 10)}-${x.slice(10)}` : /^\d{9}$/.test(x) ? `${x.slice(0, 1)}-${x.slice(1, 3)}-${x.slice(3, 8)}-${x.slice(8)}` : x);
   const vista = (c, completo) => c && ({ ...c, bancoNombre: BANCOS_MEDICO[c.banco], tipoNombre: TIPOS_CUENTA[c.tipo], numero: completo ? c.numero : enmascarar(c.numero),
     identificacion: c.identificacion ? (completo ? cedulaVisible(c.identificacion) : enmascarar(c.identificacion)) : null,
-    estadoDatos: c.medicoId ? (c.identificacion && c.correo ? 'completos' : 'incompletos') : 'completos', completo });
+    estadoDatos: c.medicoId ? (c.identificacion && c.correo ? 'completos' : 'incompletos') : c.farmaciaId ? (c.identificacion ? 'completos' : 'incompletos') : 'completos', completo });
   const deUsuario = async (id) => (await data.list('cuentasBanco', { usuarioId: id }))[0] ?? null;
 
   async function ver(actor, usuarioId) {
@@ -105,5 +105,40 @@ export function createBanco({ data, users, audit }) {
   }
   /** Para el aviso de pago a un médico sin cuenta en el portal: el correo de su cuenta de banco. */
   async function correoMedico(medicoId) { return (await deMedico(medicoId))?.correo || null; }
-  return { ver, guardar, listar, verMedico, guardarMedico, correoMedico };
+  // ------------------------------------------------------------ cuenta de la farmacia (pago de sus reportes)
+  const deFarmacia = async (id) => (await data.list('cuentasBanco', { farmaciaId: id }))[0] ?? null;
+  /** La dependiente ligada a la farmacia, o la gestión. Número completo: ella, administración, gerencia y finanzas. */
+  async function verFarmacia(actor, farmaciaId) {
+    const f = await data.get('farmacias', String(farmaciaId ?? actor?.farmaciaId ?? ''));
+    if (!f) throw new HttpError(404, 'La farmacia no existe.');
+    const suya = activo(actor) && actor.role === 'dependiente' && actor.farmaciaId === f.id;
+    if (!suya && !(activo(actor) && [...VEN_COMPLETO, 'supervisor'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para ver esta cuenta.');
+    return { farmacia: { id: f.id, nombre: f.nombre, municipio: f.municipio, provincia: f.provincia }, cuenta: vista(await deFarmacia(f.id), suya || VEN_COMPLETO.includes(actor.role)), titularSugerido: f.nombre, bancos: BANCOS_MEDICO, tipos: TIPOS_CUENTA };
+  }
+  async function guardarFarmacia(actor, farmaciaId, input = {}) {
+    const f = await data.get('farmacias', String(farmaciaId ?? actor?.farmaciaId ?? ''));
+    if (!f) throw new HttpError(404, 'La farmacia no existe.');
+    const suya = activo(actor) && actor.role === 'dependiente' && actor.farmaciaId === f.id;
+    if (!suya && !(activo(actor) && VEN_COMPLETO.includes(actor.role))) throw new HttpError(403, 'Solo la farmacia, finanzas, la gerencia o la administración registran la cuenta de la farmacia.');
+    const e = {};
+    if (!BANCOS_MEDICO[input.banco]) e.banco = 'Elige el banco.';
+    if (!TIPOS_CUENTA[input.tipo]) e.tipo = 'Elige si la cuenta es de ahorro o corriente.';
+    const numero = String(input.numero ?? '').replace(/[\s-]/g, '');
+    if (!/^\d{6,20}$/.test(numero)) e.numero = 'Escribe el número de cuenta, solo dígitos (entre 6 y 20).';
+    const titular = normalizeName(input.titular) || f.nombre;
+    if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
+    const correo = String(input.correo ?? '').trim().toLowerCase();
+    if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    // RNC (9 dígitos) o cédula (11) del titular
+    const identificacion = String(input.identificacion ?? '').toUpperCase().replace(/[\s-]/g, '');
+    if (identificacion && !/^(\d{9}|\d{11})$/.test(identificacion)) e.identificacion = 'Escribe el RNC (9 dígitos) o la cédula (11 dígitos) del titular.';
+    if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
+    const antes = await deFarmacia(f.id);
+    const datos = { farmaciaId: f.id, banco: input.banco, tipo: input.tipo, numero, titular: titular.slice(0, 120), correo: correo || '', identificacion: identificacion || null, actualizadoPor: actor.id };
+    const c = antes ? await data.update('cuentasBanco', antes.id, datos) : await data.insert('cuentasBanco', datos);
+    await audit({ actorId: actor.id, action: antes ? 'cuenta_banco_farmacia_actualizada' : 'cuenta_banco_farmacia_registrada', entity: 'cuenta_banco', entityId: c.id,
+      before: antes ? { banco: antes.banco, tipo: antes.tipo, numero: enmascarar(antes.numero) } : null, after: { farmaciaId: f.id, banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero) } });
+    return vista(c, true);
+  }
+  return { ver, guardar, listar, verMedico, guardarMedico, correoMedico, verFarmacia, guardarFarmacia, cuentaFarmacia: deFarmacia };
 }
