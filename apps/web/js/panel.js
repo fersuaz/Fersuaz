@@ -2630,7 +2630,45 @@ V.solicitudes = async () => {
     { t: 'Cuenta de banco', v: (d) => cuentas[d.id] ? [cuentas[d.id].bancoNombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${cuentas[d.id].tipoNombre}, ${cuentas[d.id].numero}`)] : h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
     { t: '', v: (d) => yo.role !== 'finanzas' ? h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar' : 'Ligar') : '' },
   ], deps, ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.']);
-  return vistaS('solicitudes', ['pendientes', 'dependientes'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, tabla([
+  // Decidir varias a la vez: marcar con la casilla (o todas) y aprobar o rechazar en un solo paso.
+  // El servidor vuelve a revisar cada una con el rol de quien decide; las que no le tocan quedan pendientes.
+  const marcadas = new Set();
+  const casillas = () => [...document.querySelectorAll('input[data-solicitud]')];
+  const todas = h('input', { type: 'checkbox', id: 'sol-todas' });
+  const bAprobar = h('button', { class: 'btn btn-peq', type: 'button' }); const bRechazar = h('button', { class: 'btn-sec btn-peq', type: 'button' });
+  const bAprobarTodas = h('button', { class: 'btn-sec btn-peq', type: 'button' }, `Aprobar todas (${fmtN.format(pending.length)})`);
+  const pintarLote = () => {
+    const n = marcadas.size;
+    bAprobar.textContent = `Aprobar seleccionadas (${fmtN.format(n)})`; bRechazar.textContent = `Rechazar seleccionadas (${fmtN.format(n)})`;
+    bAprobar.disabled = bRechazar.disabled = !n;
+    todas.checked = n > 0 && n === pending.length; todas.indeterminate = n > 0 && n < pending.length;
+    for (const c of casillas()) c.checked = marcadas.has(c.dataset.solicitud);
+  };
+  todas.addEventListener('change', () => { marcadas.clear(); if (todas.checked) pending.forEach((u) => marcadas.add(u.id)); pintarLote(); });
+  const decidirLote = async (ids, ok) => {
+    const lista = pending.filter((u) => ids.includes(u.id));
+    if (!lista.length) return;
+    const nombres = lista.slice(0, 6).map((u) => `${u.fullName} (${ROLES[u.role]})`).join(', ') + (lista.length > 6 ? ` y ${lista.length - 6} más` : '');
+    if (!(await confirmar(ok ? 'Aprobar cuentas' : 'Rechazar cuentas', `${ok ? 'Aprobar' : 'Rechazar'} ${fmtN.format(lista.length)} solicitud(es): ${nombres}.`, { okTexto: ok ? `Aprobar ${lista.length}` : `Rechazar ${lista.length}` }))) return;
+    let hechas = 0; const fallas = [];
+    avisosEnPausa = true;
+    try {
+      for (const u of lista) {
+        try { await api('POST', `/api/auth/requests/${u.id}/${ok ? 'aprobar' : 'rechazar'}`); hechas++; } catch (e) { fallas.push(`${u.fullName}: ${e.message}`); }
+      }
+    } finally { avisosEnPausa = false; }
+    aviso(`Listo: ${fmtN.format(hechas)} ${ok ? 'aprobada(s)' : 'rechazada(s)'}.${fallas.length ? ` ${fallas.length} no se pudo: ${fallas.join(' ')}` : ''}`, fallas.length ? 'error' : 'ok');
+    router();
+  };
+  bAprobar.addEventListener('click', () => decidirLote([...marcadas], true));
+  bRechazar.addEventListener('click', () => decidirLote([...marcadas], false));
+  bAprobarTodas.addEventListener('click', () => decidirLote(pending.map((u) => u.id), true));
+  const lote = pending.length ? h('div', { class: 'sol-lote' },
+    h('label', { class: 'check', for: 'sol-todas' }, todas, h('span', {}, 'Seleccionar todas')),
+    h('div', { class: 'acciones', style: 'margin:0' }, bAprobar, bRechazar, bAprobarTodas)) : null;
+  pintarLote();
+  return vistaS('solicitudes', ['pendientes', 'dependientes'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
+    { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
     { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` }, { t: 'Farmacia', v: (u) => u.pharmacy ? `${u.pharmacy}, ${u.province}` : '' },
     { t: 'Fecha', v: (u) => fecha(u.createdAt) },
