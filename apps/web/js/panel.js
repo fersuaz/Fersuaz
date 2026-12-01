@@ -3,7 +3,7 @@ import { apiBase } from './api.js';
 import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
 import { verImagen, verGaleria } from './visor.js';
-import { descargarXlsx, imprimirPdf } from './exportar.js';
+import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml } from './exportar.js';
 import { instalarApp, instalada } from './pwa.js';
 
 // ---------------------------------------------------------------- utilidades
@@ -4477,7 +4477,7 @@ V.cuenta = async () => {
     e.preventDefault();
     if (await enviar(fc, bc, async () => { if (fc.nueva.value !== fc.repetir.value) throw new ApiError(422, { error: 'Las contraseñas no coinciden.', fields: { repetir: 'No coincide con la nueva.' } }); return api('POST', '/api/auth/cambiar-clave', { actual: fc.actual.value, nueva: fc.nueva.value }); })) fc.reset();
   });
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', f, fc);
+  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, f, fc);
 };
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');
@@ -6044,6 +6044,8 @@ V.inicio = async () => {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
+  miRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
   miPerfilMedico: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/><path d="M12 14.5v3M10.5 16h3"/>',
   inicio: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/>',
@@ -6095,6 +6097,423 @@ const icono = (id) => { const sp = h('span', { class: 'menu-icono', 'aria-hidden
  * Menú por rol: primero accesos directos (sin título), luego hasta 3 grupos de hasta 5 ítems,
  * y utilidades en la base. Formato: [título|null, [[id, etiqueta], ...], 'pie'?]
  */
+// ---------------------------------------------------------------- plan de ruta mensual
+// El administrador importa el Excel de rutas (DIA | RUTA/ITINERARIO por semanas), lo revisa y lo aprueba.
+// Cada día tiene dos tandas (mañana y tarde) con provincia y municipio. Los feriados se marcan y, si no se
+// trabajan, sus visitas pasan al siguiente día de trabajo. Los costos los calcula el servidor al guardar.
+const DIAS_SEM = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const HORARIO_PR = { am: { desde: '08:00', hasta: '12:30' }, pm: { desde: '14:00', hasta: '18:00' } };
+const POSICIONES_PR = [['Visitador', 'Visitadores'], ['Vendedor', 'Vendedores'], ['PVC', 'PVC'], ['Promotora', 'Promotores']];
+const diaPR = (f) => new Date(`${f}T12:00:00`);
+const mesLargo = (mes) => new Date(`${mes}-15T12:00:00`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
+const diaCorto = (f) => diaPR(f).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' }).replace('.', '');
+const hora12 = (t) => { const [hh, mm] = String(t).split(':').map(Number); return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'a. m.' : 'p. m.'}`; };
+const chipPlan = (e) => (e === 'aprobado' ? h('span', { class: 'chip aprobado' }, 'Aprobado') : e === 'borrador' ? h('span', { class: 'chip pendiente' }, 'Borrador') : h('span', { class: 'chip anulado' }, 'Sin plan'));
+const prEstado = { sec: 'semana', semana: null, clave: null };
+
+/** Foto de la persona, o sus iniciales mientras carga o si no tiene foto. */
+function fotoPersona(clave, nombre, clase = '') {
+  const ini = String(nombre ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+  const el = h('span', { class: `pr-foto sin ${clase}`.trim(), 'aria-hidden': 'true' }, ini || '?');
+  if (clave) cargarAdjunto(clave).then(({ url }) => { el.classList.remove('sin'); el.replaceChildren(h('img', { src: url, alt: '' })); }).catch(() => {});
+  return el;
+}
+/** Foto reducida a 640 px (JPEG) para el perfil. */
+async function fotoPerfilChica(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 640 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+  return { tipo: 'image/jpeg', nombre: 'foto.jpg', base64: await archivoB64(blob) };
+}
+/** Diálogo propio (se borra al cerrar). `espera` se resuelve en true si se pulsó el botón principal. */
+function dialogoPR(titulo, cuerpo, { ok = 'Guardar', cancelar = 'Cancelar', ancho = false } = {}) {
+  const id = `prd-${Math.random().toString(36).slice(2, 7)}`;
+  const d = h('dialog', { class: `pr-dlg${ancho ? ' ancho' : ''}`, 'aria-labelledby': id });
+  const pie = h('div', { class: 'acciones pr-dlg-pie' }, h('button', { class: 'btn-sec', type: 'submit', value: 'no', formnovalidate: true }, cancelar), ok ? h('button', { class: 'btn', type: 'submit', value: 'ok' }, ok) : null);
+  const cuerpoEl = h('div', { class: 'pr-dlg-cuerpo' }, cuerpo);
+  d.append(h('form', { method: 'dialog' }, h('h2', { id }, titulo), cuerpoEl, pie));
+  document.body.append(d); d.showModal();
+  const espera = new Promise((res) => d.addEventListener('close', () => { res(d.returnValue === 'ok'); d.remove(); }, { once: true }));
+  return { d, cuerpo: cuerpoEl, pie, espera };
+}
+/** Elegir provincia y municipio de una tanda. Devuelve la tanda nueva, null (tanda libre) o undefined (sin cambio). */
+async function editarTanda(t, etiqueta, div) {
+  const provSel = h('select', { id: 'pr-prov' }, h('option', { value: '' }, 'Elige la provincia'), ...div.provincias.map((p) => h('option', { value: p, selected: p === t?.provincia }, p)));
+  const munSel = h('select', { id: 'pr-mun' });
+  const llenar = () => { const ms = div.municipios[provSel.value] ?? []; munSel.replaceChildren(h('option', { value: '' }, 'Elige el municipio'), ...ms.map((m) => h('option', { value: m, selected: m === t?.municipio }, m))); };
+  provSel.addEventListener('change', llenar); llenar();
+  const lugar = h('input', { id: 'pr-lugar', autocomplete: 'off', value: t?.lugar ?? (t && !t.municipio ? t.texto ?? '' : '') });
+  const libre = h('input', { type: 'checkbox' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const dl = dialogoPR(`Lugar de la ${etiqueta}`, [
+    t?.texto ? h('p', { class: 'pr-dlg-dice' }, 'En el archivo dice ', h('strong', {}, t.texto), '.') : null,
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'pr-prov' }, 'Provincia'), provSel), h('div', { class: 'field' }, h('label', { for: 'pr-mun' }, 'Municipio'), munSel)),
+    h('div', { class: 'field' }, h('label', { for: 'pr-lugar' }, 'Sector o lugar ', h('span', { class: 'hint' }, '(opcional)')), lugar),
+    t?.texto && !t.municipio ? h('p', { class: 'hint' }, `El sistema recordará dónde queda "${t.texto}" para los próximos archivos.`) : null,
+    h('label', { class: 'check' }, libre, h('span', {}, 'Esta tanda queda libre')), err,
+  ], { ok: 'Usar este lugar' });
+  dl.d.querySelector('form').addEventListener('submit', (e) => {
+    if (e.submitter?.value !== 'ok' || libre.checked || (provSel.value && munSel.value)) return;
+    e.preventDefault(); err.textContent = 'Elige la provincia y el municipio, o marca que la tanda queda libre.'; (provSel.value ? munSel : provSel).focus();
+  });
+  if (!(await dl.espera)) return undefined;
+  if (libre.checked) return null;
+  return { ...(t ?? {}), provincia: provSel.value, municipio: munSel.value, lugar: lugar.value.trim() || null };
+}
+
+/** Importar el Excel de la ruta: vista previa, avisos y guardar como borrador. */
+async function importarPlan(rep, mes, alGuardar) {
+  const inp = h('input', { type: 'file', id: `pr-arch-${Date.now()}`, accept: '.xlsx,.csv,.txt,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain' });
+  const mesInp = h('input', { type: 'month', id: 'pr-para', value: mes });
+  const leer = h('button', { class: 'btn', type: 'button' }, 'Leer archivo');
+  const salida = h('div', { class: 'pr-import-salida', 'aria-live': 'polite' });
+  const dl = dialogoPR(`Importar la ruta de ${rep.nombre}`, [
+    h('p', { class: 'hint' }, 'El archivo lleva las columnas DIA y RUTA/ITINERARIO, con las semanas marcadas "SEMANA 1", "SEMANA 2"… "San Cristóbal / Baní" quiere decir mañana en San Cristóbal y tarde en Baní.'),
+    h('div', { class: 'field' }, h('span', { class: 'za-etq' }, 'Archivo de la ruta'), zonaArchivo(inp)),
+    h('div', { class: 'field', style: 'max-width:16rem' }, h('label', { for: 'pr-para' }, 'Usar para el mes'), mesInp),
+    h('p', { class: 'hint' }, 'Si el archivo es de otro mes, se pasa a este: semana 1 con semana 1 y lunes con lunes.'),
+    h('div', { class: 'acciones' }, leer), salida,
+  ], { ok: null, cancelar: 'Cerrar', ancho: true });
+  let leido = null;
+  const mostrarError = (e) => salida.replaceChildren(h('div', { class: 'aviso error' }, e.message));
+  leer.addEventListener('click', async () => {
+    const file = inp.files[0];
+    if (!file) return mostrarError(new Error('Elige el archivo de la ruta.'));
+    if (file.size > 10 * 1024 * 1024) return mostrarError(new Error('El archivo no puede pasar de 10 MB.'));
+    leer.disabled = true; leer.textContent = 'Leyendo…'; salida.replaceChildren(h('p', { class: 'cargando' }, 'Leyendo el archivo…'));
+    try {
+      leido = { representanteId: rep.id, archivo: { nombre: file.name, base64: await archivoB64(file) }, paraMes: mesInp.value || mes };
+      avisosEnPausa = true;
+      const r = await api('POST', '/api/planes-ruta/importar', leido);
+      const p = r.plan; const trabajo = p.dias.filter((d) => d.seTrabaja !== false).length; const fer = p.dias.filter((d) => d.feriado);
+      const sinUbicar = p.dias.flatMap((d) => [d.am, d.pm]).filter((t) => t && !t.municipio).length;
+      const guardar = h('button', { class: 'btn', type: 'button' }, r.existe ? 'Reemplazar el plan del mes' : 'Guardar como borrador');
+      salida.replaceChildren(
+        h('div', { class: 'aviso ok' }, `Leído: zona ${p.zona ?? 'sin nombre'}, ${r.archivo.dias} días de ${mesLargo(r.archivo.mes)}. Queda para ${mesLargo(p.mes)}: ${trabajo} días de trabajo${fer.length ? ` y ${fer.length} feriado(s): ${fer.map((d) => `${diaCorto(d.fecha)} ${d.feriado}`).join('; ')}` : ''}.`),
+        r.existe ? h('div', { class: 'aviso' }, 'Este representante ya tiene un plan para ese mes. Si guardas, se reemplaza por el del archivo y vuelve a borrador.') : null,
+        sinUbicar ? h('div', { class: 'aviso' }, `${sinUbicar} tanda(s) con un nombre que no es municipio oficial. Guárdalo y, en el plan, toca cada una para decir dónde queda.`) : null,
+        (p.costos?.avisos ?? []).filter((a) => /municipio/.test(a)).length ? h('ul', { class: 'pr-avisos' }, p.costos.avisos.filter((a) => /municipio/.test(a)).map((a) => h('li', {}, a))) : null,
+        tabla([{ t: 'Día', v: (d) => `${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}` }, { t: 'Semana', num: true, v: (d) => d.semana },
+          { t: 'Mañana', v: (d) => (d.am ? d.am.municipio ?? h('span', { class: 'pr-t-falta' }, d.am.texto) : 'Libre') },
+          { t: 'Tarde', v: (d) => (d.pm ? d.pm.municipio ?? h('span', { class: 'pr-t-falta' }, d.pm.texto) : 'Libre') },
+          { t: 'Feriado', v: (d) => d.feriado ?? '' }], p.dias, ['', ''], { porPagina: 40 }),
+        h('div', { class: 'acciones' }, guardar));
+      guardar.addEventListener('click', async () => {
+        guardar.disabled = true; guardar.textContent = 'Guardando…';
+        try { avisosEnPausa = false; accionPendiente = 'Guardar plan de ruta'; const g = await api('POST', '/api/planes-ruta/importar', { ...leido, guardar: true }); dl.d.close(); alGuardar(g.plan); }
+        catch (e) { guardar.disabled = false; guardar.textContent = 'Guardar como borrador'; mostrarError(e); }
+      });
+    } catch (e) { mostrarError(e); }
+    finally { avisosEnPausa = false; leer.disabled = false; leer.textContent = 'Leer archivo'; }
+  });
+  return dl.espera;
+}
+
+/** Gastos del mes, explicados en palabras sencillas. */
+function gastosPlan(plan) {
+  const c = plan.costos ?? {}; const t = c.totales; const nombre = plan.representante?.nombre?.split(' ')[0] ?? 'El representante';
+  if (!t) return [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay gastos calculados'), 'Se calculan al guardar el plan.')];
+  const provs = c.porProvincia ?? []; const muns = c.porMunicipio ?? [];
+  const max = Math.max(1, ...provs.map((p) => p.total));
+  const kpi = (et, v, nota) => h('div', { class: 'pr-kpi' }, h('span', {}, et), h('strong', {}, v), nota ? h('small', {}, nota) : null);
+  return [
+    h('div', { class: 'tarjeta pr-frase' },
+      h('p', {}, `En ${mesLargo(plan.mes)}, ${nombre} trabaja ${t.diasTrabajo} día(s) en ${provs.length} provincia(s) y recorre unos ${fmtN.format(Math.round(t.km))} km. Para eso recibe `, h('strong', {}, RD(t.total)),
+        `: ${RD(t.combustible)} de combustible, ${RD(t.comida)} de comida${t.noches ? ` y ${RD(t.hotel)} de hotel por ${t.noches} noche(s) fuera de casa` : ''}.`),
+      h('p', { class: 'hint' }, 'Esto es solo viáticos. El salario se paga aparte y no está incluido aquí.')),
+    h('div', { class: 'pr-kpis' }, kpi('Total del mes', RD(t.total)), kpi('Combustible', RD(t.combustible), `${fmtN.format(Math.round(t.km))} km`), kpi('Comida', RD(t.comida), `${t.diasTrabajo} día(s)`),
+      kpi('Hotel', RD(t.hotel), `${t.noches} noche(s)`), kpi('Feriados', fmtN.format(t.feriados), t.feriados ? 'Marcados en el plan' : 'Ninguno este mes')),
+    (c.avisos ?? []).length ? h('div', { class: 'aviso' }, h('strong', {}, 'Revisa antes de aprobar'), h('ul', { class: 'pr-avisos' }, c.avisos.map((a) => h('li', {}, a)))) : null,
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Cuánto se gasta en cada provincia'),
+      provs.length ? h('ul', { class: 'pr-barras' }, provs.map((p) => h('li', {},
+        h('span', { class: 'pr-barra-nom' }, p.nombre, h('small', {}, `${p.dias} día(s)${p.noches ? `, ${p.noches} noche(s)` : ''}`)),
+        h('span', { class: 'pr-barra-pista', 'aria-hidden': 'true' }, h('span', { class: 'pr-barra', style: `width:${Math.max(2, (p.total / max) * 100)}%` })),
+        h('strong', { class: 'pr-barra-val' }, RD(p.total))))) : h('p', { class: 'hint' }, 'Sin provincias con gasto.')),
+    h('section', {}, h('h2', { class: 'pr-h2' }, 'Por municipio'),
+      tabla([{ t: 'Municipio', v: (m) => m.nombre }, { t: 'Provincia', v: (m) => m.provincia }, { t: 'Días', num: true, v: (m) => fmtN.format(m.dias) },
+        { t: 'Km', num: true, v: (m) => fmtN.format(Math.round(m.km)) }, { t: 'Combustible', num: true, v: (m) => RD(m.combustible) }, { t: 'Comida', num: true, v: (m) => RD(m.comida) },
+        { t: 'Hotel', num: true, v: (m) => RD(m.hotel) }, { t: 'Total', num: true, v: (m) => h('strong', {}, RD(m.total)) }],
+      muns, ['Sin municipios con gasto', ''], { exportar: { nombre: `gastos-ruta-${plan.mes}`, titulo: `Gastos por municipio: ${plan.representante?.nombre ?? ''}, ${mesLargo(plan.mes)}` } })),
+  ];
+}
+
+/** Ficha imprimible: foto, nombre, posición, zona, provincias, horario, gastos y la ruta por semana. */
+async function exportarFicha(plan) {
+  const e = escaparHtml; const r = plan.representante ?? {}; const t = plan.costos?.totales; const hr = plan.horario ?? HORARIO_PR;
+  let foto = '';
+  if (r.foto) {
+    try { const { url } = await cargarAdjunto(r.foto); const b = await (await fetch(url)).blob(); foto = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); }); } catch { foto = ''; }
+  }
+  const ini = String(r.nombre ?? '').split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('');
+  const tanda = (x) => (x ? `${e(x.municipio ?? x.texto ?? '')}${x.lugar ? `<small>${e(x.lugar)}</small>` : ''}` : '<span class="libre">Libre</span>');
+  const filas = plan.dias.map((d) => `<tr${d.seTrabaja === false ? ' class="fer"' : ''}><td>${e(`${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}`)}${d.feriado ? `<small>Feriado: ${e(d.feriado)}${d.seTrabaja === false ? ', no se trabaja' : ''}</small>` : ''}</td><td>${tanda(d.am)}</td><td>${tanda(d.pm)}</td><td class="n">${d.costo?.total != null ? e(RD(d.costo.total)) : ''}</td></tr>`);
+  const porSemana = [...new Set(plan.dias.map((d) => d.semana))].map((s) => `<tr class="sem"><td colspan="4">Semana ${s}</td></tr>${plan.dias.map((d, i) => (d.semana === s ? filas[i] : '')).join('')}`).join('');
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Ficha de ruta: ${e(r.nombre ?? '')}</title><style>
+    @page { size: portrait; margin: 12mm; } * { box-sizing: border-box; }
+    body { font-family: Figtree, Arial, sans-serif; color: #0F2A44; font-size: 9.5pt; margin: 0; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #003463; padding-bottom: 6px; } header img { height: 28px; }
+    header p { margin: 0; color: #52677A; }
+    .hero { display: grid; grid-template-columns: 92px 1fr auto; gap: 14px; align-items: center; margin: 12px 0; padding: 12px; background: #E9F0F6; border-radius: 10px; }
+    .foto { width: 92px; height: 92px; border-radius: 50%; object-fit: cover; background: #003463; color: #fff; display: grid; place-items: center; font: 600 26pt Poppins, Arial; }
+    h1 { font: 600 17pt Poppins, Arial, sans-serif; color: #003463; margin: 0; } .pos { color: #246C8E; font-weight: 600; margin: 0 0 2px; }
+    .chips { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; } .chips li { background: #fff; border: 1px solid #C7D6E3; border-radius: 99px; padding: 1px 8px; }
+    .total { text-align: right; } .total strong { display: block; font: 600 15pt Poppins, Arial; color: #003463; } .total span { color: #52677A; }
+    .datos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; } .datos div { border: 1px solid #C7D6E3; border-radius: 8px; padding: 6px 8px; } .datos span { display: block; color: #52677A; font-size: 8pt; } .datos strong { font-size: 10.5pt; }
+    table { width: 100%; border-collapse: collapse; } th { background: #003463; color: #fff; text-align: left; padding: 4px 6px; font-weight: 600; }
+    td { padding: 3px 6px; border-bottom: 1px solid #C7D6E3; vertical-align: top; } td small { display: block; color: #52677A; } .n { text-align: right; white-space: nowrap; }
+    tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
+    tr { page-break-inside: avoid; } thead { display: table-header-group; } footer { margin-top: 8px; color: #52677A; font-size: 8pt; }
+  </style></head><body>
+  <header><p>Plan de ruta de ${e(mesLargo(plan.mes))}</p><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>
+  <section class="hero">${foto ? `<img class="foto" src="${foto}" alt="">` : `<div class="foto">${e(ini)}</div>`}
+    <div><p class="pos">${e(r.posicion ?? 'Representante')}</p><h1>${e(r.nombre ?? '')}</h1><p>Zona ${e(plan.zona ?? 'sin nombre')}</p><ul class="chips">${plan.provincias.map((p) => `<li>${e(p)}</li>`).join('')}</ul></div>
+    <div class="total">${t ? `<span>Viáticos del mes</span><strong>${e(RD(t.total))}</strong><span>Sin salario</span>` : ''}</div></section>
+  ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida y hotel</span><strong>${e(RD(t.comida + t.hotel))}</strong></div></div>` : ''}
+  <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
+  <table><thead><tr><th>Día</th><th>Mañana</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
+  <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
+  imprimirDocumento(html);
+  aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info');
+}
+
+/** Plan completo: encabezado del representante, plan por semana, gastos y ficha. Editable solo por el administrador. */
+function detallePlan(plan, { editable = false, div = null } = {}) {
+  const dias = plan.dias.map((d) => ({ ...d }));
+  let horario = { am: { ...(plan.horario?.am ?? HORARIO_PR.am) }, pm: { ...(plan.horario?.pm ?? HORARIO_PR.pm) } };
+  let zona = plan.zona ?? '';
+  const r = plan.representante ?? {};
+  const clave = `${plan.id}`;
+  if (prEstado.clave !== clave) { prEstado.clave = clave; prEstado.semana = null; prEstado.sec = 'semana'; }
+  const semanas = [...new Set(dias.map((d) => d.semana))].sort((a, b) => a - b);
+  if (!semanas.includes(prEstado.semana)) prEstado.semana = semanas.find((s) => dias.some((d) => d.semana === s && d.fecha >= hoy())) ?? semanas[0];
+
+  const guardarBtn = h('button', { class: 'btn btn-peq', type: 'button' }, 'Guardar cambios');
+  const barra = h('div', { class: 'pr-sucio', role: 'status', hidden: true }, h('span', {}, 'Tienes cambios sin guardar. Los costos y los feriados se recalculan al guardar.'), guardarBtn);
+  let sucio = false;
+  const marcar = (repintar = true) => { sucio = true; barra.hidden = false; aprobarBtn && (aprobarBtn.textContent = 'Guardar y aprobar'); if (repintar) pintar(); };
+  const guardar = async (aprobar = false) => {
+    guardarBtn.disabled = true;
+    try {
+      accionPendiente = 'Guardar plan de ruta';
+      let item = plan;
+      if (sucio || !aprobar) item = (await api('POST', '/api/planes-ruta', { representanteId: plan.representanteId, mes: plan.mes, zona, horario, dias })).item;
+      if (aprobar) { accionPendiente = 'Aprobar plan de ruta'; item = (await api('POST', `/api/planes-ruta/${item.id}/aprobar`, {})).item; }
+      window.removeEventListener('beforeunload', avisarSalida); router();
+    } catch (e) { aviso(e.message, 'error'); guardarBtn.disabled = false; }
+  };
+  guardarBtn.addEventListener('click', () => guardar(false));
+  const avisarSalida = (e) => { if (sucio) { e.preventDefault(); e.returnValue = ''; } };
+  if (editable) window.addEventListener('beforeunload', avisarSalida);
+
+  const aprobarBtn = editable ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const t = plan.costos?.totales;
+    if (!(await confirmar('Aprobar plan de ruta', `${r.nombre} verá su ruta de ${mesLargo(plan.mes)} en "Mi ruta" y recibirá un aviso.${t && !sucio ? ` Viáticos del mes: ${RD(t.total)}.` : ''}`, { okTexto: 'Aprobar' }))) return;
+    guardar(true);
+  } }, plan.estado === 'aprobado' ? 'Volver a aprobar' : 'Aprobar plan') : null;
+  if (aprobarBtn && plan.estado === 'aprobado') aprobarBtn.hidden = true;
+
+  const zonaTxt = h('span', {}, `Zona ${zona || 'sin nombre'}`);
+  const horarioTxt = h('p', { class: 'pr-horario' });
+  const pintarHorario = () => { horarioTxt.textContent = `Mañana de ${hora12(horario.am.desde)} a ${hora12(horario.am.hasta)}; tarde de ${hora12(horario.pm.desde)} a ${hora12(horario.pm.hasta)}`; };
+  pintarHorario();
+  const hero = h('section', { class: 'tarjeta pr-hero' },
+    fotoPersona(r.foto, r.nombre, 'grande'),
+    h('div', { class: 'pr-hero-txt' },
+      h('p', { class: 'pr-hero-pos' }, r.posicion ?? 'Representante'), h('h2', {}, r.nombre ?? ''),
+      h('p', { class: 'pr-hero-zona' }, zonaTxt, `, ${mesLargo(plan.mes)}`),
+      h('ul', { class: 'pr-chips', 'aria-label': 'Provincias del mes' }, plan.provincias.map((p) => h('li', {}, p))), horarioTxt),
+    h('div', { class: 'pr-hero-lado' }, chipPlan(plan.estado),
+      plan.costos?.totales ? h('p', { class: 'pr-hero-total' }, h('span', {}, 'Viáticos del mes'), h('strong', {}, RD(plan.costos.totales.total))) : null,
+      plan.aprobadoAt && plan.estado === 'aprobado' ? h('small', { class: 'hint' }, `Aprobado el ${fecha(plan.aprobadoAt)}`) : null));
+  const acciones = h('div', { class: 'acciones pr-acciones' },
+    editable ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      const v = await confirmar('Nombre de la zona', 'Así aparece en la ficha y en los reportes.', { okTexto: 'Cambiar', campos: [{ name: 'zona', label: 'Zona', value: zona }] });
+      if (!v || !v.zona.trim()) return; zona = v.zona.trim(); zonaTxt.textContent = `Zona ${zona}`; marcar(false);
+    } }, 'Cambiar zona') : null,
+    editable ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      const v = await confirmar('Horario de las tandas', 'Se usa para todos los días del plan.', { okTexto: 'Usar este horario', campos: [
+        { name: 'amd', label: 'Mañana desde', type: 'time', value: horario.am.desde }, { name: 'amh', label: 'Mañana hasta', type: 'time', value: horario.am.hasta },
+        { name: 'pmd', label: 'Tarde desde', type: 'time', value: horario.pm.desde }, { name: 'pmh', label: 'Tarde hasta', type: 'time', value: horario.pm.hasta }] });
+      if (!v) return;
+      if (!(v.amd < v.amh && v.amh <= v.pmd && v.pmd < v.pmh)) { aviso('El horario no cuadra: la mañana termina antes de que empiece la tarde.', 'error'); return; }
+      horario = { am: { desde: v.amd, hasta: v.amh }, pm: { desde: v.pmd, hasta: v.pmh } }; pintarHorario(); marcar();
+    } }, 'Cambiar horario') : null,
+    editable ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => importarPlan({ id: plan.representanteId, nombre: r.nombre }, plan.mes, () => router()) }, 'Importar otro archivo') : null,
+    h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => exportarFicha(plan) }, 'Exportar ficha'),
+    aprobarBtn);
+
+  const cont = h('div', { class: 'pr-cont' });
+  const tabs = h('div');
+  function filaDia(d, i) {
+    const f = diaPR(d.fecha); const dow = DIAS_SEM[f.getDay()];
+    const libre = d.feriado && d.seTrabaja === false;
+    const destino = libre ? dias.find((x) => (x.movidoDe ?? []).includes(d.fecha)) : null;
+    const tandaEl = (k) => {
+      const t = d[k]; const et = k === 'am' ? 'Mañana' : 'Tarde';
+      const partes = [h('span', { class: 'pr-t-etq' }, `${et}, ${hora12(horario[k].desde)} a ${hora12(horario[k].hasta)}`)];
+      if (!t) partes.push(h('strong', { class: 'pr-t-libre' }, 'Libre'));
+      else if (!t.municipio) partes.push(h('strong', { class: 'pr-t-falta' }, t.texto ?? 'Sin lugar'), h('small', {}, editable ? 'Toca para decir dónde queda' : 'Lugar por confirmar'));
+      else partes.push(h('strong', {}, t.municipio), h('small', {}, [t.provincia, t.lugar].filter(Boolean).join(', ')));
+      if (t?.nota) partes.push(h('small', { class: 'pr-t-nota' }, t.nota));
+      const clase = `pr-tanda pr-${k}${t && !t.municipio ? ' falta' : ''}`;
+      if (!editable || libre) return h('div', { class: clase }, partes);
+      return h('button', { type: 'button', class: clase, 'aria-label': `${et} del ${dow} ${diaCorto(d.fecha)}: ${t?.municipio ?? t?.texto ?? 'libre'}. Cambiar lugar`, onclick: async () => {
+        const nueva = await editarTanda(t, `${et.toLowerCase()} del ${dow.toLowerCase()} ${diaCorto(d.fecha)}`, div);
+        if (nueva === undefined) return; dias[i] = { ...dias[i], [k]: nueva }; marcar();
+      } }, partes);
+    };
+    const kmEl = editable && !libre
+      ? h('label', { class: 'pr-km' }, h('span', {}, 'Km del día'), h('input', { type: 'number', min: 0, max: 2000, step: 1, inputmode: 'numeric', value: d.km ?? '', onchange: (e) => { const v = e.target.value; dias[i] = { ...dias[i], km: v === '' ? null : Number(v), kmManual: v !== '' }; marcar(false); } }),
+        h('small', {}, d.kmFuente === 'mapa' && !d.kmManual ? 'Del mapa' : d.km != null ? 'Escrito a mano' : 'Sin calcular'))
+      : !libre ? h('p', { class: 'pr-km' }, h('span', {}, 'Km del día'), h('strong', {}, d.km != null ? fmtN.format(d.km) : 'Sin calcular')) : null;
+    const nocheEl = libre ? null : editable
+      ? h('label', { class: 'check pr-noche' }, h('input', { type: 'checkbox', checked: Boolean(d.duermeFuera), onchange: (e) => { dias[i] = { ...dias[i], duermeFuera: e.target.checked, duermeFueraManual: e.target.checked }; marcar(false); } }), h('span', {}, 'Duerme fuera'))
+      : d.duermeFuera ? h('span', { class: 'chip noche' }, 'Duerme fuera') : null;
+    return h('li', { class: `pr-dia${libre ? ' libre' : ''}${d.fecha.slice(0, 7) !== plan.mes ? ' otro-mes' : ''}${d.fecha === hoy() ? ' hoy' : ''}` },
+      h('div', { class: 'pr-dia-fecha' }, h('strong', {}, dow), h('span', {}, diaCorto(d.fecha)), d.fecha.slice(0, 7) !== plan.mes ? h('small', {}, 'Mes anterior') : null, d.fecha === hoy() ? h('small', { class: 'pr-hoy' }, 'Hoy') : null),
+      h('div', { class: 'pr-dia-cuerpo' },
+        d.feriado ? h('div', { class: `pr-feriado${libre ? ' no' : ''}` },
+          h('span', {}, h('strong', {}, `Feriado: ${d.feriado}. `), libre ? (destino ? `No se trabaja; estas visitas pasan al ${DIAS_SEM[diaPR(destino.fecha).getDay()].toLowerCase()} ${diaCorto(destino.fecha)}.` : 'No se trabaja.') : 'Se trabaja.'),
+          editable ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !libre, onchange: (e) => { dias[i] = { ...dias[i], trabajaFeriado: e.target.checked, seTrabaja: e.target.checked }; marcar(); } }), h('span', {}, 'Se trabaja este día')) : null) : null,
+        h('div', { class: 'pr-tandas' }, tandaEl('am'), tandaEl('pm')),
+        (d.movidas ?? []).length ? h('p', { class: 'pr-movidas' }, h('strong', {}, `También, por el feriado del ${diaCorto(d.movidoDe[0])}: `), d.movidas.map((t) => t.municipio ?? t.texto).filter(Boolean).join(' y '), '.') : null),
+      h('div', { class: 'pr-dia-lado' }, kmEl, nocheEl,
+        d.costo?.total != null ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(d.costo.total)))
+          : d.costo && !libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático sin combustible'), h('strong', {}, RD((d.costo.comida ?? 0) + (d.costo.hotel ?? 0))), h('small', {}, d.costo.km == null ? 'Faltan los km' : 'Falta el rendimiento o el precio'))
+          : libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(0))) : null));
+  }
+  function pintarSemana() {
+    const lista = dias.map((d, i) => [d, i]).filter(([d]) => d.semana === prEstado.semana);
+    const sinUbicar = dias.flatMap((d) => [d.am, d.pm]).filter((t) => t && !t.municipio).length;
+    const totSem = lista.reduce((s, [d]) => s + (d.costo ? (d.costo.combustible ?? 0) + (d.costo.comida ?? 0) + (d.costo.hotel ?? 0) : 0), 0);
+    return [
+      sinUbicar && editable ? h('div', { class: 'aviso' }, `${sinUbicar} tanda(s) sin municipio. Tócalas para decir dónde quedan; el sistema lo recordará.`) : null,
+      h('div', { class: 'pr-sem-barra' }, segmentos('Semanas del mes', semanas.map((s) => [s, `Semana ${s}`]), prEstado.semana, (s) => { prEstado.semana = s; pintar(); }),
+        h('p', { class: 'pr-sem-total' }, `Viáticos de la semana: `, h('strong', {}, RD(totSem)))),
+      h('ol', { class: 'pr-dias', 'aria-label': `Días de la semana ${prEstado.semana}` }, lista.map(([d, i]) => filaDia(d, i))),
+    ];
+  }
+  function ficha() {
+    const t = plan.costos?.totales;
+    return [h('div', { class: 'tarjeta pr-ficha' },
+      fotoPersona(r.foto, r.nombre, 'grande'),
+      h('div', {}, h('p', { class: 'pr-hero-pos' }, r.posicion ?? 'Representante'), h('h2', {}, r.nombre ?? ''), h('p', {}, `Zona ${zona || 'sin nombre'}, ${mesLargo(plan.mes)}`),
+        h('ul', { class: 'pr-chips' }, plan.provincias.map((p) => h('li', {}, p))),
+        t ? h('p', {}, `${t.diasTrabajo} días de trabajo, unos ${fmtN.format(Math.round(t.km))} km, viáticos de ${RD(t.total)}.`) : null,
+        r.foto ? null : h('p', { class: 'hint' }, 'Sin foto: el representante la sube en Mi cuenta.'),
+        h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => exportarFicha(plan) }, 'Exportar ficha en PDF'))))];
+  }
+  const secs = [['semana', 'Plan por semana'], ['gastos', 'Gastos del mes'], ['ficha', 'Ficha']];
+  function pintar() {
+    tabs.replaceChildren(segmentos('Secciones del plan', secs, prEstado.sec, (s) => { prEstado.sec = s; pintar(); }));
+    cont.replaceChildren(...(prEstado.sec === 'gastos' ? gastosPlan(plan) : prEstado.sec === 'ficha' ? ficha() : pintarSemana()).filter(Boolean));
+    tabs.querySelector('[aria-selected="true"]')?.blur();
+  }
+  pintar();
+  return [hero, acciones, barra, tabs, cont];
+}
+
+V.planRuta = async () => {
+  const mes = mesDe(); const esAdmin = yo.role === 'administrador';
+  const [{ items }, { items: feriados }] = await Promise.all([api('GET', `/api/planes-ruta?mes=${mes}`), api('GET', '/api/planes-ruta/feriados')]);
+  const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'planRuta', null, { futuro: true }));
+  const conPlan = items.filter((x) => x.plan);
+  const tarjeta = (x) => h('li', { class: 'tarjeta pr-rep' },
+    h('div', { class: 'pr-rep-cab' }, fotoPersona(x.foto, x.nombre),
+      h('div', {}, h('strong', {}, x.nombre), h('span', {}, x.posicion ?? 'Representante')), chipPlan(x.plan?.estado)),
+    h('p', { class: 'pr-rep-zona' }, x.zona ? `Zona ${x.zona}` : x.plan ? 'Zona sin nombre' : 'Aún sin plan este mes'),
+    x.provincias.length ? h('ul', { class: 'pr-chips' }, x.provincias.slice(0, 6).map((p) => h('li', {}, p)), x.provincias.length > 6 ? h('li', {}, `+${x.provincias.length - 6}`) : null) : null,
+    x.plan ? h('dl', { class: 'pr-rep-datos' }, h('div', {}, h('dt', {}, 'Días'), h('dd', {}, fmtN.format(x.plan.dias))), h('div', {}, h('dt', {}, 'Feriados'), h('dd', {}, fmtN.format(x.plan.feriados))),
+      h('div', {}, h('dt', {}, 'Viáticos'), h('dd', {}, x.plan.totales ? RD(x.plan.totales.total) : 'Sin calcular'))) : null,
+    x.plan?.avisos ? h('p', { class: 'pr-rep-aviso' }, `${x.plan.avisos} aviso(s) por revisar`) : null,
+    h('div', { class: 'acciones' },
+      x.plan ? h('a', { class: 'btn btn-peq', href: `#planRep?rep=${x.representanteId}&mes=${mes}` }, 'Abrir plan') : null,
+      esAdmin ? h('button', { class: `${x.plan ? 'btn-sec' : 'btn'} btn-peq`, type: 'button', onclick: () => importarPlan({ id: x.representanteId, nombre: x.nombre }, mes, (p) => irA('planRep', { rep: x.representanteId, mes: p.mes })) }, x.plan ? 'Importar de nuevo' : 'Importar archivo') : null));
+  const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
+    h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' Importa el Excel de cada ruta, revísalo y apruébalo.' : ''}`),
+    items.length ? h('ul', { class: 'pr-reps' }, items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
+  const fila = (x) => ({ ...x, t: x.plan?.totales ?? {} });
+  const cols = [{ t: 'Representante', v: (x) => x.nombre }, { t: 'Zona', v: (x) => x.zona ?? '' }, { t: 'Provincias', clase: 'pr-col-prov', v: (x) => x.provincias.join(', ') }, { t: 'Estado', v: (x) => chipPlan(x.plan?.estado) },
+    { t: 'Días', num: true, v: (x) => (x.plan ? fmtN.format(x.plan.dias) : '') }, { t: 'Km', num: true, v: (x) => (x.t.km != null ? fmtN.format(Math.round(x.t.km)) : '') },
+    { t: 'Combustible', num: true, v: (x) => (x.t.combustible != null ? RD(x.t.combustible) : '') }, { t: 'Comida', num: true, v: (x) => (x.t.comida != null ? RD(x.t.comida) : '') },
+    { t: 'Hotel', num: true, v: (x) => (x.t.hotel != null ? RD(x.t.hotel) : '') }, { t: 'Total', num: true, v: (x) => (x.t.total != null ? h('strong', {}, RD(x.t.total)) : '') }];
+  const reportes = S('posicion', 'Reportes por posición', ...POSICIONES_PR.map(([pos, plural]) => {
+    const xs = items.filter((x) => x.posicion === pos).map(fila);
+    const total = xs.reduce((s, x) => s + (x.t.total ?? 0), 0);
+    return h('section', { class: 'pr-pos' }, h('h2', { class: 'pr-h2' }, plural),
+      h('p', { class: 'hint' }, xs.length ? `${fmtN.format(xs.length)} representante(s), ${fmtN.format(xs.filter((x) => x.plan).length)} con plan. Viáticos del mes: ${RD(total)}.` : 'Nadie en esta posición.'),
+      xs.length ? tabla(cols, xs, ['', ''], { exportar: { nombre: `plan-ruta-${pos.toLowerCase()}-${mes}`, titulo: `Plan de ruta, ${plural}: ${mesLargo(mes)}` } }) : null);
+  }));
+  const anio = mes.slice(0, 4);
+  const delAnio = feriados.filter((f) => f.fecha.startsWith(anio));
+  let editor = null;
+  if (esAdmin) {
+    const filas = h('div', { class: 'pr-fer-filas' });
+    const agregar = (f = { fecha: '', nombre: '' }) => {
+      const fi = h('div', { class: 'pr-fer-fila' }, h('input', { type: 'date', value: f.fecha, 'aria-label': 'Fecha', min: `${anio}-01-01`, max: `${anio}-12-31` }), h('input', { value: f.nombre, 'aria-label': 'Nombre del feriado', placeholder: 'Nombre del feriado' }),
+        h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => fi.remove() }, 'Quitar'));
+      filas.append(fi);
+    };
+    delAnio.forEach(agregar);
+    const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar feriados');
+    editor = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, `Feriados de ${anio}`),
+      h('p', { class: 'hint' }, 'Vienen del calendario oficial del Ministerio de Trabajo, ya con los traslados a lunes. Puedes agregar o quitar días. Si un feriado no se trabaja, las visitas de ese día pasan al siguiente día de trabajo; se aplica al guardar o importar cada plan.'),
+      filas, h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => agregar() }, 'Agregar feriado'), b));
+    editor.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nuevos = [...filas.children].map((x) => ({ fecha: x.children[0].value, nombre: x.children[1].value.trim() })).filter((x) => x.fecha || x.nombre);
+      const otros = feriados.filter((f) => !f.fecha.startsWith(anio));
+      if (await enviar(editor, b, () => api('POST', '/api/planes-ruta/feriados', { items: [...otros, ...nuevos] }))) router();
+    });
+  }
+  const fer = S('feriados', 'Feriados', editor ?? tabla([{ t: 'Fecha', v: (f) => `${DIAS_SEM[diaPR(f.fecha).getDay()]} ${fecha(f.fecha)}` }, { t: 'Feriado', v: (f) => f.nombre }], delAnio, [`Sin feriados registrados en ${anio}`, '']));
+  return vistaS('planRuta', ['reps', 'posicion', 'feriados'], 'Plan de ruta', 'La ruta del mes de cada representante: mañana y tarde de cada día, feriados y lo que cuesta.', filtro, reps, reportes, fer);
+};
+
+V.planRep = async () => {
+  const rep = param('rep'); const mes = mesDe(); const esAdmin = yo.role === 'administrador';
+  const volver = h('a', { class: 'btn-enlace pr-volver', href: `#planRuta?mes=${mes}` }, 'Volver a los representantes');
+  const { items } = await api('GET', `/api/planes-ruta?mes=${mes}`);
+  const x = items.find((i) => i.representanteId === rep);
+  if (!x) return vista('Plan de ruta', null, volver, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No encontramos a este representante'), 'Puede que ya no esté activo.'));
+  const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'planRep', () => `rep=${rep}`, { futuro: true }));
+  if (!x.plan) {
+    return vista(`Plan de ruta: ${x.nombre}`, null, volver, filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Sin plan para ${mesLargo(mes)}`),
+      esAdmin ? 'Importa el Excel de su ruta: el sistema arma las semanas, las tandas y los costos.' : 'El administrador aún no crea este plan.',
+      esAdmin ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => importarPlan({ id: rep, nombre: x.nombre }, mes, () => router()) }, 'Importar archivo')) : null));
+  }
+  const [{ item: plan }, div] = await Promise.all([api('GET', `/api/planes-ruta/${x.plan.id}`), esAdmin ? division() : null]);
+  return vista(`Plan de ruta: ${x.nombre}`, null, volver, filtro, ...detallePlan(plan, { editable: esAdmin, div }));
+};
+
+V.miRuta = async () => {
+  const mes = mesDe();
+  const { item } = await api('GET', `/api/planes-ruta/mio?mes=${mes}`);
+  const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'miRuta', null, { futuro: true }));
+  if (!item) return vista('Mi ruta', 'Tu plan del mes: dónde trabajas cada mañana y cada tarde.', filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Tu ruta de ${mesLargo(mes)} aún no está aprobada`), 'Te llegará un aviso cuando el administrador la apruebe.'));
+  return vista('Mi ruta', 'Tu plan del mes: dónde trabajas cada mañana y cada tarde.', filtro, ...detallePlan(item));
+};
+
+/** Mi cuenta: foto de perfil (sale en la ficha de ruta). */
+async function tarjetaFoto() {
+  const { foto } = await api('GET', '/api/cuenta/foto').catch(() => ({ foto: null }));
+  const marco = h('div', { class: 'pr-mi-foto' }, fotoPersona(foto, yo.fullName, 'grande'));
+  const inp = h('input', { type: 'file', id: 'mi-foto', accept: 'image/jpeg,image/png,image/webp', class: 'sr-only' });
+  const st = h('p', { class: 'hint', 'aria-live': 'polite' }, foto ? 'Esta foto sale en tu ficha de ruta.' : 'Aún no tienes foto. Sale en tu ficha de ruta.');
+  inp.addEventListener('change', async () => {
+    const file = inp.files[0]; if (!file) return;
+    if (!/^image\//.test(file.type)) { st.textContent = 'Elige una foto JPG, PNG o WEBP.'; return; }
+    st.textContent = 'Subiendo…';
+    try { accionPendiente = 'Guardar foto'; const r = await api('POST', '/api/cuenta/foto', { foto: await fotoPerfilChica(file) }); marco.replaceChildren(fotoPersona(r.foto, yo.fullName, 'grande')); st.textContent = 'Listo. Esta foto sale en tu ficha de ruta.'; }
+    catch (e) { st.textContent = e.message; }
+    finally { inp.value = ''; }
+  });
+  return h('section', { class: 'tarjeta pr-foto-tarjeta' }, h('h2', {}, 'Mi foto'), h('div', { class: 'pr-foto-fila' }, marco,
+    h('div', {}, st, h('label', { class: 'btn-sec btn-peq', for: 'mi-foto' }, foto ? 'Cambiar foto' : 'Subir foto'), inp)));
+}
+
 const MENU_APORTE = { anual: 'miAnual', mensual: 'miMensual', rango: 'miRango' };
 const MENU_APORTE_TXT = { anual: 'Mi aporte anual', mensual: 'Mi aporte mensual', rango: 'Mi aporte por rango' };
 function menuPara(u) {
@@ -6110,11 +6529,11 @@ function menuPara(u) {
   if (u.role === 'representante') {
     const s = [];
     if (u.position === 'Promotora') {
-      s.push([null, [['inicio', 'Inicio'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
+      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
       s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
-      s.push([null, [['inicio', 'Inicio'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
+      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Mi zona', [['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
@@ -6122,7 +6541,7 @@ function menuPara(u) {
   }
   if (!G) return [[null, [['inicio', 'Inicio']]]];
   return [
-    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
+    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
@@ -6131,7 +6550,7 @@ function menuPara(u) {
   ];
 }
 function pintarMenu(secciones, actual) {
-  const padre = { viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
+  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': id === padre ? 'page' : null, 'data-tip': label }, icono(id), h('span', { class: 'etq' }, label));
   const grupo = ([titulo, items]) => {
     const vis = items.filter(([, label]) => label);

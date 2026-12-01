@@ -30,6 +30,7 @@ import { createMedicos, pareceMedico } from './medicos.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
+import { createPlanRuta } from './plan-ruta.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createKpis } from './kpis.js';
@@ -252,6 +253,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/auth/options', () => ({ roles: SELF_REGISTERABLE.map((r) => ({ value: r, label: ROLE_LABELS[r] })), positions: POSITIONS }), { auth: false });
   ruta('POST', '/api/auth/register', async ({ body }) => {
     const user = await auth.register(body);
+    // Foto opcional (representantes): sale en su ficha de ruta. Si falla, la sube después en Mi cuenta.
+    if (body?.foto && user.role === 'representante') await planRuta.fotoRegistro(user.id, body.foto);
     const roles = ['administrador', 'gerencia', 'supervisor'].filter((r) => canApprove(r, user.role));
     if (user.status !== 'activo') {
       avisar(() => n.notificarRoles(roles, { tipo: 'solicitud', titulo: 'Nueva solicitud de cuenta', texto: `${user.fullName} pidió acceso como ${user.role}${user.position ? ` (${user.position})` : ''}.`, enlace: '#solicitudes' }));
@@ -261,7 +264,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     const message = user.status !== 'activo' ? 'Solicitud recibida. Te avisaremos cuando la gerencia la apruebe.'
       : user.role === 'dependiente' ? `Tu cuenta ya está activa y ligada a ${user.pharmacy}. Inicia sesión.` : 'Tu cuenta ya está activa: la gerencia te había pre-registrado. Inicia sesión.';
     return [201, { user, message }];
-  }, { auth: false });
+  }, { auth: false, limite: 2 * 1024 * 1024 }); // con foto de perfil reducida en el navegador
   // Público (registro de dependientes): división territorial y farmacias del catálogo, solo datos de la farmacia.
   ruta('GET', '/api/publico/division', () => { const d = t.division(); return { provincias: d.provincias, municipios: d.municipios }; }, { auth: false });
   // Público (registro de médicos): clínicas, hospitales y consultorios de las provincias y municipios elegidos.
@@ -462,6 +465,26 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha}${item.referencia ? ` (${item.referencia})` : ''} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }));
     return { item };
   });
+  // Plan de ruta mensual (tandas mañana y tarde, feriados, km y costos), foto de perfil
+  const cfgLeer = async (clave) => (await data.list('configuracion', { clave }))[0]?.valor ?? null;
+  const cfgGuardar = async (actor, clave, valor) => {
+    const [c] = await data.list('configuracion', { clave });
+    const out = c ? await data.update('configuracion', c.id, { valor, actualizadoPor: actor.id }) : await data.insert('configuracion', { clave, valor, actualizadoPor: actor.id });
+    await store.addAudit({ actorId: actor.id, action: 'config_actualizada', entity: 'configuracion', entityId: clave, before: c?.valor ?? null, after: valor });
+    return out;
+  };
+  const planRuta = createPlanRuta({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), mapas, config: cfgLeer, setConfig: cfgGuardar, now: now ?? (() => new Date()) });
+  ruta('GET', '/api/planes-ruta', async ({ me, q }) => ({ items: await planRuta.listar(me, q.get('mes')) }));
+  ruta('GET', '/api/planes-ruta/feriados', async ({ me }) => ({ items: await planRuta.feriados(me) }));
+  ruta('POST', '/api/planes-ruta/feriados', async ({ me, body }) => ({ items: await planRuta.guardarFeriados(me, body?.items) }));
+  ruta('GET', '/api/planes-ruta/mio', async ({ me, q }) => ({ item: await planRuta.mio(me, q.get('mes')) }));
+  ruta('POST', '/api/planes-ruta/importar', async ({ me, body }) => planRuta.importar(me, body ?? {}), { limite: 15 * 1024 * 1024 });
+  ruta('POST', '/api/planes-ruta', async ({ me, body }) => ({ item: await planRuta.guardar(me, body ?? {}) }));
+  ruta('GET', /^\/api\/planes-ruta\/([\w-]+)$/, async ({ me, p }) => ({ item: await planRuta.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/planes-ruta\/([\w-]+)\/aprobar$/, async ({ me, p }) => ({ item: await planRuta.aprobar(me, p[1]) }));
+  ruta('GET', '/api/cuenta/foto', async ({ me }) => ({ foto: (await planRuta.fotoDe(me.id))?.clave ?? null }));
+  ruta('POST', '/api/cuenta/foto', async ({ me, body }) => planRuta.subirFoto(me, body?.foto, body?.usuarioId || me.id), { limite: 8 * 1024 * 1024 });
+
   // Panel de finanzas: por pagar (médicos y farmacias), pendientes, pagos, tareas de hoy y trazabilidad
   const finanzas = createFinanzas({ data, store, aportes, reportes: reportesF, now: now ?? (() => new Date()) });
   ruta('GET', '/api/finanzas/panel', async ({ me }) => finanzas.panel(me));

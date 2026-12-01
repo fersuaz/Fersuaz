@@ -82,3 +82,21 @@ export function imprimirPdf(titulo, encabezados, filas, { subtitulo = '' } = {})
   marco.srcdoc = html;
   marco.onload = () => { const img = marco.contentDocument.querySelector('img'); const ir = () => { marco.contentWindow.focus(); marco.contentWindow.print(); setTimeout(() => marco.remove(), 60_000); }; if (img && !img.complete) { img.onload = ir; img.onerror = ir; } else ir(); };
 }
+
+/** Escapa texto para armar un documento imprimible. */
+export const escaparHtml = xml;
+/** Imprime un documento HTML completo (se guarda como PDF desde la ventana de impresión); espera a que carguen sus imágenes. */
+export function imprimirDocumento(html) {
+  const marco = document.createElement('iframe');
+  marco.setAttribute('aria-hidden', 'true'); marco.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  document.body.append(marco);
+  marco.srcdoc = html;
+  marco.onload = () => {
+    const imgs = [...marco.contentDocument.images].filter((i) => !i.complete);
+    let listo = false;
+    const ir = () => { if (listo) return; listo = true; marco.contentWindow.focus(); marco.contentWindow.print(); setTimeout(() => marco.remove(), 60_000); };
+    if (!imgs.length) return ir();
+    let n = imgs.length; imgs.forEach((i) => { const fin = () => { if (--n === 0) ir(); }; i.onload = fin; i.onerror = fin; });
+    setTimeout(ir, 4000);
+  };
+}

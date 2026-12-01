@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createApp } from '../src/server.js';
+import { MemoryStore } from '../src/store.js';
+import { MemoryData } from '../src/data.js';
+import { MemoryFiles } from '../src/files.js';
+import { hashPassword } from '../src/security.js';
+import { leerPlanRuta, moverAMes, aplicarFeriados, costearPlan, FERIADOS_OFICIALES } from '../src/plan-ruta.js';
+
+// Ejemplo con el formato del Excel de rutas (dos semanas).
+const FILAS = [
+  ['LABORATORIO FERSUAZ SRL'], ['EL SUR - OCTUBRE'], ['RUTA / ITINERARIO DE TRABAJO'], ['DIA', 'RUTA/ITINERARIO', 'DESPLIEGUE', 'RESULTADOS'],
+  ['SEMANA 1 (INICIO DE CICLO)', '', '', 'RESULTADOS ESPERADOS'],
+  ['LUNES', 'SUR CORTO- SAN CRISTOBAL/ PALENQUE'], ['29'], ['MARTES', 'SAN CRISTOBAL/ PALENQUE'], ['30'], ['MIERCOLES', 'BANI/ BOCA CANASTA'], ['1'],
+  ['JUEVES', 'SAN JOSE DE OCOA/ BANI'], ['2'], ['VIERNES', 'NIZAO/ BANI'], ['3'],
+  ['', 'SEMANA 2', '', 'RESULTADOS ESPERADOS'],
+  ['LUNES', 'BARAHONA'], ['6'], ['MARTES', 'NEIBA/BARAHONA'], ['7'], ['MIERCOLES', 'SAN JUAN/ LAS MATAS DE FARFAN'], ['8'], ['JUEVES', 'SAN CRISTOBAL'], ['9'], ['VIERNES', 'SAN CRISTOBAL'], ['10'],
+];
+
+test('leer el Excel de rutas: zona, mes, año por los días de la semana, tandas y sectores', () => {
+  const r = leerPlanRuta(FILAS, {});
+  assert.deepEqual([r.zona, r.mes, r.anioDetectado, r.dias.length], ['El Sur', '2025-10', 2025, 10]);
+  const [l1] = r.dias;
+  assert.deepEqual([l1.fecha, l1.semana, l1.am.municipio, l1.am.nota, l1.pm.texto, l1.pm.municipio], ['2025-09-29', 1, 'San Cristóbal', 'Sur Corto', 'Palenque', null]);
+  const ba = r.dias.find((d) => d.fecha === '2025-10-06');
+  assert.deepEqual([ba.am.municipio, ba.pm.municipio, ba.am.provincia], ['Santa Cruz de Barahona', 'Santa Cruz de Barahona', 'Barahona'], 'una sola ruta = todo el día');
+  assert.equal(r.dias.find((d) => d.fecha === '2025-10-08').pm.municipio, 'Las Matas de Farfán');
+  assert.equal(r.avisos.filter((a) => /Palenque/.test(a)).length, 1, 'un aviso por nombre, no por día');
+  // Un sector conocido (aprendido o del catálogo) se ubica solo
+  const r2 = leerPlanRuta(FILAS, { sectores: new Map([['palenque', { provincia: 'San Cristóbal', municipio: 'San Cristóbal' }]]) });
+  assert.deepEqual([r2.dias[0].pm.municipio, r2.dias[0].pm.lugar], ['San Cristóbal', 'Palenque']);
+  assert.throws(() => leerPlanRuta([['hola']], {}), /mes/);
+});
+
+test('usar la ruta para otro mes y feriados: la ruta del feriado pasa al siguiente día de trabajo', () => {
+  const r = leerPlanRuta(FILAS, {});
+  const nov = moverAMes(r.dias, '2026-11');
+  // Noviembre 2026 empieza en domingo: la semana 1 es del lunes 2 al viernes 6; la semana 2 empieza el lunes 9
+  assert.deepEqual(nov.slice(0, 5).map((d) => d.fecha), ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06']);
+  assert.deepEqual(moverAMes(r.dias, '2026-10').slice(0, 2).map((d) => d.fecha), ['2026-09-28', '2026-09-29'], 'octubre 2026 empieza en jueves: la semana 1 trae lunes y martes de septiembre');
+  const lunes9 = nov.find((d) => d.fecha === '2026-11-09');
+  assert.ok(lunes9, 'semana 2, lunes 9');
+  const f = aplicarFeriados(nov, FERIADOS_OFICIALES);
+  const d9 = f.dias.find((d) => d.fecha === '2026-11-09'); const d10 = f.dias.find((d) => d.fecha === '2026-11-10');
+  assert.deepEqual([d9.feriado, d9.seTrabaja], ['Día de la Constitución', false]);
+  assert.deepEqual([d10.movidoDe, d10.movidas.map((t) => t.municipio)], [['2026-11-09'], ['Santa Cruz de Barahona', 'Santa Cruz de Barahona']]);
+  // Si el administrador decide trabajar el feriado, no se mueve nada
+  const g = aplicarFeriados(nov.map((d) => (d.fecha === '2026-11-09' ? { ...d, trabajaFeriado: true } : d)), FERIADOS_OFICIALES);
+  assert.deepEqual([g.dias.find((d) => d.fecha === '2026-11-09').seTrabaja, g.dias.find((d) => d.fecha === '2026-11-10').movidas.length], [true, 0]);
+});
+
+test('costos del plan: combustible, comida, hotel y reparto por provincia y municipio', () => {
+  const t = (municipio, provincia) => ({ municipio, provincia });
+  const dias = [
+    { fecha: '2026-11-02', seTrabaja: true, am: t('San Cristóbal', 'San Cristóbal'), pm: t('Baní', 'Peravia'), km: 100 },
+    { fecha: '2026-11-03', seTrabaja: true, am: t('Santa Cruz de Barahona', 'Barahona'), pm: t('Santa Cruz de Barahona', 'Barahona'), km: 200, duermeFuera: true },
+    { fecha: '2026-11-04', seTrabaja: false, feriado: 'Ejemplo', am: t('Neiba', 'Bahoruco'), pm: t('Neiba', 'Bahoruco') },
+  ];
+  const base = { rendimiento: 40, precioDe: () => 300, comidaDentro: 500, comidaFuera: 700, esDentro: (p) => p !== 'Barahona', hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo' }) };
+  const c = costearPlan(dias, base);
+  // 100 km / 40 = 2.5 gal × 300 = 750; 200 km = 1,500
+  assert.deepEqual(c.dias.map((d) => d.costo?.total ?? null), [750 + 500, 1500 + 700 + 2500, null]);
+  assert.deepEqual(c.totales, { km: 300, combustible: 2250, comida: 1200, hotel: 2500, noches: 1, diasTrabajo: 2, feriados: 1, total: 5950 });
+  const bar = c.porProvincia.find((p) => p.nombre === 'Barahona');
+  assert.deepEqual([bar.total, bar.noches, bar.dias], [4700, 1, 1]);
+  assert.equal(c.porMunicipio.find((m) => m.nombre === 'Baní').combustible, 375, 'la mitad del día');
+  const sinHotel = costearPlan(dias, { ...base, hotelDe: () => null });
+  assert.ok(sinHotel.avisos.some((a) => /no hay hotel/.test(a)));
+});
+
+test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; foto', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-11-20T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const adm = await mk('adm', 'administrador'); const ger = await mk('ger', 'gerencia'); const rep = await mk('rep', 'representante', { position: 'visitador' });
+    await data.insert('perfiles', { representanteId: rep.u.id, residencia: { provincia: 'San Cristóbal', municipio: 'San Cristóbal' }, vehiculo: { propiedad: 'empresa', combustible: 'gasolina_premium', rendimiento: 40 }, tarifaAlimentacion: 500 });
+    await data.insert('precios', { combustible: 'gasolina_premium', precioGalon: 300, vigenteDesde: '2026-01-01' });
+    const archivo = { nombre: 'ruta.csv', base64: Buffer.from(FILAS.map((f) => f.join(',')).join('\n')).toString('base64') };
+    assert.equal((await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, ger.t)).status, 403, 'solo el administrador');
+    const vp = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11' }, adm.t);
+    assert.equal(vp.status, 200, JSON.stringify(vp.body));
+    assert.deepEqual([vp.body.vistaPrevia, vp.body.archivo.mes, vp.body.plan.mes, vp.body.plan.zona], [true, '2025-10', '2026-11', 'El Sur']);
+    assert.equal((await call('GET', '/api/planes-ruta?mes=2026-11', null, adm.t)).body.items[0].plan, null, 'la vista previa no guarda');
+    const g = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11', guardar: true }, adm.t);
+    const plan = g.body.plan;
+    assert.equal(plan.estado, 'borrador');
+    // El administrador ubica "Palenque" y escribe km (sin mapa conectado)
+    const dias = plan.dias.map((d) => ({ ...d, km: 80, pm: d.pm?.texto === 'Palenque' ? { ...d.pm, provincia: 'San Cristóbal', municipio: 'San Cristóbal' } : d.pm }));
+    const gu = await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias, horario: { am: { desde: '07:30', hasta: '12:00' } } }, adm.t);
+    assert.equal(gu.status, 200, JSON.stringify(gu.body));
+    assert.equal(gu.body.item.horario.am.desde, '07:30');
+    assert.ok(gu.body.item.costos.totales.combustible > 0 && gu.body.item.costos.totales.comida > 0);
+    assert.ok(gu.body.item.dias.some((d) => d.feriado === 'Día de la Constitución' && d.seTrabaja === false));
+    // Aprendió dónde queda Palenque: el próximo archivo ya lo ubica
+    const vp2 = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, adm.t);
+    assert.equal(vp2.body.plan.dias[0].pm.municipio, 'San Cristóbal');
+    assert.equal((await call('GET', '/api/planes-ruta/mio?mes=2026-11', null, rep.t)).body.item, null, 'en borrador el representante no lo ve');
+    assert.equal((await call('POST', `/api/planes-ruta/${plan.id}/aprobar`, {}, adm.t)).body.item.estado, 'aprobado');
+    const mio = (await call('GET', '/api/planes-ruta/mio?mes=2026-11', null, rep.t)).body.item;
+    assert.equal(mio.representante.nombre, 'rep Ejemplo');
+    const lista = (await call('GET', '/api/planes-ruta?mes=2026-11', null, ger.t)).body.items;
+    assert.deepEqual([lista[0].plan.estado, lista[0].posicion], ['aprobado', 'visitador']);
+    // Foto de perfil
+    const png = { tipo: 'image/png', nombre: 'yo.png', base64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]).toString('base64') };
+    assert.ok((await call('POST', '/api/cuenta/foto', { foto: png }, rep.t)).body.foto);
+    assert.ok((await call('GET', '/api/planes-ruta?mes=2026-11', null, adm.t)).body.items[0].foto);
+    assert.equal((await call('POST', '/api/cuenta/foto', { foto: png, usuarioId: adm.u.id }, rep.t)).status, 403);
+    // Feriados editables solo por el administrador
+    assert.equal((await call('POST', '/api/planes-ruta/feriados', { items: [{ fecha: '2026-12-26', nombre: 'Ejemplo' }] }, ger.t)).status, 403);
+  } finally { server.close(); }
+});
