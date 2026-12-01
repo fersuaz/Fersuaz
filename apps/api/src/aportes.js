@@ -118,6 +118,55 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return fila;
   }
 
+  /**
+   * Cambiar a un médico de modalidad (por ejemplo, de mensual a anual). La de origen queda cerrada con el motivo y
+   * conserva su historial: lo que ya estaba listo para pagar se puede pagar. La de destino empieza en `fechaInicio`,
+   * con los medicamentos que existan en sus categorías. Si el médico ya estuvo en esa modalidad y estaba cerrada,
+   * se reabre (su historial sigue); si está activa, no se cambia.
+   */
+  async function cambiarModalidad(actor, id, input = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia cambian la modalidad de un médico.');
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    const destino = tipoValido(input.tipo);
+    if (destino === p.tipo) invalido({ tipo: 'Elige una modalidad distinta a la actual.' });
+    const motivo = String(input.motivo ?? '').trim();
+    const e = {};
+    if (motivo.length < 5) e.motivo = 'Explica el motivo del cambio (mínimo 5 letras).';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.fechaInicio ?? ''))) e.fechaInicio = 'Elige desde cuándo empieza en la nueva modalidad.';
+    const ultimo = (await data.list('aportePeriodos', { participacionId: p.id })).map((x) => x.mes).sort().at(-1);
+    if (!e.fechaInicio && ultimo && String(input.fechaInicio).slice(0, 7) <= ultimo) e.fechaInicio = `Debe empezar después del último mes cerrado de la modalidad actual (${nombreMes(ultimo)}).`;
+    if (Object.keys(e).length) invalido(e);
+    const cfg = await vigente(destino);
+    if (!cfg) throw new HttpError(409, `Primero configura el ${NOMBRE[destino].toLowerCase()}.`);
+    const existente = (await data.list('aporteParticipaciones', { medicoId: p.medicoId, tipo: destino }))[0];
+    let nueva;
+    if (existente && existente.estadoManual !== 'cerrado') throw new HttpError(409, `El médico ya está activo en el ${NOMBRE[destino].toLowerCase()}.`);
+    // Medicamentos: se pasan los que tengan su categoría en la modalidad de destino (el rango no usa categorías).
+    const cats = new Set((cfg.config.categorias ?? []).map((c) => c.id));
+    const meds = destino === 'rango' ? [] : (p.medicamentos ?? []).filter((m) => cats.has(m.categoria)).map(({ medicamentoId, categoria, mesesMinimos }) => ({ medicamentoId, categoria, ...(mesesMinimos ? { mesesMinimos } : {}) }));
+    if (existente) {
+      const ultimoDest = (await data.list('aportePeriodos', { participacionId: existente.id })).map((x) => x.mes).sort().at(-1);
+      if (ultimoDest && String(input.fechaInicio).slice(0, 7) <= ultimoDest) invalido({ fechaInicio: `En esa modalidad ya hay meses cerrados hasta ${nombreMes(ultimoDest)}: elige una fecha posterior.` });
+      // Los meses en que estuvo en otra modalidad quedan cerrados en cero ("no participaba"), para no evaluarlos dos veces.
+      const desde = ultimoDest ? sumarMeses(ultimoDest, 1) : mesInicial(existente);
+      for (let m = desde; m && m < String(input.fechaInicio).slice(0, 7); m = sumarMeses(m, 1)) {
+        try { await data.insert('aportePeriodos', { participacionId: existente.id, tipo: destino, mes: m, configId: null, entrada: { fueraDeModalidad: true }, resultado: { fueraDeModalidad: true, meds: [], recetas: 0 }, generado: 0, pagable: 0, diferido: 0, logrado: false, ciclo: destino === 'anual' ? cicloDe(m, mesInicial(existente), existente.metaMeses ?? cfg.config.metaMeses ?? 12) || 1 : null, fuente: 'cierre', cerradoPor: actor.id }); }
+        catch (err) { if (err?.code !== '23505') throw err; }
+      }
+      nueva = await data.update('aporteParticipaciones', existente.id, { estadoManual: null, motivo: `Volvió desde el ${NOMBRE[p.tipo].toLowerCase()}: ${motivo}`, actualizadoPor: actor.id,
+        ...(destino === 'mensual' && input.montoMensual ? { montoMensual: Number(String(input.montoMensual).replace(/,/g, '')) } : {}) });
+    } else {
+      nueva = await guardarParticipacion(actor, { tipo: destino, medicoId: p.medicoId, fechaAceptacion: p.fechaAceptacion ?? input.fechaInicio, fechaInicio: input.fechaInicio,
+        montoMensual: input.montoMensual, metaMeses: input.metaMeses, medicamentos: meds });
+      nueva = await data.update('aporteParticipaciones', nueva.id, { motivo: `Cambió desde el ${NOMBRE[p.tipo].toLowerCase()}: ${motivo}` });
+    }
+    await data.update('aporteParticipaciones', p.id, { estadoManual: 'cerrado', motivo: `Cambió al ${NOMBRE[destino].toLowerCase()} desde el ${input.fechaInicio}: ${motivo}`, actualizadoPor: actor.id });
+    await audit({ actorId: actor.id, action: 'aporte_cambio_modalidad', entity: 'aporte_participacion', entityId: p.id, before: { tipo: p.tipo, participacionId: p.id }, after: { tipo: destino, participacionId: nueva.id, fechaInicio: input.fechaInicio, motivo } });
+    try { const u = await usuarioDelMedico(p); if (u && notificar) await notificar(u, { tipo: 'aporte', titulo: 'Cambio de modalidad de tu aporte', texto: `Desde el ${input.fechaInicio} participas en el ${NOMBRE[destino].toLowerCase()} (antes: ${NOMBRE[p.tipo].toLowerCase()}). Lo que ya ganaste en la modalidad anterior se conserva.`, enlace: `#miAporte?id=${nueva.id}` }); } catch (err) { console.error('Aviso de cambio:', err.message); }
+    return { origen: p.id, item: nueva };
+  }
+
   // ------------------------------------------------------------ actividad del médico (recetas aprobadas)
   async function recetasDe(medicoId, mes) {
     return (await data.list('recetas', { medicoId })).filter((r) => recetaAprobada(r) && String(r.fecha).startsWith(mes));
@@ -316,7 +365,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     permitir(activo(actor) && PAGAR.includes(actor.role), 'Solo la administración, la gerencia o finanzas registran pagos de aportes.');
     const p = await data.get('aporteParticipaciones', String(id));
     if (!p) throw new HttpError(404, 'Esa participación no existe.');
-    if (p.estadoManual) throw new HttpError(409, `El aporte está ${p.estadoManual}: no se paga.`);
+    // Suspendido: no se paga. Cerrado (por ejemplo, cambió de modalidad): se paga lo que ya estaba listo.
+    if (p.estadoManual === 'suspendido') throw new HttpError(409, 'El aporte está suspendido: no se paga.');
     const cfgs = await cfgsTodas();
     const periodos = await data.list('aportePeriodos', { participacionId: p.id });
     const pagos = await data.list('aportePagos', { participacionId: p.id });
@@ -519,5 +569,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     } finally { importando = false; }
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje };
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje };
 }

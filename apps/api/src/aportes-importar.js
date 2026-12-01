@@ -145,7 +145,11 @@ export function recortarFuente(estado) {
   const st = estado?.settings ?? {};
   const settings = { fz51ContributionCategories: st.fz51ContributionCategories ?? null, fz60CategoryMinMonths: st.fz60CategoryMinMonths ?? null };
   const recipeRanges = (Array.isArray(estado?.recipeRanges) ? estado.recipeRanges : []).filter((r) => r && typeof r === 'object').map((r) => ({ min: r.min, max: r.max, amount: r.amount }));
-  return { doctorProfiles: perfiles, maPayments: pagos, settings, recipeRanges };
+  // Listas base del portal anterior (en su código: ECONOMIC_PROFILES y TABLE_PROFILES): médicos de mensual y rango
+  // que pueden no estar en doctorProfiles. Solo los campos del aporte.
+  const fila = (r) => (r && typeof r === 'object' ? { nombre: r.nombre, tipoAporte: r.tipoAporte, especialidad: r.especialidad, centro: r.centro, zona: r.zona, estado: r.estado, fechaAceptacion: r.fechaAceptacion, fechaInicio: r.fechaInicio, fechaActivacion: r.fechaActivacion, montoPagar: r.montoPagar, medicamentos: Array.isArray(r.medicamentos) ? r.medicamentos.map(med).filter(Boolean) : [] } : null);
+  const base = { economicos: (Array.isArray(estado?.base?.economicos) ? estado.base.economicos : []).map(fila).filter(Boolean), tabla: (Array.isArray(estado?.base?.tabla) ? estado.base.tabla : []).map(fila).filter(Boolean) };
+  return { doctorProfiles: perfiles, maPayments: pagos, settings, recipeRanges, base };
 }
 
 /** Meses de un aporte, del primero (inicio o aceptación) al último registrado, antes del mes en curso. Los huecos quedan en cero. */
@@ -186,12 +190,41 @@ function periodosDe(tipo, snap, base, hastaMes, emparejar, avisos, nombre) {
 }
 
 /**
+ * Suma a los perfiles las filas base del portal anterior (mensual y rango) que no estén ya: como hacía su tablero,
+ * la fila base define que el médico está en esa modalidad; si el perfil ya tiene esa modalidad, manda el perfil.
+ */
+export function fusionarBase(perfiles = [], base = {}) {
+  const out = perfiles.map((p) => ({ ...p }));
+  const porNombre = new Map(out.map((p, i) => [norm(p.nombre), i]));
+  let agregados = 0;
+  for (const [lista, tipoViejo] of [[base.economicos ?? [], 'Aporte Económico'], [base.tabla ?? [], 'Aporte por Tabla']]) {
+    for (const r of lista) {
+      const k = norm(r.nombre); if (!k) continue;
+      const snap = { tipoAporte: tipoViejo, fechaAceptacion: r.fechaAceptacion, fechaInicio: r.fechaInicio, fechaActivacion: r.fechaActivacion, estado: r.estado,
+        montoMensual: tipoViejo === 'Aporte Económico' ? r.montoPagar : undefined, medicamentos: r.medicamentos ?? [], monthlyRecords: {}, deBase: true };
+      if (!porNombre.has(k)) {
+        out.push({ nombre: r.nombre, especialidad: r.especialidad, centro: r.centro, zona: r.zona, estado: r.estado, tipoAporte: tipoViejo, aportesPorTipo: { [tipoViejo]: snap } });
+        porNombre.set(k, out.length - 1); agregados++; continue;
+      }
+      const p = out[porNombre.get(k)];
+      const actuales = modalidades(p);
+      if (actuales[tipoViejo] || Object.keys(actuales).some((t) => TIPOS_VIEJOS[t] === TIPOS_VIEJOS[tipoViejo])) continue;
+      p.aportesPorTipo = { ...actuales, [tipoViejo]: snap }; agregados++;
+      for (const c of ['especialidad', 'centro', 'zona']) if (!p[c] && r[c]) p[c] = r[c];
+    }
+  }
+  return { perfiles: out, agregados };
+}
+
+/**
  * Plan de importación.
  * fuente: { doctorProfiles, maPayments } (ya recortado). medicos y medicamentos: los del portal nuevo.
  * hastaMes: mes en curso (YYYY-MM); se importan solo los meses anteriores.
  */
 export function planImportacion({ fuente, medicos = [], medicamentos = [], hastaMes, mapeo = {} }) {
   const avisos = []; const emparejar = emparejadorMedicamentos(medicamentos, mapeo);
+  const fb = fusionarBase(fuente.doctorProfiles ?? [], fuente.base ?? {});
+  fuente = { ...fuente, doctorProfiles: fb.perfiles };
   const porNombre = new Map();
   for (const m of medicos) { const k = norm(m.nombre); if (!k) continue; porNombre.set(k, porNombre.has(k) ? null : m); }
   const items = []; const vistos = new Set(); const medsSinEmparejar = new Map(); const vistosMeds = new Map();
@@ -217,14 +250,17 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
       for (const m of actuales) {
         anotar(m.nombre); const c = emparejar(m.nombre); const cat = String(m.categoria ?? '').toUpperCase();
         if (!c) { const k = norm(m.nombre); medsSinEmparejar.set(k, { nombre: String(m.nombre).trim(), veces: (medsSinEmparejar.get(k)?.veces ?? 0) + 1 }); continue; }
-        if (!CATEGORIA.test(cat)) { avisos.push(`${nombre} (${tipo}): ${m.nombre} sin categoría válida; no se agregó a la participación.`); continue; }
+        // Mensual: el portal anterior no guardaba la categoría del medicamento en esta modalidad; se pone C1 (elegible) para revisar.
+        const catFinal = CATEGORIA.test(cat) ? cat : tipo === 'mensual' ? 'C1' : null;
+        if (!catFinal) { avisos.push(`${nombre} (${tipo}): ${m.nombre} sin categoría válida; no se agregó a la participación.`); continue; }
+        if (!CATEGORIA.test(cat)) avisos.push(`${nombre} (mensual): ${m.nombre} sin categoría en el portal anterior; se puso en C1. Revísala.`);
         if (meds.some((x) => x.medicamentoId === c.id)) continue;
-        meds.push({ medicamentoId: c.id, medicamento: c.nombre, categoria: cat, ...(num(m.minMonths) > 0 ? { mesesMinimos: Math.round(num(m.minMonths)) } : {}) });
+        meds.push({ medicamentoId: c.id, medicamento: c.nombre, categoria: catFinal, ...(num(m.minMonths) > 0 ? { mesesMinimos: Math.round(num(m.minMonths)) } : {}) });
       }
       for (const p of periodos) for (const m of p.resultado.meds ?? []) anotar(m.medicamentoViejo ?? m.medicamento);
       for (const p of periodos) for (const m of p.resultado.meds ?? []) if (String(m.medicamentoId).startsWith('hist:')) { const k = m.medicamentoId.slice(5); if (!medsSinEmparejar.has(k)) medsSinEmparejar.set(k, { nombre: m.medicamento, veces: 0 }); }
       if (!fechaAceptacion) avisos.push(`${nombre} (${tipo}): sin fecha de aceptación en el portal anterior. Se importa el historial; ponle la fecha para que siga evaluándose.`);
-      if (!periodos.length && !meds.length && !fechaAceptacion) continue;
+      if (!snap.deBase && !periodos.length && !meds.length && !fechaAceptacion) continue;
       const meta = tipo === 'anual' ? Math.round(primero(snap.mesesCumplimientoMeta) ?? 0) || null : null;
       const montoMensual = tipo === 'mensual' ? primero(snap.montoMensual) : null;
       if (tipo === 'mensual' && !(montoMensual > 0)) avisos.push(`${nombre} (mensual): sin monto mensual en el portal anterior; ponlo antes del próximo cierre.`);
@@ -255,7 +291,7 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
       medicos: items.length, nuevos: items.filter((x) => x.nuevo).length, existentes: items.filter((x) => !x.nuevo).length,
       aportes: { anual: aps.filter((a) => a.tipo === 'anual').length, mensual: aps.filter((a) => a.tipo === 'mensual').length, rango: aps.filter((a) => a.tipo === 'rango').length },
       meses: aps.reduce((s, a) => s + a.periodos.length, 0), generado: r2(aps.reduce((s, a) => s + a.periodos.reduce((t, p) => t + p.generado, 0), 0)),
-      pagos: pagos.length, pagado: r2(pagos.reduce((s, p) => s + p.monto, 0)),
+      pagos: pagos.length, pagado: r2(pagos.reduce((s, p) => s + p.monto, 0)), deBase: fb.agregados,
     },
   };
 }
