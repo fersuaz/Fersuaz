@@ -1495,3 +1495,50 @@ input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color:
 .pm-lado .mp-tarjeta { padding: 1.3rem 1.4rem; }
 .pm-lado .mp-tarjeta h2 { margin: 0 0 .9rem; font-size: 1.1rem; }
 @media (max-width: 560px) { .pm-lado .mp-tarjeta { padding: 1rem; } }
+/* Finanzas */
+.fz-cuerpo { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 1rem; margin-top: 1rem; align-items: start; }
+.fz-cuerpo .tarjeta, .fz-act, .fz-bloque, .fz-dia { margin: 0; padding: 1.25rem 1.35rem; }
+.fz-act, .fz-bloque, .fz-dia { margin-top: 1rem; }
+.fz-cuerpo h2, .fz-act h2, .fz-bloque h2, .fz-dia h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+.fz-dia h2::first-letter { text-transform: uppercase; }
+.fz-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.fz-cab a { font-weight: 600; }
+.fz-avance { display: grid; gap: .75rem; justify-items: start; }
+.fz-anillo { --p: 0; width: 9.5rem; aspect-ratio: 1; border-radius: 50%; justify-self: center; display: grid; place-content: center; text-align: center;
+  background: radial-gradient(closest-side, #fff 78%, transparent 79%), conic-gradient(#003463 calc(var(--p) * 1%), #E9F0F6 0); }
+.fz-anillo strong { font: 600 1.9rem/1 Poppins, sans-serif; color: #003463; }
+.fz-anillo span { color: #52677A; font-size: .9rem; }
+.fz-avance .hint { margin: 0; justify-self: stretch; text-align: center; }
+.fz-barra-fila { justify-self: stretch; display: grid; gap: .3rem; }
+.fz-barra-cab { display: flex; justify-content: space-between; gap: .5rem; font-size: .92rem; }
+.fz-barra { height: .6rem; background: #E9F0F6; border-radius: 99px; overflow: hidden; }
+.fz-barra span { display: block; height: 100%; border-radius: 99px; }
+.fz-med { background: #003463; } .fz-far { background: #3085AC; }
+.fz-tareas { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
+.fz-tarea { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .5rem 1rem; padding: .75rem .9rem; border: 1px solid #E9F0F6; border-radius: 14px; background: #fff; }
+.fz-tarea.fz-alta { border-color: #F0C4B8; background: #FFF8F6; }
+.fz-tarea-ico { width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; }
+.fz-pagar { background: #E9F0F6; color: #003463; } .fz-cuenta { background: #FBEDE9; color: #8A2F1C; } .fz-proximo { background: #F5F8FB; color: #52677A; }
+.fz-tarea-txt { display: grid; gap: .1rem; min-width: 0; }
+.fz-tarea-txt strong { font-weight: 600; overflow-wrap: anywhere; }
+.fz-tarea-txt span { color: #52677A; font-size: .88rem; }
+.fz-tarea-monto { font-variant-numeric: tabular-nums; color: #003463; white-space: nowrap; }
+.fz-vacio { color: #52677A; margin: 0; }
+.fz-hecho { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; background: #003463; color: #fff; border-radius: 16px; padding: 1rem 1.25rem; }
+.fz-hecho span { color: #C9E1EE; }
+.fz-linea { list-style: none; margin: 0; padding: 0 0 0 1rem; border-left: 2px solid #E9F0F6; display: grid; gap: .8rem; }
+.fz-linea li { position: relative; display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .1rem .9rem; }
+.fz-linea li::before { content: ""; position: absolute; left: calc(-1rem - 6px); top: .45rem; width: 10px; height: 10px; border-radius: 50%; background: #3085AC; }
+.fz-linea time { color: #52677A; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.fz-linea span { font-weight: 600; }
+.fz-linea small { grid-column: 2; color: #52677A; overflow-wrap: anywhere; }
+.fz-chip-med { background: #E9F0F6; color: #003463; } .fz-chip-far { background: #E3F0F6; color: #1D5F7E; }
+.fz-dias { display: grid; }
+@media (max-width: 900px) { .fz-cuerpo { grid-template-columns: 1fr; } }
+@media (max-width: 600px) {
+  .fz-tarea { grid-template-columns: auto minmax(0, 1fr); }
+  .fz-tarea-monto { grid-column: 2; } .fz-tarea .btn, .fz-tarea .btn-sec { grid-column: 1 / -1; width: 100%; }
+  .fz-linea li { grid-template-columns: 1fr; } .fz-linea small { grid-column: 1; }
+  .fz-cuerpo .tarjeta, .fz-act, .fz-bloque, .fz-dia { padding: 1rem; }
+}
+.fz-tarea-txt .fz-concepto { color: #0F2A44; font-size: .95rem; }

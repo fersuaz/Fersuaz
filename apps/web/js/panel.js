@@ -5913,7 +5913,128 @@ async function inicioMedico(r) {
     h('dl', { class: 'rejilla' }, kpi('Por pagar', RD(tot.porPagar), null, { destacada: true }), kpi('Generado', RD(tot.generado)), kpi('Pagado', RD(tot.pagado))),
     h('div', { class: 'ap-mios' }, ...tarjetas));
 }
+// ---------------------------------------------------------------- finanzas
+// Solo pagos: aportes a médicos y reportes a farmacias. Lo que toca hoy, lo que está por pagar, lo que viene,
+// el historial y la trazabilidad de cada acción.
+const FIN_ACCION = {
+  aporte_pagado: 'Registró el pago de un aporte', reporte_farmacia_pagado: 'Registró el pago de un reporte de farmacia',
+  cuenta_banco_medico_registrada: 'Registró la cuenta de banco de un médico', cuenta_banco_medico_actualizada: 'Cambió la cuenta de banco de un médico',
+  cuenta_banco_farmacia_registrada: 'Registró la cuenta de banco de una farmacia', cuenta_banco_farmacia_actualizada: 'Cambió la cuenta de banco de una farmacia',
+  reporte_farmacia_aprobado: 'Aprobó un reporte de farmacia', reporte_farmacia_rechazado: 'Rechazó un reporte de farmacia', finanzas_cuenta_vista: 'Abrió la cuenta de banco para pagar',
+  login: 'Entró al sistema', logout: 'Salió del sistema',
+};
+const accionFin = (a) => FIN_ACCION[a.action] ?? a.action.replace(/_/g, ' ');
+const detalleAccion = (a) => {
+  const x = a.after ?? {};
+  const partes = [x.neto != null ? `Neto ${RD(x.neto)}` : x.monto != null ? RD(x.monto) : null, x.clave ? `Período ${x.clave}` : null, x.referencia ? `Ref. ${x.referencia}` : null, x.cuenta ? `Cuenta ${x.cuenta}` : null, x.numero ? `Cuenta ${x.numero}` : null, x.motivo ? x.motivo : null];
+  return partes.filter(Boolean).join(' · ');
+};
+const horaRD = (iso) => new Date(iso).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const chipTipoPago = (f) => h('span', { class: `chip ${f.tipo === 'medico' ? 'fz-chip-med' : 'fz-chip-far'}` }, f.tipo === 'medico' ? `Médico · ${APORTE_NOMBRE[f.modalidad] ?? 'Aporte'}` : 'Farmacia · Reporte');
+/** Pagar una fila (médico o farmacia), con la cuenta a la vista y constancia de quién la abrió. */
+async function pagarFila(f) {
+  if (f.tipo === 'farmacia') { api('POST', '/api/finanzas/vista', { tipo: 'farmacia', id: f.farmaciaId }).catch(() => {}); return pagarReporte({ ...f.reporte }); }
+  if (!f.conCuenta) {
+    if (!(await confirmar('Falta la cuenta de banco', `${f.beneficiario} no tiene cuenta registrada. Regístrala para poder pagarle.`, { okTexto: 'Registrar la cuenta' }))) return false;
+    if (!(await editarBancoMedico(f.medicoId, f.beneficiario))) return false;
+  }
+  api('POST', '/api/finanzas/vista', { tipo: 'medico', id: f.medicoId }).catch(() => {});
+  return pagarAporte({ id: f.participacionId, medico: f.beneficiario, medicoId: f.medicoId, tipo: f.modalidad }, f.item);
+}
+const botonPagar = (f, texto = 'Pagar') => h('button', { class: f.conCuenta ? 'btn btn-peq' : 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await pagarFila(f)) router(); } }, f.conCuenta ? texto : 'Registrar cuenta y pagar');
+const filaTarea = (t) => h('li', { class: `fz-tarea ${t.prioridad === 'alta' ? 'fz-alta' : ''}` },
+  h('span', { class: `fz-tarea-ico fz-${t.clase}`, 'aria-hidden': 'true' }, t.clase === 'pagar' ? '$' : '!'),
+  h('div', { class: 'fz-tarea-txt' }, h('strong', {}, t.texto), h('span', { class: 'fz-concepto' }, t.fila.concepto), h('span', {}, [t.fila.detalle, t.fila.diasEsperando ? `Esperando ${t.fila.diasEsperando} día(s)` : 'Listo desde hoy'].filter(Boolean).join(' · '))),
+  h('strong', { class: 'fz-tarea-monto' }, RD(t.monto)),
+  botonPagar(t.fila));
+function inicioFinanzas(d) {
+  const t = d.totales;
+  const meta = t.pagadoMes + t.listo; const pct = meta ? Math.round((t.pagadoMes / meta) * 100) : 100;
+  const nombre = yo.fullName.split(/\s+/)[0];
+  const barra = (lbl, v, total, clase) => h('div', { class: 'fz-barra-fila' }, h('div', { class: 'fz-barra-cab' }, h('span', {}, lbl), h('strong', {}, RD(v))),
+    h('div', { class: 'fz-barra', role: 'img', 'aria-label': `${lbl}: ${RD(v)}` }, h('span', { class: clase, style: `width:${total ? Math.max(2, Math.round((v / total) * 100)) : 0}%` })));
+  return vista(`Hola, ${nombre}`, `${t.listoCantidad ? `Hoy hay ${fmtN.format(t.listoCantidad)} pago(s) listo(s) por ${RD(t.listo)}.` : 'No hay pagos listos hoy.'} Así van los pagos de ${nombreMesLargo(d.mes)}.`,
+    h('dl', { class: 'rejilla' },
+      kpi('Listo para pagar', RD(t.listo), `${fmtN.format(t.listoCantidad)} pago(s)`, { destacada: true, enlace: '#finHoy' }),
+      kpi('Pagado este mes', RD(t.pagadoMes), `${fmtN.format(t.pagadoMesCantidad)} pago(s)`, { enlace: '#finPagos' }),
+      kpi('Vence esta semana', RD(t.proximos), `${fmtN.format(t.proximosCantidad)} pago(s)`, { enlace: '#finPendientes' }),
+      kpi('Sin cuenta de banco', fmtN.format(t.sinCuenta), t.sinCuenta ? 'No se les puede pagar todavía' : 'Todos tienen cuenta', { enlace: '#finHoy' })),
+    h('div', { class: 'fz-cuerpo' },
+      h('section', { class: 'tarjeta fz-avance' }, h('h2', {}, 'Avance de pagos del mes'),
+        h('div', { class: 'fz-anillo', style: `--p:${pct}`, role: 'img', 'aria-label': `${pct} % pagado` }, h('strong', {}, `${pct} %`), h('span', {}, 'pagado')),
+        h('p', { class: 'hint' }, `${RD(t.pagadoMes)} pagado de ${RD(meta)} (lo pagado más lo que está listo).`),
+        barra('Listo para médicos', t.listoMedicos, t.listo || 1, 'fz-med'), barra('Listo para farmacias', t.listoFarmacias, t.listo || 1, 'fz-far')),
+      h('section', { class: 'tarjeta fz-hoy' }, h('div', { class: 'fz-cab' }, h('h2', {}, 'Para hoy'), h('a', { href: '#finHoy' }, 'Ver todo')),
+        d.tareas.length ? h('ul', { class: 'fz-tareas' }, ...d.tareas.slice(0, 5).map(filaTarea)) : h('p', { class: 'fz-vacio' }, 'Nada pendiente para hoy.'))),
+    h('section', { class: 'tarjeta fz-act' }, h('div', { class: 'fz-cab' }, h('h2', {}, 'Tu actividad reciente'), h('a', { href: '#finActividad' }, 'Ver toda')),
+      d.actividad.length ? h('ol', { class: 'fz-linea' }, ...d.actividad.slice(0, 6).map((a) => h('li', {}, h('time', { datetime: a.at }, horaRD(a.at)), h('span', {}, accionFin(a), a.sobre ? `: ${a.sobre}` : ''), h('small', {}, detalleAccion(a))))) : h('p', { class: 'fz-vacio' }, 'Todavía no hay acciones registradas.')));
+}
+V.finHoy = async () => {
+  const d = await api('GET', '/api/finanzas/panel'); const t = d.totales;
+  const pagar = d.tareas.filter((x) => x.clase === 'pagar'); const cuentas = d.tareas.filter((x) => x.clase === 'cuenta');
+  return vista('Pendiente hoy', `Lo que toca hacer hoy, ${fecha(d.hoy)}. Lo que lleva más días esperando va primero.`,
+    h('div', { class: 'fz-hecho' }, h('strong', {}, t.pagadoHoyCantidad ? `Hoy registraste ${fmtN.format(t.pagadoHoyCantidad)} pago(s) por ${RD(t.pagadoHoy)}.` : 'Todavía no hay pagos registrados hoy.'),
+      h('span', {}, `${fmtN.format(d.tareas.length)} tarea(s) pendiente(s)`)),
+    d.tareas.length ? null : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nada pendiente para hoy'), 'Cuando un aporte o un reporte esté listo para pagar, aparece aquí.'),
+    cuentas.length ? h('section', { class: 'tarjeta fz-bloque' }, h('h2', {}, `Falta la cuenta de banco (${fmtN.format(cuentas.length)})`), h('p', { class: 'hint' }, 'No se les puede transferir hasta registrar su cuenta. Pídesela o regístrala aquí.'), h('ul', { class: 'fz-tareas' }, ...cuentas.map(filaTarea))) : null,
+    pagar.length ? h('section', { class: 'tarjeta fz-bloque' }, h('h2', {}, `Pagos listos (${fmtN.format(pagar.length)})`), h('ul', { class: 'fz-tareas' }, ...pagar.map(filaTarea))) : null,
+    d.proximos.length ? h('section', { class: 'tarjeta fz-bloque' }, h('h2', {}, 'Vence esta semana'), h('ul', { class: 'fz-tareas' }, ...d.proximos.map((f) => h('li', { class: 'fz-tarea' }, h('span', { class: 'fz-tarea-ico fz-proximo', 'aria-hidden': 'true' }, '·'),
+      h('div', { class: 'fz-tarea-txt' }, h('strong', {}, `${f.beneficiario}: ${f.concepto}`), h('span', {}, `Se puede pagar desde el ${fecha(f.desde)}`)), h('strong', { class: 'fz-tarea-monto' }, RD(f.neto)))))) : null);
+};
+const colsPorPagar = (conAccion) => [
+  { t: 'A quién', v: (f) => [h('strong', {}, f.beneficiario), h('small', { style: 'display:block;color:var(--texto-2)' }, f.detalle || '—'), h('span', { style: 'display:inline-block;margin-top:.3rem' }, chipTipoPago(f))] },
+  { t: 'Concepto', v: (f) => f.concepto },
+  { t: 'A transferir', num: true, v: (f) => [h('strong', {}, RD(f.neto)), f.isr ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Bruto ${RD(f.monto)} · ISR ${RD(f.isr)}`) : null] },
+  { t: conAccion ? 'Espera' : 'Desde', v: (f) => (conAccion ? (f.diasEsperando ? `${f.diasEsperando} día(s)` : 'Desde hoy') : fecha(f.desde)) },
+  { t: 'Cuenta', v: (f) => (f.conCuenta ? h('span', { class: 'chip ok' }, 'Registrada') : h('span', { class: 'chip pendiente' }, 'Falta')) },
+  ...(conAccion ? [{ t: '', v: (f) => botonPagar(f) }] : []),
+];
+V.finPorPagar = async () => {
+  const d = await api('GET', '/api/finanzas/panel');
+  const listos = d.porPagar.filter((f) => f.listo);
+  const med = listos.filter((f) => f.tipo === 'medico'); const far = listos.filter((f) => f.tipo === 'farmacia');
+  const t = (xs, n) => tabla(colsPorPagar(true), xs, ['No hay nada por pagar aquí', 'Cuando un aporte o reporte esté listo, aparece en esta lista.'], { exportar: { nombre: n, titulo: 'Por pagar' } });
+  const total = (xs) => RD(xs.reduce((s, f) => s + f.neto, 0));
+  return vistaS('finPorPagar', ['medicos', 'farmacias', 'todos'], 'Por pagar', 'Todo lo que ya se puede pagar. El monto a transferir es el neto, con el ISR ya descontado.',
+    S('medicos', `Médicos (${fmtN.format(med.length)}) · ${total(med)}`, t(med, 'medicos-por-pagar')),
+    S('farmacias', `Farmacias (${fmtN.format(far.length)}) · ${total(far)}`, t(far, 'farmacias-por-pagar')),
+    S('todos', `Todos (${fmtN.format(listos.length)})`, t(listos, 'por-pagar')));
+};
+V.finPendientes = async () => {
+  const d = await api('GET', '/api/finanzas/panel');
+  const futuros = d.porPagar.filter((f) => !f.listo); const sinCuenta = d.porPagar.filter((f) => f.listo && !f.conCuenta);
+  return vistaS('finPendientes', ['proximos', 'cuenta'], 'Pendientes de pago', 'Lo que se pagará más adelante y lo que no se puede pagar todavía porque falta la cuenta de banco.',
+    S('proximos', `Por fecha de pago (${fmtN.format(futuros.length)})`, tabla(colsPorPagar(false), futuros, ['No hay pagos por venir', 'Los meses cerrados que todavía no llegan a su día de pago aparecen aquí.'], { exportar: { nombre: 'pendientes-de-pago', titulo: 'Pendientes de pago' } })),
+    S('cuenta', `Falta la cuenta (${fmtN.format(sinCuenta.length)})`, tabla(colsPorPagar(true), sinCuenta, ['Todos tienen su cuenta de banco', 'Nada está detenido por falta de cuenta.'])));
+};
+V.finPagos = async () => {
+  const d = await api('GET', '/api/finanzas/panel');
+  const cols = [
+    { t: 'Fecha', v: (x) => fecha(x.fecha) }, { t: 'A quién', v: (x) => h('strong', {}, x.beneficiario) }, { t: 'Tipo', v: (x) => chipTipoPago(x) },
+    { t: 'Concepto', v: (x) => x.concepto }, { t: 'Bruto', num: true, v: (x) => RD(x.monto) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') }, { t: 'Transferido', num: true, v: (x) => h('strong', {}, RD(x.neto)) },
+    { t: 'Referencia', v: (x) => x.referencia || '—' }, { t: 'Registró', v: (x) => x.pagadoPor || '—' },
+  ];
+  const mes = d.pagos.filter((x) => String(x.fecha).slice(0, 7) === d.mes);
+  return vistaS('finPagos', ['mes', 'medicos', 'farmacias', 'todos'], 'Todos los pagos', 'El historial de pagos registrados. Un pago registrado no se borra.',
+    S('mes', `Este mes (${fmtN.format(mes.length)})`, tabla(cols, mes, ['Todavía no hay pagos este mes', ''], { exportar: { nombre: `pagos-${d.mes}`, titulo: `Pagos de ${nombreMesLargo(d.mes)}` } })),
+    S('medicos', 'Médicos', tabla(cols, d.pagos.filter((x) => x.tipo === 'medico'), ['Sin pagos a médicos', ''], { exportar: { nombre: 'pagos-medicos', titulo: 'Pagos a médicos' } })),
+    S('farmacias', 'Farmacias', tabla(cols, d.pagos.filter((x) => x.tipo === 'farmacia'), ['Sin pagos a farmacias', ''], { exportar: { nombre: 'pagos-farmacias', titulo: 'Pagos a farmacias' } })),
+    S('todos', `Todos (${fmtN.format(d.pagos.length)})`, tabla(cols, d.pagos, ['Todavía no hay pagos', ''], { exportar: { nombre: 'pagos', titulo: 'Todos los pagos' } })));
+};
+V.finActividad = async () => {
+  const todos = ['administrador', 'gerencia'].includes(yo.role) && param('de') === 'todos';
+  const { items } = await api('GET', `/api/finanzas/actividad${todos ? '?todos=1' : ''}`);
+  const porDia = new Map();
+  for (const a of items) { const k = new Date(a.at).toLocaleDateString('es-DO', { timeZone: 'America/Santo_Domingo', weekday: 'long', day: 'numeric', month: 'long' }); if (!porDia.has(k)) porDia.set(k, []); porDia.get(k).push(a); }
+  const selector = ['administrador', 'gerencia'].includes(yo.role) ? segmentos('De quién', [['mia', 'Mi actividad'], ['todos', 'Todo finanzas']], todos ? 'todos' : 'mia', (id) => irA('finActividad', id === 'todos' ? { de: 'todos' } : {})) : null;
+  return vista(todos ? 'Actividad de finanzas' : 'Mi actividad', 'Cada acción queda registrada con la fecha y la hora: pagos, cuentas de banco registradas o cambiadas y cada vez que se abre una cuenta para pagar. No se puede borrar.',
+    selector,
+    items.length ? h('div', { class: 'fz-dias' }, ...[...porDia].map(([dia, xs]) => h('section', { class: 'tarjeta fz-dia' }, h('h2', {}, dia),
+      h('ol', { class: 'fz-linea' }, ...xs.map((a) => h('li', {}, h('time', { datetime: a.at }, new Date(a.at).toLocaleTimeString('es-DO', { timeZone: 'America/Santo_Domingo', hour: 'numeric', minute: '2-digit' })), h('span', {}, `${todos ? `${a.actor}: ` : ''}${accionFin(a)}${a.sobre ? `: ${a.sobre}` : ''}`), h('small', {}, detalleAccion(a)))))))) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay actividad'), 'Cada pago y cada cambio de cuenta aparecerá aquí.'));
+};
+
 V.inicio = async () => {
+  if (yo.role === 'finanzas') return [h('div', { class: 'inicio' }, inicioFinanzas(await api('GET', '/api/finanzas/panel')))];
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
   return [h('div', { class: 'inicio' }, partes)];
@@ -5929,6 +6050,11 @@ const ICONOS = {
   cronogramas: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="M8.5 14h2M13.5 14h2M8.5 17h2"/>',
   viaticos: '<rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.4"/><path d="M7 9.5v.01M17 14.5v.01"/>',
   miBancoMedico: '<path d="M4 9.5 12 5l8 4.5"/><path d="M5 9.5h14M6.5 10v6.5M10 10v6.5M14 10v6.5M17.5 10v6.5M4.5 19.5h15"/>',
+  finHoy: '<rect x="4.5" y="4" width="15" height="16.5" rx="2.5"/><path d="M8.5 9.5l1.5 1.5 3-3M8.5 15h7"/>',
+  finPorPagar: '<rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.4"/><path d="M7 9.5v.01M17 14.5v.01"/>',
+  finPendientes: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+  finPagos: '<path d="M6 4.5h12v15l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3z"/><path d="M9 9h6M9 12.5h6"/>',
+  finActividad: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v3.5h3.5"/><path d="M12 8v4.5l3 1.8"/>',
   reportesFarmacia: '<path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
   revisar: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20Z"/><path d="M14 3.5V8h4"/><path d="m9.5 14 2 2 3.5-4"/>',
   comisiones: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
@@ -5978,6 +6104,8 @@ function menuPara(u) {
     const tipos = ['anual', 'mensual', 'rango'].filter((t) => (u.aportes ?? []).some((x) => x.tipo === t));
     return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
+  // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
+  if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['aporte', null], ['reportesFarmacia', null]]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]], ['Tienda', [['pedidos', 'Mis pedidos']]]];
   if (u.role === 'representante') {
     const s = [];

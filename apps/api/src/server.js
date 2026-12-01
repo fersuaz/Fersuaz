@@ -29,6 +29,7 @@ import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico } from './medicos.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
+import { createFinanzas } from './finanzas.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createKpis } from './kpis.js';
@@ -461,6 +462,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha}${item.referencia ? ` (${item.referencia})` : ''} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }));
     return { item };
   });
+  // Panel de finanzas: por pagar (médicos y farmacias), pendientes, pagos, tareas de hoy y trazabilidad
+  const finanzas = createFinanzas({ data, store, aportes, reportes: reportesF, now: now ?? (() => new Date()) });
+  ruta('GET', '/api/finanzas/panel', async ({ me }) => finanzas.panel(me));
+  ruta('GET', '/api/finanzas/actividad', async ({ me, q }) => ({ items: await finanzas.actividad(me, { todos: q.get('todos') === '1' }) }));
+  ruta('POST', '/api/finanzas/vista', async ({ me, body }) => finanzas.registrarVista(me, body ?? {}));
   // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
   ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
   ruta('POST', '/api/reportes-farmacia', async ({ me, body }) => [201, { item: await reportesF.crear(me, body ?? {}) }], { limite: 40 * 1024 * 1024 });

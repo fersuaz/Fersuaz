@@ -33,6 +33,11 @@ export class MemoryStore {
   }
   async listUsers() { return [...this.users.values()]; }
   async addAudit(entry) { this.audit.push({ at: new Date().toISOString(), ...entry }); }
+  /** Auditoría de quien hizo algo (más reciente primero). */
+  async listAudit({ actorId = null, actions = null, limit = 300 } = {}) {
+    return this.audit.filter((a) => (!actorId || a.actorId === actorId) && (!actions || actions.includes(a.action))).slice(-limit).reverse()
+      .map((a) => ({ at: a.at, actorId: a.actorId ?? null, action: a.action, entity: a.entity, entityId: a.entityId ?? null, before: a.before ?? null, after: a.after ?? null }));
+  }
 }
 
 export class PostgresStore {
@@ -93,6 +98,14 @@ export class PostgresStore {
   async listUsers() {
     const { rows } = await this.pool.query('SELECT * FROM users ORDER BY full_name');
     return rows.map((r) => this.#map(r));
+  }
+  async listAudit({ actorId = null, actions = null, limit = 300 } = {}) {
+    const w = []; const v = [];
+    if (actorId) { v.push(actorId); w.push(`actor_id = $${v.length}`); }
+    if (actions?.length) { v.push(actions); w.push(`action = ANY($${v.length})`); }
+    v.push(Math.min(Number(limit) || 300, 1000));
+    const { rows } = await this.pool.query(`SELECT * FROM audit_logs ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${v.length}`, v);
+    return rows.map((r) => ({ at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at, actorId: r.actor_id, action: r.action, entity: r.entity, entityId: r.entity_id, before: r.before_value, after: r.after_value }));
   }
   async addAudit(e) {
     await this.pool.query(
