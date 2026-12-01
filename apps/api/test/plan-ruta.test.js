@@ -78,6 +78,7 @@ test('costos del plan: combustible, comida según noche fuera, hotel y reparto p
   const bar = c.porProvincia.find((p) => p.nombre === 'Barahona');
   assert.deepEqual([bar.total, bar.noches, bar.dias], [5200, 1, 1]);
   assert.equal(c.porMunicipio.find((m) => m.nombre === 'Baní').combustible, 375, 'la mitad del día');
+  assert.deepEqual([c.porMunicipio.find((m) => m.nombre === 'San Cristóbal').comida, c.porMunicipio.find((m) => m.nombre === 'Baní').comida], [500, 0], 'la comida del día va completa al municipio de la mañana');
   // Hotel calificado que incluye desayuno: solo almuerzo y cena
   const conDes = costearPlan(dias, { ...base, hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo', desayunoIncluido: true }) });
   assert.deepEqual([conDes.dias[1].costo.comida, conDes.dias[1].costo.comidas.desayunoEnHotel], [900, true]);
