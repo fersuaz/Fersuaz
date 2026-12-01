@@ -1149,6 +1149,8 @@ const APORTE_ESTADOS = {
   en_evaluacion: ['En evaluación', 'pendiente'], activo: ['Activo', 'ok'], pendiente_cumplimiento: ['Pendiente de cumplimiento', 'pendiente'],
   pendiente_pago: ['Pendiente de pago', 'alerta'], pagado: ['Pagado', 'ok'], cerrado: ['Cerrado', 'anulado'], suspendido: ['Suspendido', 'rechazado'],
 };
+/** "110 recetas, rango 100–200" para el aporte por rango. */
+const textoRango = (r) => `${fmtN.format(r?.recetas ?? 0)} receta(s)${r?.rango ? `, rango ${fmtN.format(r.rango.min)}${r.rango.max == null ? ' o más' : `–${fmtN.format(r.rango.max)}`}` : r?.siguiente ? `, faltan ${fmtN.format(r.siguiente.faltan)} para el primer rango` : ''}`;
 const chipAporte = (e) => { const [t, c] = APORTE_ESTADOS[e] ?? [e, 'pendiente']; return h('span', { class: `chip ${c}` }, t); };
 const mesAnterior = () => { const [y, m] = mesActual().split('-').map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 const puedeGestionAportes = () => ['administrador', 'gerencia'].includes(yo.role);
@@ -1235,6 +1237,15 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     cats.append(el);
   };
   (c.categorias?.length ? c.categorias : tipo === 'rango' ? [] : [{}, {}, {}, {}]).forEach(filaCat);
+  // Tabla de rangos (aporte por rango): de N a M recetas válidas en el mes = monto fijo.
+  const tablaEl = h('div', { class: 'ap-tabla' });
+  const filaRango = (x = {}) => {
+    const inp = (k, ph, v, etq) => h('label', {}, h('span', {}, etq), h('input', { 'data-k': k, inputmode: 'numeric', placeholder: ph, value: v ?? '' }));
+    const el = h('div', { class: 'ap-rango-fila' }, inp('min', 'Ej. 100', x.min, 'Desde (recetas)'), inp('max', 'Vacío = o más', x.max, 'Hasta (recetas)'), inp('monto', 'RD$', x.monto, 'Aporte del mes RD$'),
+      h('button', { type: 'button', class: 'btn-enlace', onclick: () => el.remove() }, 'Quitar'));
+    tablaEl.append(el);
+  };
+  if (tipo === 'rango') (c.tabla?.length ? c.tabla : [{}]).forEach(filaRango);
   let elegidosRango = [...(c.medicamentos ?? [])];
   const ms = tipo === 'rango' ? multiSel({ id: 'ap-meds', etiqueta: 'Medicamentos elegibles', opciones: meds.filter((m) => m.activo !== false).map((m) => ({ value: m.id, label: m.nombre })), valores: elegidosRango, todas: 'Todos los medicamentos', plural: 'elegidos', conAplicar: false, alCambiar: (v) => { elegidosRango = v; } }) : null;
   form.append(...[
@@ -1242,20 +1253,22 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     h('div', { class: 'form-fila' }, ...[
       tipo === 'anual' ? num('metaMeses', 'Meta de meses del ciclo', c.metaMeses ?? 12, '(se paga al completarla)') : null,
       tipo !== 'anual' ? num('diaPago', 'Día de pago del mes siguiente', c.diaPago ?? '', '(1 a 28)') : null,
-      tipo === 'rango' ? num('valorPorReceta', 'Valor por receta RD$', c.valorPorReceta, '') : null,
-      tipo === 'rango' ? num('minRecetas', 'Mínimo de recetas al mes', c.minRecetas || '', '(opcional)') : null,
-      num('isrPct', 'Retención ISR %', c.isrPct ?? '', '(vacío = no se retiene)'),
+      num('isrPct', 'Retención ISR %', c.isrPct ?? 15, '(15 % por defecto; 0 = no se retiene)'),
     ].filter(Boolean)),
     tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
       ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Monto fijo: todo el monto. Por rangos: de 2 a 7 tramos según el % de prescripción (cajas recetadas entre las cajas requeridas al mes; sin cajas requeridas, cualquier receta cuenta 100 %). Una categoría con monto 0 cuenta como apoyo, no como logro.'
       : 'El médico recibe su monto mensual si al menos un medicamento de una categoría elegible tuvo actividad y ya cumple sus meses mínimos; si no, se difiere hasta cumplirlos.'), cats,
-    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')] : ms,
+    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')]
+      : [h('h3', { class: 'rev-sub' }, 'Tabla de rangos de recetas'), h('p', { class: 'hint' }, 'Se cuentan las recetas aprobadas del médico en el mes que tengan algún medicamento elegible. Según cuántas sean, cae en un rango y cobra su monto fijo. Ejemplo: de 100 a 200 recetas = RD$ 5,000. Menos del primer rango: no cobra. El último rango puede quedar sin tope ("o más").'),
+        tablaEl, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaRango() }, 'Agregar rango'), ms],
     campo('nota', 'Nota del cambio', {}, '(opcional, queda en el historial)'),
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'submit' }, cfg.vigente ? `Guardar como versión ${cfg.vigente.version + 1}` : 'Guardar configuración')),
     h('div', { class: 'aviso', role: 'status', hidden: true }),
   ].flat().filter(Boolean));
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    // Nombres por fila para que los errores de la tabla de rangos se marquen en su campo.
+    [...tablaEl.querySelectorAll('.ap-rango-fila')].forEach((el, i) => ['min', 'max', 'monto'].forEach((k) => { el.querySelector(`[data-k=${k}]`).name = `tabla.${i}.${k}`; }));
     const val = (n) => form.querySelector(`[name="${n}"]`)?.value?.replace(/,/g, '') ?? '';
     const categorias = [...cats.querySelectorAll('.ap-cat')].map((el) => {
       const g = (k) => el.querySelector(`[data-k="${k}"]`);
@@ -1263,13 +1276,13 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
         elegible: g('elegible') ? g('elegible').checked : true, unidadesRequeridas: g('unidadesRequeridas').value, pctMinimo: g('pctMinimo').value, mesesMinimos: g('mesesMinimos').value };
     });
     enviar(form, form.querySelector('button[type=submit]'), async () => {
-      await api('POST', `/api/aportes/config/${tipo}`, { metaMeses: val('metaMeses'), diaPago: val('diaPago'), valorPorReceta: val('valorPorReceta'), minRecetas: val('minRecetas'), isrPct: val('isrPct'), nota: val('nota'), categorias, medicamentos: elegidosRango });
+      await api('POST', `/api/aportes/config/${tipo}`, { metaMeses: val('metaMeses'), diaPago: val('diaPago'), tabla: [...tablaEl.querySelectorAll('.ap-rango-fila')].map((el) => ({ min: el.querySelector('[data-k=min]').value.replace(/,/g, ''), max: el.querySelector('[data-k=max]').value.replace(/,/g, ''), monto: el.querySelector('[data-k=monto]').value.replace(/,/g, '') })), isrPct: val('isrPct'), nota: val('nota'), categorias, medicamentos: elegidosRango });
       recargar();
     });
   });
   const hist = cfg.historial.length ? tabla([
     { t: 'Versión', v: (x) => `v${x.version}` }, { t: 'Desde', v: (x) => fecha(x.createdAt) },
-    { t: 'Resumen', v: (x) => (tipo === 'rango' ? `${RD(x.config.valorPorReceta)} por receta${x.config.minRecetas ? `, mínimo ${x.config.minRecetas}` : ''}` : `${x.config.categorias.length} categoría(s)${tipo === 'anual' ? `, meta ${x.config.metaMeses} meses` : ''}`) },
+    { t: 'Resumen', v: (x) => (tipo === 'rango' ? (x.config.tabla ? x.config.tabla.map((r) => `${fmtN.format(r.min)}${r.max == null ? '+' : `–${fmtN.format(r.max)}`}: ${RD(r.monto)}`).join('; ') : `${RD(x.config.valorPorReceta)} por receta`) : `${x.config.categorias.length} categoría(s)${tipo === 'anual' ? `, meta ${x.config.metaMeses} meses` : ''}`) },
     { t: 'Nota', v: (x) => x.nota ?? '' },
   ], cfg.historial, ['', '']) : null;
   return [puedeGestionAportes() ? form : h('div', { class: 'aviso' }, 'Solo la administración o la gerencia cambian la configuración.'), hist ? [h('h3', { class: 'rev-sub', style: 'margin-top:1.5rem' }, 'Historial de versiones'), h('p', { class: 'hint' }, 'Cada mes cerrado guarda la versión que usó. Cambiar la configuración no reescribe lo cerrado.'), hist] : null].flat().filter(Boolean);
@@ -1286,6 +1299,7 @@ function recortarPortalAnterior(estado) {
       aportesPorTipo: p.aportesPorTipo && typeof p.aportesPorTipo === 'object' ? Object.fromEntries(Object.entries(p.aportesPorTipo).map(([t, s]) => [t, snap(s)])) : undefined })),
     maPayments: (estado.maPayments ?? []).filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id, doctorName: x.doctorName, type: x.type, period: x.period, amount: x.amount, processedAt: x.processedAt })),
     settings: { fz51ContributionCategories: estado.settings?.fz51ContributionCategories ?? null, fz60CategoryMinMonths: estado.settings?.fz60CategoryMinMonths ?? null },
+    recipeRanges: (Array.isArray(estado.recipeRanges) ? estado.recipeRanges : []).map((r) => ({ min: r?.min, max: r?.max, amount: r?.amount })),
   };
 }
 
@@ -1332,6 +1346,16 @@ function seccionImportarAportes() {
         h('ul', { class: 'ap-emp' }, v.emparejados.map((x) => h('li', {}, h('span', { class: 'ap-emp-viejo' }, x.viejo, h('small', { class: 'hint', style: 'display:block' }, COMO[x.como] ?? '')), sel(x, x.medicamentoId))))) : null,
       h('div', { class: 'acciones' }, aplicar));
   };
+  let usarCfgR = null;
+  const seccionConfigRango = (v) => {
+    usarCfgR = null;
+    if (v.hayConfigRango || !v.configRango) return null;
+    usarCfgR = h('input', { type: 'checkbox', id: 'ap-usar-cfg-r', checked: true });
+    return h('section', { class: 'tarjeta' }, h('h3', { class: 'rev-sub' }, 'Tabla de rangos del portal anterior (aporte por rango)'),
+      h('ul', { class: 'ap-cfg-vieja' }, v.configRango.tabla.map((r) => h('li', {}, h('strong', {}, `${fmtN.format(r.min)}${r.max == null ? ' o más' : ` a ${fmtN.format(r.max)}`} recetas`), `: ${RD(r.monto)} al mes`))),
+      h('p', { class: 'hint' }, `ISR ${fmtN.format(v.configRango.isrPct)} %. Día de pago: ${v.configRango.diaPago} del mes siguiente (el portal anterior pagaba la 4.ª semana); cámbialo en Configuración si hace falta.`),
+      h('label', { class: 'check' }, usarCfgR, h('span', {}, 'Guardarla como versión 1 de la configuración del aporte por rango')));
+  };
   const seccionConfig = (v) => {
     usarCfg = null;
     if (v.hayConfigAnual) return h('p', { class: 'hint' }, 'El aporte anual ya tiene configuración en el portal nuevo; se mantiene la tuya.');
@@ -1358,8 +1382,8 @@ function seccionImportarAportes() {
       if (!(await confirmar('Importar historial del portal anterior', `Se agregan ${fmtN.format(r.medicos)} médico(s) (${fmtN.format(r.nuevos)} nuevos), ${fmtN.format(r.meses)} mes(es) cerrados y ${fmtN.format(r.pagos)} pago(s). Lo que ya existe no se duplica ni se cambia. Los meses importados quedan como históricos y no se recalculan.`, { okTexto: 'Importar' }))) return;
       boton.disabled = true; boton.textContent = 'Importando…';
       try {
-        const a = (await api('POST', '/api/aportes/importar', { fuente, mapeo, aplicar: true, sinPago, usarConfigAnual: Boolean(usarCfg?.checked) })).aplicado;
-        res.replaceChildren(h('div', { class: 'aviso ok', role: 'status' }, `Listo.${a.configAnual ? ' Configuración anual del portal anterior guardada como versión 1.' : ''} ${fmtN.format(a.medicosCreados)} médico(s) nuevo(s), ${fmtN.format(a.participacionesCreadas)} participación(es), ${fmtN.format(a.meses)} mes(es) y ${fmtN.format(a.pagos)} pago(s) importados${a.marcadosPagados ? ` (${fmtN.format(a.marcadosPagados)} marcados como pagados en el portal anterior)` : ''}.${a.mesesYaEstaban ? ` ${fmtN.format(a.mesesYaEstaban)} mes(es) ya estaban y no se tocaron.` : ''}${a.mesesAntesDeInicio ? ` ${fmtN.format(a.mesesAntesDeInicio)} mes(es) no se importaron porque son anteriores al inicio que ya tenía el médico en el portal nuevo; si debe empezar antes, corrige su fecha de inicio y vuelve a importar.` : ''}`),
+        const a = (await api('POST', '/api/aportes/importar', { fuente, mapeo, aplicar: true, sinPago, usarConfigAnual: Boolean(usarCfg?.checked), usarConfigRango: Boolean(usarCfgR?.checked) })).aplicado;
+        res.replaceChildren(h('div', { class: 'aviso ok', role: 'status' }, `Listo.${a.configAnual ? ' Configuración anual del portal anterior guardada como versión 1.' : ''}${a.configRango ? ' Tabla de rangos guardada como versión 1 del aporte por rango.' : ''} ${fmtN.format(a.medicosCreados)} médico(s) nuevo(s), ${fmtN.format(a.participacionesCreadas)} participación(es), ${fmtN.format(a.meses)} mes(es) y ${fmtN.format(a.pagos)} pago(s) importados${a.marcadosPagados ? ` (${fmtN.format(a.marcadosPagados)} marcados como pagados en el portal anterior)` : ''}.${a.mesesYaEstaban ? ` ${fmtN.format(a.mesesYaEstaban)} mes(es) ya estaban y no se tocaron.` : ''}${a.mesesAntesDeInicio ? ` ${fmtN.format(a.mesesAntesDeInicio)} mes(es) no se importaron porque son anteriores al inicio que ya tenía el médico en el portal nuevo; si debe empezar antes, corrige su fecha de inicio y vuelve a importar.` : ''}`),
           h('p', {}, h('a', { href: '#aportes?tipo=anual&sec=medicos' }, 'Ver los aportes importados')));
       } catch (e) { boton.disabled = false; boton.textContent = 'Importar historial'; err.append(h('div', { class: 'aviso error' }, e.message)); }
     });
@@ -1371,6 +1395,7 @@ function seccionImportarAportes() {
         kpi('Pagos registrados', fmtN.format(r.pagos), RD(r.pagado))),
       seccionMedicamentos(v, catalogo),
       seccionConfig(v),
+      seccionConfigRango(v),
       lista('Médicos que se crean', v.nuevos),
       lista('Avisos', v.avisos),
       radios, err, h('div', { class: 'acciones' }, boton),
@@ -1426,7 +1451,7 @@ V.aportes = async () => {
         h('p', { class: 'hint' }, `Configuración versión ${v.config.version}. Se calcula con las recetas aprobadas de cada médico en ${nombreMesLargo(mes)}.${faltanAntes ? ` También se cierran ${fmtN.format(faltanAntes)} mes(es) anteriores que faltaban, en orden.` : ''}`),
         tabla([
           { t: 'Médico', v: (x) => x.medico }, { t: 'Estado', v: (x) => (x.cerrado ? h('span', { class: 'chip ok' }, 'Cerrado') : h('span', { class: 'chip pendiente' }, 'Por cerrar')) },
-          { t: tipo === 'rango' ? 'Recetas válidas' : 'Logro', v: (x) => (tipo === 'rango' ? fmtN.format(x.resultado.recetas) : x.logrado ? 'Logrado' : 'Sin logro') },
+          { t: tipo === 'rango' ? 'Recetas válidas' : 'Logro', v: (x) => (tipo === 'rango' ? textoRango(x.resultado) : x.logrado ? 'Logrado' : 'Sin logro') },
           ...(tipo === 'anual' ? [{ t: '% de prescripción', v: (x) => (x.resultado.meds ?? []).filter((m) => m.pct > 0).map((m) => `${m.categoria}: ${fmtN.format(m.pct)} %`).join(', ') || 'Sin actividad' }, { t: 'Ciclo', v: (x) => (x.ciclo ? `Ciclo ${x.ciclo}` : '') }]
             : [{ t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: 'Pagable', num: true, v: (x) => RD(x.pagable) }]),
           ...(tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
@@ -1440,7 +1465,7 @@ V.aportes = async () => {
       ].filter(Boolean));
     } catch (e) { cierre.append(h('div', { class: 'aviso error' }, e.message)); }
   } else cierre.append(h('div', { class: 'aviso' }, 'Primero configura esta modalidad.'));
-  return vistaS('aportes', ['medicos', 'cerrar', 'config', 'importar'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (por receta). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
+  return vistaS('aportes', ['medicos', 'cerrar', 'config', 'importar'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (monto según cuántas recetas tuvo en el mes). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
     h('div', { class: 'kpi-ver', style: 'margin-top:0' }, h('span', { class: 'kpi-etq' }, 'Modalidad'), segmentos('Modalidad de aporte', APORTE_TIPOS, tipo, (t) => irA('aportes', { tipo: t, sec: q.sec || 'medicos' }))),
     cifras,
     S('medicos', 'Médicos', puedeGestionAportes() ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarParticipacion(tipo)) recargar(); } }, 'Agregar médico')) : null, tablaMedicos),
@@ -1586,7 +1611,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   const nombreMed = new Map([...p.periodos.flatMap((x) => (x.resultado.meds ?? []).map((m) => [m.medicamentoId, m.medicamento])), ...(p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento])].filter(([, n]) => n));
   const periodos = tabla([
     { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null] },
-    { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (p.tipo === 'rango' ? fmtN.format(x.resultado.recetas)
+    { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (p.tipo === 'rango' ? textoRango(x.resultado)
       : (x.resultado.meds ?? []).filter((m) => m.cajas > 0 || m.pct > 0).map((m) => `${nombreMed.get(m.medicamentoId) ?? m.medicamento ?? 'Medicamento'} ${m.categoria ?? ''}: ${m.cajas != null ? `${fmtN.format(m.cajas)} caja(s), ` : ''}${fmtN.format(m.pct ?? 0)} % de prescripción${p.tipo === 'anual' && m.monto ? `, vale ${RD(m.monto)} en el ciclo` : ''}`).join('; ') || 'Sin actividad') },
     { t: 'Logro', v: (x) => (x.logrado ? h('span', { class: 'chip ok' }, 'Logrado') : h('span', { class: 'chip pendiente' }, 'Sin logro')) },
     ...(p.tipo !== 'anual' ? [{ t: 'Generado', num: true, v: (x) => RD(x.generado) }, { t: 'Pagable', num: true, v: (x) => RD(x.pagable) }] : []),

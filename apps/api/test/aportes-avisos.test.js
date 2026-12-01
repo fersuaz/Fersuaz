@@ -29,8 +29,11 @@ test('sugerencias anuales: meses que faltan, mes sin receta, ya no llega y tramo
 test('sugerencias mensual y rango, y textos de aviso', () => {
   assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 0 }] }, pagable: 0 } })[0], /no hubo recetas aprobadas/);
   assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 100 }] }, pagable: 0 } })[0], /quedó en espera/);
-  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 3 } }, config: { minRecetas: 5, valorPorReceta: 100 } })[0], /Te faltaron 2 receta\(s\) para el mínimo de 5.*RD\$ 100.00/);
-  const a = avisoMes({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 6 }, generado: 600 }, config: { minRecetas: 5, valorPorReceta: 100 }, mensaje: 'Gracias por su apoyo.' });
+  const tabla = [{ min: 100, max: 200, monto: 5000 }, { min: 201, max: null, monto: 7500 }];
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 80, rango: null, siguiente: { ...tabla[0], faltan: 20 } } }, config: { tabla } })[0], /Con 20 más llegas al primer rango \(de 100 a 200 recetas\): RD\$ 5,000.00/);
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 150, rango: tabla[0], siguiente: { ...tabla[1], faltan: 51 } } }, config: { tabla } })[0], /Con 51 receta\(s\) más pasas al rango 201 o más: RD\$ 7,500.00/);
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 250, rango: tabla[1], siguiente: null } }, config: { tabla } })[0], /rango más alto/);
+  const a = avisoMes({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 6 }, generado: 600 }, config: { tabla: [{ min: 1, max: null, monto: 600 }] }, mensaje: 'Gracias por su apoyo.' });
   assert.equal(a.titulo, 'Tu aporte de marzo 2026');
   assert.match(a.texto, /6 receta\(s\) válida\(s\)[\s\S]*RD\$ 600.00[\s\S]*Mensaje del departamento comercial: Gracias por su apoyo./);
   assert.match(avisoPago({ titulo: 'Ciclo 1', monto: 1000, isr: 100, neto: 900, referencia: 'TR-1' }).texto, /RD\$ 1,000.00, ISR RD\$ 100.00, neto RD\$ 900.00. Referencia: TR-1/);
@@ -46,10 +49,10 @@ test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del
     const ger = await mk('ger', 'gerencia'); const doc = await mk('doc', 'medico');
     const conCuenta = await data.insert('medicos', { nombre: 'Dra. Ejemplo Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual', usuarioId: doc.u.id });
     const sinCuenta = await data.insert('medicos', { nombre: 'Dr. Ejemplo Sin Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
-    await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, minRecetas: 0, medicamentos: [] }, ger.t);
+    await call('POST', '/api/aportes/config/rango', { diaPago: 5, tabla: [{ min: 1, max: null, monto: 100 }], medicamentos: [] }, ger.t);
     const p1 = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: conCuenta.id, fechaAceptacion: '2026-11-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
     const p2 = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: sinCuenta.id, fechaAceptacion: '2026-11-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
-    const cfgR = await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, medicamentos: [] }, ger.t); assert.equal(cfgR.status, 200, JSON.stringify(cfgR.body)); assert.ok(p1 && p2, 'participaciones');
+    const cfgR = await call('POST', '/api/aportes/config/rango', { diaPago: 5, tabla: [{ min: 1, max: null, monto: 100 }], medicamentos: [] }, ger.t); assert.equal(cfgR.status, 200, JSON.stringify(cfgR.body)); assert.ok(p1 && p2, 'participaciones');
     const cr = await call('POST', '/api/aportes/rango/cerrar', { mes: '2026-11', mensaje: 'Gracias por su apoyo.' }, ger.t); assert.equal(cr.status, 200, JSON.stringify(cr.body)); const c = cr.body.item;
     assert.equal(c.avisados, 1, 'solo el médico con cuenta');
     const notis = (await call('GET', '/api/notificaciones', null, doc.t)).body.items;
@@ -92,7 +95,7 @@ test('cuenta de banco del médico: quién la ve completa y quién la registra; a
     assert.equal((await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, ger.t)).body.cuenta.numero, '123456789');
     assert.ok(!JSON.stringify(store.audit).includes('123456789') && !JSON.stringify(store.audit).includes('00112345678'), 'la auditoría no guarda el número ni la cédula');
     // Pago de un mes: el médico sin cuenta en el portal recibe el aviso en el correo de su cuenta de banco
-    await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, medicamentos: [] }, ger.t);
+    await call('POST', '/api/aportes/config/rango', { diaPago: 5, tabla: [{ min: 1, max: null, monto: 100 }], medicamentos: [] }, ger.t);
     const p = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-10-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
     await data.insert('aportePeriodos', { participacionId: p.id, tipo: 'rango', mes: '2026-10', configId: null, entrada: {}, resultado: { recetas: 3, recetaIds: [] }, generado: 300, pagable: 300, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
     assert.equal((await call('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: '2026-10', referencia: 'TR-7' }, fin.t)).status, 200);

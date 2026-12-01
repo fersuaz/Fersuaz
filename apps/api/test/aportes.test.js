@@ -64,23 +64,38 @@ test('mensual: monto fijo, diferido hasta cumplir los meses mínimos y proyecci�
   assert.equal(sinElegible.generado, 0, 'categoría no elegible');
 });
 
-test('rango: recetas válidas × valor, mínimo de recetas y medicamentos elegibles', () => {
-  const recetas = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, items: [{ medicamentoId: i < 90 ? 'a' : 'z' }] }));
-  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50 }, recetas }).generado, 5000, 'ejemplo del documento: 100 × 50');
-  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50, medicamentos: ['a'] }, recetas }).generado, 4500);
-  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50, minRecetas: 120 }, recetas }).generado, 0);
+test('rango: tabla de rangos por recetas válidas (como el "Aporte por Tabla" del portal anterior)', () => {
+  const tabla = [{ min: 100, max: 200, monto: 5000 }, { min: 201, max: 300, monto: 7500 }, { min: 301, max: null, monto: 10000 }];
+  const recetas = (n, med = 'a') => Array.from({ length: n }, (_, i) => ({ id: `r${i}`, items: [{ medicamentoId: med }] }));
+  const r150 = evaluarMesRango({ config: { tabla }, recetas: recetas(150) });
+  assert.deepEqual([r150.recetas, r150.generado, r150.rango.min, r150.siguiente.min, r150.siguiente.faltan], [150, 5000, 100, 201, 51]);
+  assert.equal(evaluarMesRango({ config: { tabla }, recetas: recetas(200) }).generado, 5000, 'el tope entra en el rango');
+  assert.equal(evaluarMesRango({ config: { tabla }, recetas: recetas(201) }).generado, 7500);
+  assert.deepEqual([evaluarMesRango({ config: { tabla }, recetas: recetas(450) }).generado, evaluarMesRango({ config: { tabla }, recetas: recetas(450) }).siguiente], [10000, null], 'el último no tiene tope');
+  const r99 = evaluarMesRango({ config: { tabla }, recetas: recetas(99) });
+  assert.deepEqual([r99.generado, r99.rango, r99.siguiente.faltan], [0, null, 1], 'menos del primer rango: nada');
+  assert.equal(evaluarMesRango({ config: { tabla, medicamentos: ['a'] }, recetas: [...recetas(90), ...recetas(30, 'z')] }).recetas, 90, 'solo recetas con medicamentos elegibles');
+  assert.equal(evaluarMesRango({ config: { valorPorReceta: 50 }, recetas: recetas(100) }).generado, 5000, 'configuración vieja (valor por receta) sigue funcionando');
+  // Validación de la tabla
+  assert.deepEqual(validarConfig('rango', { diaPago: 22, tabla }).errores, {});
+  assert.ok(validarConfig('rango', { diaPago: 22, tabla: [] }).errores.tabla);
+  assert.ok(validarConfig('rango', { diaPago: 22, tabla: [{ min: 100, max: 200, monto: 1 }, { min: 150, max: 300, monto: 2 }] }).errores['tabla.1.min'], 'rangos que se cruzan');
+  assert.ok(validarConfig('rango', { diaPago: 22, tabla: [{ min: 100, max: null, monto: 1 }, { min: 300, max: 400, monto: 2 }] }).errores['tabla.0.max'], 'solo el último sin tope');
+  assert.ok(validarConfig('rango', { diaPago: 22, tabla: [{ min: 200, max: 100, monto: 1 }] }).errores['tabla.0.max']);
 });
 
 test('fecha de pago, ISR y validación de la configuración', () => {
   assert.equal(fechaPagoMes('2026-12', 5), '2027-01-05');
   assert.deepEqual(retencion(10000, 10), { monto: 10000, isr: 1000, neto: 9000 });
   assert.deepEqual(retencion(10000, null), { monto: 10000, isr: 0, neto: 10000 });
+  assert.equal(validarConfig('mensual', { diaPago: 5, categorias: [{}] }).config.isrPct, 15, 'ISR por defecto: 15 %');
+  assert.equal(validarConfig('mensual', { diaPago: 5, isrPct: 0, categorias: [{}] }).config.isrPct, 0, 'se puede poner 0');
   const malo = validarConfig('anual', { categorias: Array.from({ length: 8 }, () => ({ monto: 1 })), metaMeses: 12 });
   assert.ok(malo.errores.categorias);
   const ok = validarConfig('anual', { categorias: [{ monto: 1000, modo: 'rangos', rangos: 5 }], metaMeses: 12 });
   assert.deepEqual(ok.errores, {});
   assert.equal(ok.config.categorias[0].id, 'C1');
-  assert.ok(validarConfig('rango', { diaPago: 5 }).errores.valorPorReceta);
+  assert.ok(validarConfig('rango', { diaPago: 5 }).errores.tabla);
 });
 
 test('API: configuración con versiones, participaciones, cierre congelado y pago único', async () => {
@@ -101,8 +116,9 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     await receta('2026-10-03'); await receta('2026-10-20', 2); await receta('2026-10-21', 1, 'rechazada'); await receta('2026-11-05');
 
     // Rango: configuración versionada
-    assert.equal((await call('POST', '/api/aportes/config/rango', { valorPorReceta: 50, diaPago: 5 }, tok.sup)).status, 403);
-    assert.equal((await call('POST', '/api/aportes/config/rango', { valorPorReceta: 50, diaPago: 5, isrPct: 10 }, tok.ger)).body.item.version, 1);
+    const TABLA = [{ min: 1, max: 1, monto: 50 }, { min: 2, max: null, monto: 100 }];
+    assert.equal((await call('POST', '/api/aportes/config/rango', { tabla: TABLA, diaPago: 5 }, tok.sup)).status, 403);
+    assert.equal((await call('POST', '/api/aportes/config/rango', { tabla: TABLA, diaPago: 5, isrPct: 10 }, tok.ger)).body.item.version, 1);
     const prR = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01' }, tok.ger)).body.item;
     assert.equal((await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01' }, tok.ger)).status, 409, 'una por modalidad');
     const vista = (await call('POST', '/api/aportes/rango/previsualizar', { mes: '2026-10' }, tok.sup)).body;
@@ -110,7 +126,7 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     assert.equal((await call('POST', '/api/aportes/rango/cerrar', { mes: '2027-01' }, tok.ger)).status, 409, 'mes en curso');
     assert.equal((await call('POST', '/api/aportes/rango/cerrar', { mes: '2026-11' }, tok.ger)).body.item.mesesCerrados, 2, 'cierra octubre y noviembre en orden');
     // Un cambio de configuración no toca lo cerrado
-    await call('POST', '/api/aportes/config/rango', { valorPorReceta: 80, diaPago: 5, isrPct: 10 }, tok.ger);
+    await call('POST', '/api/aportes/config/rango', { tabla: [{ min: 1, max: null, monto: 80 }], diaPago: 5, isrPct: 10 }, tok.ger);
     let d = (await call('GET', `/api/aportes/participaciones/${prR.id}`, null, tok.sup)).body.item;
     assert.deepEqual(d.periodos.map((x) => [x.mes, x.generado, x.configVersion]), [['2026-10', 100, 1], ['2026-11', 50, 1]]);
     assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto, x.listo, x.desde]), [['2026-10', 100, true, '2026-11-05'], ['2026-11', 50, true, '2026-12-05']]);

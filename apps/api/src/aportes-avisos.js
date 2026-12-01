@@ -31,10 +31,20 @@ export function sugerencias({ tipo, periodo, ciclo = null, config = {}, nombres 
     else if (!(periodo.pagable > 0)) out.push({ p: 2, t: 'Tu aporte del mes quedó en espera: se paga, junto con lo acumulado, el primer mes en que un medicamento llegue a sus meses mínimos con receta.' });
     else out.push({ p: 9, t: 'Cumpliste este mes. Mantén las recetas para seguir cobrando cada mes.' });
   } else if (tipo === 'rango') {
-    const n = Number(periodo?.resultado?.recetas) || 0; const min = Number(config.minRecetas) || 0;
-    if (min && n < min) out.push({ p: 1, t: `Te falta${min - n === 1 ? '' : 'ron'} ${fmt(min - n)} receta(s) para el mínimo de ${fmt(min)} al mes. Con el mínimo, cada receta suma ${RD(config.valorPorReceta)}.` });
-    else if (n) out.push({ p: 9, t: `Sumaste ${fmt(n)} receta(s) válidas. Cada receta más suma ${RD(config.valorPorReceta)}.` });
-    else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas. Cada receta con medicamentos del programa suma ${RD(config.valorPorReceta)}.` });
+    const r = periodo?.resultado ?? {}; const n = Number(r.recetas) || 0;
+    if (Array.isArray(config.tabla)) {
+      const sig = r.siguiente; const rg = r.rango;
+      const tramo = (x) => (x.max == null ? `${fmt(x.min)} o más` : `de ${fmt(x.min)} a ${fmt(x.max)}`);
+      if (!rg && sig) out.push({ p: 1, t: `Tuviste ${fmt(n)} receta(s) válida(s). Con ${fmt(sig.faltan)} más llegas al primer rango (${tramo(sig)} recetas): ${RD(sig.monto)} al mes.` });
+      else if (rg && sig) out.push({ p: 2, t: `Estás en el rango ${tramo(rg)} recetas (${RD(rg.monto)}). Con ${fmt(sig.faltan)} receta(s) más pasas al rango ${tramo(sig)}: ${RD(sig.monto)}.` });
+      else if (rg) out.push({ p: 9, t: `Estás en el rango más alto (${tramo(rg)} recetas): ${RD(rg.monto)}. Mantén el ritmo.` });
+      else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas.` });
+    } else {
+      const min = Number(config.minRecetas) || 0;
+      if (min && n < min) out.push({ p: 1, t: `Te falta${min - n === 1 ? '' : 'ron'} ${fmt(min - n)} receta(s) para el mínimo de ${fmt(min)} al mes. Con el mínimo, cada receta suma ${RD(config.valorPorReceta)}.` });
+      else if (n) out.push({ p: 9, t: `Sumaste ${fmt(n)} receta(s) válidas. Cada receta más suma ${RD(config.valorPorReceta)}.` });
+      else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas. Cada receta con medicamentos del programa suma ${RD(config.valorPorReceta)}.` });
+    }
   }
   return out.sort((a, b) => a.p - b.p).slice(0, 4).map((x) => x.t);
 }
@@ -42,7 +52,8 @@ export function sugerencias({ tipo, periodo, ciclo = null, config = {}, nombres 
 /** Aviso del mes cerrado para el médico: lo recetado, su resultado y las sugerencias. */
 export function avisoMes({ tipo, periodo, ciclo = null, config = {}, nombres = new Map(), mensaje = null }) {
   const meds = (periodo.resultado?.meds ?? []).filter((m) => m.cajas > 0 || m.pct > 0);
-  const recetado = tipo === 'rango' ? `${fmt(periodo.resultado?.recetas)} receta(s) válida(s).`
+  const rg = periodo.resultado?.rango;
+  const recetado = tipo === 'rango' ? `${fmt(periodo.resultado?.recetas)} receta(s) válida(s)${rg ? `, rango ${rg.max == null ? `${fmt(rg.min)} o más` : `de ${fmt(rg.min)} a ${fmt(rg.max)}`}` : ''}.`
     : meds.length ? meds.map((m) => `${nombres.get(m.medicamentoId) ?? 'Medicamento'}: ${m.cajas != null ? `${fmt(m.cajas)} caja(s), ` : ''}${fmt(m.pct)} % de prescripción`).join('; ') + '.'
       : 'Sin recetas aprobadas de tus medicamentos del programa.';
   const resultado = tipo === 'anual'
