@@ -82,11 +82,15 @@ test('cuenta de banco del médico: quién la ve completa y quién la registra; a
     const med = await data.insert('medicos', { nombre: 'Dr. Ejemplo Sin Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
     assert.equal((await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do' }, sup.t)).status, 403);
     assert.equal((await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'otro', tipo: 'ahorro', numero: '12' }, fin.t)).status, 422);
-    const g = await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do' }, fin.t);
-    assert.deepEqual([g.status, g.body.item.numero, g.body.item.bancoNombre, g.body.item.titular], [200, '123456789', 'Scotiabank', 'Dr. Ejemplo Sin Cuenta']);
-    assert.equal((await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, sup.t)).body.cuenta.numero, '····6789', 'supervisión: enmascarado');
+    const sinCed = await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do' }, fin.t);
+    assert.equal(sinCed.body.item.estadoDatos, 'incompletos', 'sin cédula: datos incompletos');
+    assert.equal((await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123456789', identificacion: '0011234' }, fin.t)).status, 422, 'cédula de 11 dígitos');
+    const g = await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do', identificacion: '001-1234567-8' }, fin.t);
+    assert.deepEqual([g.status, g.body.item.numero, g.body.item.bancoNombre, g.body.item.titular, g.body.item.identificacion, g.body.item.estadoDatos], [200, '123456789', 'Scotiabank', 'Dr. Ejemplo Sin Cuenta', '001-1234567-8', 'completos']);
+    const vs = (await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, sup.t)).body.cuenta;
+    assert.deepEqual([vs.numero, vs.identificacion], ['····6789', '····5678'], 'supervisión: enmascarado');
     assert.equal((await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, ger.t)).body.cuenta.numero, '123456789');
-    assert.ok(!JSON.stringify(store.audit).includes('123456789'), 'la auditoría no guarda el número completo');
+    assert.ok(!JSON.stringify(store.audit).includes('123456789') && !JSON.stringify(store.audit).includes('00112345678'), 'la auditoría no guarda el número ni la cédula');
     // Pago de un mes: el médico sin cuenta en el portal recibe el aviso en el correo de su cuenta de banco
     await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, medicamentos: [] }, ger.t);
     const p = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-10-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;

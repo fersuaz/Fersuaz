@@ -18,7 +18,11 @@ export const enmascarar = (numero) => `····${String(numero ?? '').slice(-4)}
 
 export function createBanco({ data, users, audit }) {
   const activo = (a) => a?.status === STATUS.ACTIVO;
-  const vista = (c, completo) => c && ({ ...c, bancoNombre: BANCOS_MEDICO[c.banco], tipoNombre: TIPOS_CUENTA[c.tipo], numero: completo ? c.numero : enmascarar(c.numero), completo });
+  // Cédula: 001-1234567-8 cuando son 11 dígitos; enmascarada igual que el número para quien no la ve completa.
+  const cedulaVisible = (x) => (/^\d{11}$/.test(x) ? `${x.slice(0, 3)}-${x.slice(3, 10)}-${x.slice(10)}` : x);
+  const vista = (c, completo) => c && ({ ...c, bancoNombre: BANCOS_MEDICO[c.banco], tipoNombre: TIPOS_CUENTA[c.tipo], numero: completo ? c.numero : enmascarar(c.numero),
+    identificacion: c.identificacion ? (completo ? cedulaVisible(c.identificacion) : enmascarar(c.identificacion)) : null,
+    estadoDatos: c.medicoId ? (c.identificacion && c.correo ? 'completos' : 'incompletos') : 'completos', completo });
   const deUsuario = async (id) => (await data.list('cuentasBanco', { usuarioId: id }))[0] ?? null;
 
   async function ver(actor, usuarioId) {
@@ -88,9 +92,12 @@ export function createBanco({ data, users, audit }) {
     if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
     const correo = String(input.correo ?? '').trim().toLowerCase();
     if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    const identificacion = String(input.identificacion ?? '').toUpperCase().replace(/[\s-]/g, '');
+    if (identificacion && !/^[A-Z0-9]{5,20}$/.test(identificacion)) e.identificacion = 'Escribe la cédula (11 dígitos) o el pasaporte, sin otros signos.';
+    else if (/^\d+$/.test(identificacion) && identificacion.length !== 11) e.identificacion = 'La cédula tiene 11 dígitos.';
     if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
     const antes = await deMedico(m.id);
-    const datos = { medicoId: m.id, banco: input.banco, tipo: input.tipo, numero, titular: titular.slice(0, 120), correo: correo || '', actualizadoPor: actor.id };
+    const datos = { medicoId: m.id, banco: input.banco, tipo: input.tipo, numero, titular: titular.slice(0, 120), correo: correo || '', identificacion: identificacion || null, actualizadoPor: actor.id };
     const c = antes ? await data.update('cuentasBanco', antes.id, datos) : await data.insert('cuentasBanco', datos);
     await audit({ actorId: actor.id, action: antes ? 'cuenta_banco_medico_actualizada' : 'cuenta_banco_medico_registrada', entity: 'cuenta_banco', entityId: c.id,
       before: antes ? { banco: antes.banco, tipo: antes.tipo, numero: enmascarar(antes.numero) } : null, after: { medicoId: m.id, banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero) } });

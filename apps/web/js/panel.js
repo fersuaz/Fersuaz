@@ -1471,11 +1471,12 @@ async function editarBancoMedico(medicoId, nombre) {
   const numero = h('input', { id: 'bm-numero', inputmode: 'numeric', autocomplete: 'off', value: c?.completo ? c.numero : '', placeholder: c && !c.completo ? c.numero : 'Solo dígitos' });
   const titular = h('input', { id: 'bm-titular', value: c?.titular ?? actual.titularSugerido ?? nombre ?? '' });
   const correo = h('input', { id: 'bm-correo', type: 'email', value: c?.correo || actual.correoSugerido || '' });
+  const ced = h('input', { id: 'bm-ced', inputmode: 'numeric', autocomplete: 'off', value: c?.completo ? c.identificacion ?? '' : '', placeholder: c?.identificacion && !c.completo ? c.identificacion : '001-1234567-8' });
   const err = h('div', { role: 'alert' });
   const f = (id, etq, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq, ayuda ? h('span', { class: 'hint' }, ` ${ayuda}`) : null), el);
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Cuenta de banco de ${nombre}`;
   $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Es la cuenta donde se le transfieren sus aportes. El número completo solo lo ven el médico, finanzas, la gerencia y la administración.'),
-    h('div', { class: 'ap-fechas' }, f('bm-banco', 'Banco', banco), f('bm-tipo', 'Tipo de cuenta', tipo)), f('bm-numero', 'Número de cuenta', numero), f('bm-titular', 'Titular', titular),
+    h('div', { class: 'ap-fechas' }, f('bm-banco', 'Banco', banco), f('bm-tipo', 'Tipo de cuenta', tipo)), f('bm-numero', 'Número de cuenta', numero), h('div', { class: 'ap-fechas' }, f('bm-titular', 'Titular', titular), f('bm-ced', 'Cédula del titular', ced, '(o pasaporte)')),
     f('bm-correo', 'Correo para el aviso de pago', correo, '(opcional; si el médico no tiene cuenta en el portal, el aviso le llega aquí)'), err);
   $('#dialogo-ok').textContent = c ? 'Guardar cambios' : 'Guardar cuenta';
   for (;;) {
@@ -1483,7 +1484,7 @@ async function editarBancoMedico(medicoId, nombre) {
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return false;
     err.replaceChildren();
-    try { await api('POST', `/api/aportes/medicos/${medicoId}/banco`, { banco: banco.value, tipo: tipo.value, numero: numero.value || (c?.completo ? c.numero : ''), titular: titular.value, correo: correo.value }); aviso('Cuenta de banco guardada.', 'ok'); return true; }
+    try { await api('POST', `/api/aportes/medicos/${medicoId}/banco`, { banco: banco.value, tipo: tipo.value, numero: numero.value || (c?.completo ? c.numero : ''), titular: titular.value, correo: correo.value, identificacion: ced.value || (c?.completo ? c.identificacion ?? '' : '') }); return true; }
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
   }
 }
@@ -1496,7 +1497,9 @@ function tarjetaBanco(p, cuenta, { editable }) {
     c ? h('dl', { class: 'pm-banco-datos' },
       h('div', {}, h('dt', {}, 'Banco'), h('dd', {}, c.bancoNombre)), h('div', {}, h('dt', {}, 'Tipo'), h('dd', {}, c.tipoNombre)),
       h('div', {}, h('dt', {}, 'Número'), h('dd', { class: 'pm-numero' }, c.numero, c.completo ? botonCopiar(c.numero, 'el número de cuenta') : null)),
-      h('div', {}, h('dt', {}, 'Titular'), h('dd', {}, c.titular)))
+      h('div', {}, h('dt', {}, 'Titular'), h('dd', {}, c.titular)),
+      h('div', {}, h('dt', {}, 'Cédula'), h('dd', { class: 'pm-numero' }, c.identificacion ?? 'Pendiente', c.identificacion && c.completo ? botonCopiar(c.identificacion, 'la cédula') : null)),
+      h('div', {}, h('dt', {}, 'Estado'), h('dd', {}, h('span', { class: `chip ${c.estadoDatos === 'completos' ? 'ok' : 'pendiente'}` }, c.estadoDatos === 'completos' ? 'Datos completos' : 'Datos incompletos'))))
       : h('p', { class: 'hint' }, editable ? 'Todavía no tiene cuenta registrada. Agrégala para poder transferirle.' : 'Todavía no tiene cuenta registrada.'));
 }
 
@@ -1514,7 +1517,7 @@ async function pagarAporte(p, x) {
     h('p', { class: 'hint' }, `${APORTE_NOMBRE[p.tipo]}: ${x.titulo}`),
     h('div', { class: 'pg-monto' }, h('span', {}, 'Monto a transferir'), h('strong', {}, RD(neto)), botonCopiar(neto.toFixed(2), 'el monto')),
     h('dl', { class: 'pg-desglose' }, h('div', {}, h('dt', {}, 'Monto del período'), h('dd', {}, RD(x.monto))), h('div', {}, h('dt', {}, x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %` : 'ISR'), h('dd', {}, x.isrPct ? `− ${RD(isr)}` : 'No se retiene'))),
-    cuenta ? h('div', { class: 'pg-cuenta' }, h('div', {}, h('span', { class: 'hint' }, `${cuenta.bancoNombre}, cuenta de ${cuenta.tipoNombre.toLowerCase()}`), h('strong', { class: 'pm-numero' }, cuenta.numero), h('span', { class: 'hint' }, cuenta.titular)),
+    cuenta ? h('div', { class: 'pg-cuenta' }, h('div', {}, h('span', { class: 'hint' }, `${cuenta.bancoNombre}, cuenta de ${cuenta.tipoNombre.toLowerCase()}`), h('strong', { class: 'pm-numero' }, cuenta.numero), h('span', { class: 'hint' }, `${cuenta.titular}${cuenta.identificacion ? `, cédula ${cuenta.identificacion}` : ''}`)),
       cuenta.completo ? botonCopiar(cuenta.numero, 'el número de cuenta') : null)
       : h('div', { class: 'aviso' }, 'El médico no tiene cuenta de banco registrada. Puedes pagar por otra vía (cheque, efectivo) y anotarlo en la referencia, o agregar la cuenta en su perfil.'),
     h('div', { class: 'field' }, h('label', { for: 'pg-ref' }, 'Referencia del pago', h('span', { class: 'hint' }, ' (opcional)')), ref),
@@ -1525,7 +1528,7 @@ async function pagarAporte(p, x) {
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return false;
     err.replaceChildren();
-    try { await api('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: x.clave, referencia: ref.value }); aviso(`Pago registrado: ${RD(neto)} a ${p.medico}.`, 'ok'); return true; }
+    try { await api('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: x.clave, referencia: ref.value }); return true; }
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
   }
 }
@@ -1552,7 +1555,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       p.medicoConCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
         const texto = await confirmar(`Mensaje a ${p.medico}`, 'Le llega en su campana y por correo, como mensaje del departamento comercial.', { okTexto: 'Enviar', pedirMotivo: true, etiquetaMotivo: 'Mensaje o sugerencia', sugerencias: (p.sugerencias ?? []).slice(0, 3).map((x) => ({ texto: x })) });
         if (!texto) return;
-        try { await api('POST', `/api/aportes/participaciones/${p.id}/mensaje`, { texto }); aviso('Mensaje enviado.', 'ok'); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+        try { await api('POST', `/api/aportes/participaciones/${p.id}/mensaje`, { texto }); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
       } }, 'Enviar mensaje') : null,
       p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
         : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null);
