@@ -15,6 +15,8 @@ import { hoyRD } from './periodos.js';
 import { normalizeName } from './validation.js';
 
 export const KM_HOTEL = 150;
+/** Comida de un día sin dormir fuera: solo almuerzo. Si el perfil tiene su almuerzo desglosado, se usa ese. */
+export const ALMUERZO_DEFECTO = 500;
 export const HORARIO_DEFECTO = { am: { desde: '08:00', hasta: '12:30' }, pm: { desde: '14:00', hasta: '18:00' } };
 /** Feriados oficiales (Ministerio de Trabajo, Ley 139-97): el día libre, ya trasladado. Editables en el sistema. */
 export const FERIADOS_OFICIALES = [
@@ -208,8 +210,10 @@ export function aplicarFeriados(dias, feriados, { arrastre = [] } = {}) {
 }
 
 /**
- * Costo de cada día y del mes. `base`: { comidaDentro, comidaFuera, rendimiento, precioDe(fecha), hotelDe(prov, mun),
- * esDentro(prov, mun), usaReembolso, reembolsoPorKm }. Los km vienen en cada día (mapa o a mano).
+ * Costo de cada día y del mes. `base`: { almuerzo, desayuno, cena, comidaNoche, rendimiento, precioDe(fecha),
+ * hotelDe(prov, mun), esDentro(prov, mun), usaReembolso, reembolsoPorKm }. Los km vienen en cada día (mapa o a mano).
+ * Comida: sin dormir fuera, solo almuerzo. Durmiendo fuera: desayuno (salvo que el hotel calificado lo incluya),
+ * almuerzo y cena.
  */
 export function costearPlan(dias, base) {
   const porProv = new Map(); const porMun = new Map(); const avisos = [];
@@ -222,12 +226,22 @@ export function costearPlan(dias, base) {
     if (km != null && base.usaReembolso) combustible = r2(km * base.reembolsoPorKm);
     else if (km != null && base.rendimiento) { const p = base.precioDe(d.fecha); if (p) combustible = calcularCombustible({ kilometros: km, rendimientoKmGalon: base.rendimiento, precioGalon: p }).costo; }
     const fuera = tandas.some((t) => !base.esDentro(t.provincia, t.municipio));
-    const comida = (fuera ? base.comidaFuera : base.comidaDentro) ?? null;
-    let hotel = 0; let hotelNombre = null;
+    let hotel = 0; let hotelNombre = null; let h = null;
     if (d.duermeFuera) {
       const fin = d.pm?.municipio ? d.pm : tandas.at(-1);
-      const h = fin ? base.hotelDe(fin.provincia, fin.municipio) : null;
+      h = fin ? base.hotelDe(fin.provincia, fin.municipio) : null;
       if (h) { hotel = h.precio; hotelNombre = h.nombre; } else { hotel = null; avisos.push(`${d.fecha}: no hay hotel registrado con precio en ${fin?.municipio ?? 'esa zona'}. Regístralo en Hoteles.`); }
+    }
+    // Comida: sin noche fuera, solo almuerzo; con noche fuera, desayuno (si el hotel no lo da), almuerzo y cena.
+    let comida = null; let comidas = null;
+    if (!d.duermeFuera) { comida = base.almuerzo ?? null; comidas = { almuerzo: comida }; }
+    else if (base.desayuno != null && base.cena != null) {
+      const desayuno = h?.desayunoIncluido ? 0 : base.desayuno;
+      comida = r2(desayuno + base.almuerzo + base.cena); comidas = { desayuno, almuerzo: base.almuerzo, cena: base.cena, desayunoEnHotel: Boolean(h?.desayunoIncluido) };
+    } else if (base.comidaNoche != null) {
+      const rebaja = h?.desayunoIncluido ? Number(h.valorDesayuno) || 0 : 0;
+      if (h?.desayunoIncluido && !rebaja) avisos.push(`${h.nombre} incluye desayuno, pero no se sabe cuánto rebajar: pon desayuno, almuerzo y cena en el perfil de viático o el valor del desayuno en el hotel.`);
+      comida = r2(base.comidaNoche - rebaja); comidas = { diaCompleto: base.comidaNoche, desayunoEnHotel: Boolean(h?.desayunoIncluido), rebaja };
     }
     const total = [combustible, comida, hotel].every((v) => v != null) ? r2(combustible + comida + hotel) : null;
     // Reparto por municipio: cada tanda lleva su parte del día; el hotel va al municipio donde se duerme.
@@ -237,14 +251,14 @@ export function costearPlan(dias, base) {
       sumar(porMun, `${t.provincia}|${t.municipio}`, parte); sumar(porProv, t.provincia, { ...parte, nombre: t.provincia });
     }
     if (d.duermeFuera && hotel) { const fin = d.pm?.municipio ? d.pm : tandas.at(-1); sumar(porMun, `${fin.provincia}|${fin.municipio}`, { hotel, noches: 1, provincia: fin.provincia, nombre: fin.municipio }); sumar(porProv, fin.provincia, { hotel, noches: 1, nombre: fin.provincia }); }
-    return { ...d, costo: { km, combustible, comida, hotel, hotelNombre, total, fuera } };
+    return { ...d, costo: { km, combustible, comida, comidas, hotel, hotelNombre, total, fuera } };
   });
   const trabajados = out.filter((d) => d.seTrabaja);
   const suma = (k) => r2(trabajados.reduce((s, d) => s + (d.costo?.[k] ?? 0), 0));
   const lista = (m) => [...m.values()].map((x) => ({ nombre: x.nombre, provincia: x.provincia, km: r2(x.km), combustible: r2(x.combustible), comida: r2(x.comida), hotel: r2(x.hotel), noches: x.noches, tandas: x.tandas, dias: x.dias.size, total: r2(x.combustible + x.comida + x.hotel) })).sort((a, b) => b.total - a.total);
   if (trabajados.some((d) => d.km == null)) avisos.push(`${trabajados.filter((d) => d.km == null).length} día(s) sin km: escríbelos o calcula la ruta en el mapa.`);
   if (base.rendimiento == null && !base.usaReembolso) avisos.push('Falta el rendimiento del vehículo en el perfil de viático: no se puede calcular el combustible.');
-  if (base.comidaDentro == null) avisos.push('Falta la tarifa de comida en el perfil de viático.');
+  if (out.some((d) => d.seTrabaja && d.duermeFuera && d.costo?.comida == null)) avisos.push('Falta la comida de los días que duerme fuera: pon desayuno, almuerzo y cena en el perfil de viático.');
   return {
     dias: out,
     totales: { km: suma('km'), combustible: suma('combustible'), comida: suma('comida'), hotel: suma('hotel'), noches: trabajados.filter((d) => d.duermeFuera).length, diasTrabajo: trabajados.length, feriados: out.filter((d) => d.feriado).length, total: r2(suma('combustible') + suma('comida') + suma('hotel')) },
@@ -306,15 +320,18 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const tipo = v.combustible === 'hibrido' ? v.combustibleHibrido : v.combustible;
     const precios = (await data.list('precios')).filter((p) => p.combustible === tipo).sort((a, b) => a.vigenteDesde.localeCompare(b.vigenteDesde));
     const desg = perfil?.comidaDesglose ? r2(perfil.comidaDesglose.desayuno + perfil.comidaDesglose.almuerzo + perfil.comidaDesglose.cena) : null;
-    const comidaDentro = desg ?? perfil?.publico?.comidaDentro ?? perfil?.tarifaAlimentacion ?? null;
-    const comidaFuera = desg ?? perfil?.publico?.comidaFuera ?? perfil?.tarifaAlimentacion ?? null;
+    const cd = perfil?.comidaDesglose ?? null;
+    const almuerzo = Number(cd?.almuerzo) > 0 ? Number(cd.almuerzo) : ALMUERZO_DEFECTO;
+    const conDesglose = cd && (Number(cd.desayuno) > 0 || Number(cd.cena) > 0);
+    const comidaNoche = desg ?? perfil?.publico?.comidaFuera ?? perfil?.tarifaAlimentacion ?? null;
     return {
       perfil, residencia: perfil?.residencia ?? null, zona,
       rendimiento: v.propiedad === 'ninguno' ? null : v.rendimiento ?? null,
       usaReembolso: v.propiedad === 'propio' && perfil?.reembolsoPorKm != null, reembolsoPorKm: perfil?.reembolsoPorKm ?? null,
-      comidaDentro, comidaFuera,
+      almuerzo, desayuno: conDesglose ? Number(cd.desayuno) || 0 : null, cena: conDesglose ? Number(cd.cena) || 0 : null, comidaNoche: conDesglose ? null : comidaNoche,
       precioDe: (fecha) => { let p = null; for (const x of precios) if (x.vigenteDesde <= fecha) p = x.precioGalon; return p ?? precios[0]?.precioGalon ?? null; },
-      hotelDe: (prov, mun) => { const e = elegirHotel(hoteles, prov, mun); return e ? { precio: precioFinal(e.hotel), nombre: e.hotel.nombre } : null; },
+      // Solo hoteles calificados (cumplen los requisitos) y con precio confirmado.
+      hotelDe: (prov, mun) => { const e = elegirHotel(hoteles, prov, mun); return e ? { precio: precioFinal(e.hotel), nombre: e.hotel.nombre, desayunoIncluido: e.hotel.desayunoIncluido === true, valorDesayuno: e.hotel.valorDesayuno ?? null } : null; },
       esDentro: (prov, mun) => (zona?.provincias?.length ? dentroDeZona(zona, prov, mun) : prov === perfil?.residencia?.provincia),
     };
   }

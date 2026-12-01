@@ -6265,8 +6265,9 @@ function gastosPlan(plan) {
     h('div', { class: 'tarjeta pr-frase' },
       h('p', {}, `En ${mesLargo(plan.mes)}, ${nombre} trabaja ${t.diasTrabajo} día(s) en ${provs.length} provincia(s) y recorre unos ${fmtN.format(Math.round(t.km))} km. Para eso recibe `, h('strong', {}, RD(t.total)),
         `: ${RD(t.combustible)} de combustible, ${RD(t.comida)} de comida${t.noches ? ` y ${RD(t.hotel)} de hotel por ${t.noches} noche(s) fuera de casa` : ''}.`),
+      h('p', { class: 'hint' }, 'Comida: los días que regresa a casa, solo almuerzo. Los días que duerme fuera, desayuno, almuerzo y cena; si el hotel calificado incluye el desayuno, ese no se paga.'),
       h('p', { class: 'hint' }, 'Esto es solo viáticos. El salario se paga aparte y no está incluido aquí.')),
-    h('div', { class: 'pr-kpis' }, kpi('Total del mes', RD(t.total)), kpi('Combustible', RD(t.combustible), `${fmtN.format(Math.round(t.km))} km`), kpi('Comida', RD(t.comida), `${t.diasTrabajo} día(s)`),
+    h('div', { class: 'pr-kpis' }, kpi('Total del mes', RD(t.total)), kpi('Combustible', RD(t.combustible), `${fmtN.format(Math.round(t.km))} km`), kpi('Comida', RD(t.comida), t.noches ? `${t.diasTrabajo - t.noches} con almuerzo, ${t.noches} con 3 comidas` : `${t.diasTrabajo} almuerzo(s)`),
       kpi('Hotel', RD(t.hotel), `${t.noches} noche(s)`), kpi('Feriados', fmtN.format(t.feriados), t.feriados ? 'Marcados en el plan' : 'Ninguno este mes')),
     (c.avisos ?? []).length ? h('div', { class: 'aviso' }, h('strong', {}, 'Revisa antes de aprobar'), h('ul', { class: 'pr-avisos' }, c.avisos.map((a) => h('li', {}, a)))) : null,
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Cuánto se gasta en cada provincia'),
@@ -6426,7 +6427,7 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
         h('div', { class: 'pr-tandas' }, tandaEl('am'), tandaEl('pm')),
         (d.movidas ?? []).length ? h('p', { class: 'pr-movidas' }, h('strong', {}, `También, por el feriado del ${diaCorto(d.movidoDe[0])}: `), d.movidas.map((t) => t.municipio ?? t.texto).filter(Boolean).join(' y '), '.') : null),
       h('div', { class: 'pr-dia-lado' }, kmEl, nocheEl,
-        d.costo?.total != null ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(d.costo.total)))
+        d.costo?.total != null ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(d.costo.total)), h('small', { class: 'pr-costo-det' }, d.duermeFuera ? (d.costo.comidas?.desayunoEnHotel ? 'Almuerzo y cena; desayuno en el hotel' : 'Desayuno, almuerzo y cena') : 'Almuerzo'))
           : d.costo && !libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático sin combustible'), h('strong', {}, RD((d.costo.comida ?? 0) + (d.costo.hotel ?? 0))), h('small', {}, d.costo.km == null ? 'Faltan los km' : 'Falta el rendimiento o el precio'))
           : libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(0))) : null));
   }
