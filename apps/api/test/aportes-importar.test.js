@@ -156,3 +156,29 @@ test('importar por API: solo administración, vista previa, aplicar sin duplicar
     assert.ok(store.audit.some((a) => a.action === 'aportes_historial_importado'));
   } finally { server.close(); }
 });
+
+test('médicos repetidos: mismo nombre en otro orden, con título o sin un apellido se importan una sola vez', async () => {
+  const { claveMedico, buscadorMedicos, planImportacion } = await import('../src/aportes-importar.js');
+  assert.equal(claveMedico('Dra. Ejemplo Ana Prueba'), claveMedico('PRUEBA EJEMPLO ANA'));
+  const buscar = buscadorMedicos([{ nombre: 'Ejemplo Pedro Prueba Uno' }, { nombre: 'Ejemplo Rosa Dos' }, { nombre: 'Ejemplo Rosa Tres' }]);
+  assert.equal(buscar('PEDRO EJEMPLO').como, 'parecido');
+  assert.equal(buscar('Rosa Ejemplo').x, undefined, 'dos posibles: no se une');
+  assert.equal(buscar('Rosa Ejemplo').dudosos.length, 2);
+  const plan = planImportacion({
+    hastaMes: '2026-12', medicos: [{ id: 'm1', nombre: 'Dr. Ejemplo Luis Prueba' }], medicamentos: [],
+    fuente: {
+      doctorProfiles: [{ nombre: 'EJEMPLO ANA PRUEBA', tipoAporte: 'Aporte ME' }, { nombre: 'Prueba Ejemplo Ana', tipoAporte: 'Aporte ME' }],
+      maPayments: [{ id: 'p1', doctorName: 'Ana Prueba Ejemplo', type: 'Aporte ME', period: '2026-05', amount: 100 }],
+      base: { economicos: [{ nombre: 'LUIS EJEMPLO', montoPagar: 5000, medicamentos: [] }, { nombre: 'ANA EJEMPLO PRUEBA', montoPagar: 3000, medicamentos: [] }], tabla: [] },
+    },
+  });
+  assert.equal(plan.items.length, 2, 'Ana una vez y Luis una vez');
+  const luis = plan.items.find((x) => x.medicoId === 'm1');
+  assert.ok(luis, 'Luis se liga al médico que ya existe');
+  assert.deepEqual(luis.aportes.map((a) => a.tipo), ['mensual']);
+  const ana = plan.items.find((x) => x.nombre === 'EJEMPLO ANA PRUEBA');
+  assert.deepEqual(ana.aportes.map((a) => a.tipo).sort(), ['mensual']);
+  assert.equal(plan.pagos.length, 0, 'el pago anual no tiene modalidad anual importada (sin datos), pero sí encuentra al médico');
+  assert.ok(!plan.avisos.some((a) => /no se encontró el médico/.test(a)));
+  assert.ok(plan.unidos.length >= 2, JSON.stringify(plan.unidos));
+});

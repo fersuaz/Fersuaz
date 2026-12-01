@@ -11,6 +11,38 @@ const CATEGORIA = /^C[1-7]$/;
 export function norm(s) {
   return String(s ?? '').replace(/#/g, 'N').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
+/**
+ * Clave de un médico para no repetirlo: las mismas palabras en cualquier orden, sin títulos ni conectores.
+ * "Dra. Lisania Paulino García" y "PAULINO GARCIA LISANIA" son el mismo médico.
+ */
+const RELLENO_MED = new Set(['dr', 'dra', 'doctor', 'doctora', 'lic', 'licda', 'de', 'del', 'la', 'las', 'los', 'y']);
+export function claveMedico(s) {
+  return norm(s).split(' ').filter((w) => w && !RELLENO_MED.has(w)).sort().join(' ');
+}
+/**
+ * Busca un médico por nombre: primero con las mismas palabras; si no, uno solo cuyo nombre contiene todas las
+ * palabras del otro (al menos dos): "PEDRO ALCALA" y "Pedro Alcalá Martínez". Si hay dos o más posibles, no une.
+ */
+export function buscadorMedicos(lista, nombreDe = (x) => x.nombre, { primero = false } = {}) {
+  const exactos = new Map(); const fichas = [];
+  for (const x of lista) {
+    const k = claveMedico(nombreDe(x)); if (!k) continue;
+    // Mismo nombre dos veces: en la fuente es el mismo médico (se usa el primero); en el portal nuevo es dudoso.
+    if (!exactos.has(k)) exactos.set(k, x); else if (!primero) exactos.set(k, null);
+    fichas.push({ x, w: new Set(k.split(' ')) });
+  }
+  return (nombre) => {
+    const k = claveMedico(nombre); if (!k) return { x: undefined };
+    if (exactos.has(k)) return { x: exactos.get(k), como: 'exacto' };
+    const w = k.split(' '); if (w.length < 2) return { x: undefined };
+    const cands = fichas.filter((f) => {
+      const [corto, largo] = w.length <= f.w.size ? [w, f.w] : [[...f.w], new Set(w)];
+      return corto.length >= 2 && corto.every((t) => largo.has(t));
+    });
+    const unicos = [...new Set(cands.map((c) => c.x))];
+    return unicos.length === 1 ? { x: unicos[0], como: 'parecido' } : { x: undefined, dudosos: unicos.length > 1 ? unicos : null };
+  };
+}
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const primero = (...xs) => { for (const x of xs) { const n = num(x); if (n !== null) return n; } return null; };
@@ -195,25 +227,27 @@ function periodosDe(tipo, snap, base, hastaMes, emparejar, avisos, nombre) {
  */
 export function fusionarBase(perfiles = [], base = {}) {
   const out = perfiles.map((p) => ({ ...p }));
-  const porNombre = new Map(out.map((p, i) => [norm(p.nombre), i]));
-  let agregados = 0;
+  let agregados = 0; const unidos = [];
+  const buscar = () => buscadorMedicos(out, undefined, { primero: true });
   for (const [lista, tipoViejo] of [[base.economicos ?? [], 'Aporte Económico'], [base.tabla ?? [], 'Aporte por Tabla']]) {
     for (const r of lista) {
-      const k = norm(r.nombre); if (!k) continue;
+      const k = claveMedico(r.nombre); if (!k) continue;
+      const hallado = buscar()(r.nombre);
       const snap = { tipoAporte: tipoViejo, fechaAceptacion: r.fechaAceptacion, fechaInicio: r.fechaInicio, fechaActivacion: r.fechaActivacion, estado: r.estado,
         montoMensual: tipoViejo === 'Aporte Económico' ? r.montoPagar : undefined, medicamentos: r.medicamentos ?? [], monthlyRecords: {}, deBase: true };
-      if (!porNombre.has(k)) {
+      if (!hallado.x) {
         out.push({ nombre: r.nombre, especialidad: r.especialidad, centro: r.centro, zona: r.zona, estado: r.estado, tipoAporte: tipoViejo, aportesPorTipo: { [tipoViejo]: snap } });
-        porNombre.set(k, out.length - 1); agregados++; continue;
+        agregados++; continue;
       }
-      const p = out[porNombre.get(k)];
+      const p = hallado.x;
+      if (hallado.como === 'parecido' || norm(r.nombre) !== norm(p.nombre)) unidos.push({ nombre: r.nombre, con: p.nombre, donde: 'listas base' });
       const actuales = modalidades(p);
       if (actuales[tipoViejo] || Object.keys(actuales).some((t) => TIPOS_VIEJOS[t] === TIPOS_VIEJOS[tipoViejo])) continue;
       p.aportesPorTipo = { ...actuales, [tipoViejo]: snap }; agregados++;
       for (const c of ['especialidad', 'centro', 'zona']) if (!p[c] && r[c]) p[c] = r[c];
     }
   }
-  return { perfiles: out, agregados };
+  return { perfiles: out, agregados, unidos };
 }
 
 /**
@@ -225,17 +259,20 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
   const avisos = []; const emparejar = emparejadorMedicamentos(medicamentos, mapeo);
   const fb = fusionarBase(fuente.doctorProfiles ?? [], fuente.base ?? {});
   fuente = { ...fuente, doctorProfiles: fb.perfiles };
-  const porNombre = new Map();
-  for (const m of medicos) { const k = norm(m.nombre); if (!k) continue; porNombre.set(k, porNombre.has(k) ? null : m); }
-  const items = []; const vistos = new Set(); const medsSinEmparejar = new Map(); const vistosMeds = new Map();
+  const buscarExistente = buscadorMedicos(medicos);
+  const unidos = [...fb.unidos];
+  const items = []; const vistos = new Map(); const medsSinEmparejar = new Map(); const vistosMeds = new Map();
   const anotar = (n) => { const k = norm(n); if (k && !vistosMeds.has(k)) vistosMeds.set(k, String(n).trim()); };
   for (const perfil of fuente.doctorProfiles ?? []) {
-    const nombre = String(perfil.nombre ?? '').trim(); const clave = norm(nombre);
+    const nombre = String(perfil.nombre ?? '').trim(); const clave = claveMedico(nombre);
     if (!clave) { avisos.push('Un perfil del portal anterior no tiene nombre; no se importó.'); continue; }
-    if (vistos.has(clave)) { avisos.push(`${nombre}: aparece dos veces en el portal anterior; se importó la primera.`); continue; }
-    vistos.add(clave);
-    const existente = porNombre.get(clave);
-    if (existente === null) { avisos.push(`${nombre}: hay más de un médico con ese nombre en el portal nuevo; no se importó para no mezclar historiales.`); continue; }
+    // Repetido en el portal anterior (mismo nombre con otro orden o con títulos): se une al primero.
+    if (vistos.has(clave)) { unidos.push({ nombre, con: vistos.get(clave), donde: 'portal anterior' }); continue; }
+    vistos.set(clave, nombre);
+    const enNuevo = buscarExistente(nombre);
+    if (enNuevo.x === null || enNuevo.dudosos) { avisos.push(`${nombre}: hay más de un médico parecido en el portal nuevo (${(enNuevo.dudosos ?? []).map((m) => m.nombre).join(', ') || 'mismo nombre'}); no se importó para no mezclar historiales.`); continue; }
+    const existente = enNuevo.x;
+    if (existente && (enNuevo.como === 'parecido' || norm(existente.nombre) !== norm(nombre))) unidos.push({ nombre, con: existente.nombre, donde: 'portal nuevo' });
     const aportes = [];
     for (const [tipoViejo, snap] of Object.entries(modalidades(perfil))) {
       const tipo = TIPOS_VIEJOS[tipoViejo];
@@ -270,9 +307,10 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
   }
   // Pagos registrados en el portal viejo
   const porClave = new Map(items.map((x) => [x.clave, x]));
+  const unidoA = new Map(unidos.map((u) => [claveMedico(u.nombre), claveMedico(u.con)]));
   const pagos = [];
   for (const [i, x] of (fuente.maPayments ?? []).entries()) {
-    const it = porClave.get(norm(x.doctorName)); const monto = r2(num(x.amount) ?? 0);
+    const kp = claveMedico(x.doctorName); const it = porClave.get(kp) ?? porClave.get(unidoA.get(kp)); const monto = r2(num(x.amount) ?? 0);
     if (!it) { avisos.push(`Pago del portal anterior a "${x.doctorName ?? 'sin nombre'}" (${RD(monto)}): no se encontró el médico; no se importó.`); continue; }
     if (!(monto > 0)) continue;
     let tipo = TIPOS_VIEJOS[String(x.type ?? '')] ?? null;
@@ -284,14 +322,14 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
   }
   const aps = items.flatMap((x) => x.aportes);
   return {
-    items, pagos, avisos, configAnual: configAnualVieja(fuente.settings), configRango: configRangoVieja(fuente.recipeRanges),
+    items, pagos, avisos, unidos, configAnual: configAnualVieja(fuente.settings), configRango: configRangoVieja(fuente.recipeRanges),
     medicamentosSinEmparejar: [...medsSinEmparejar.values()].map((x) => ({ ...x, clave: norm(x.nombre), opciones: emparejar.buscar(x.nombre)?.opciones ?? [] })).sort((a, b) => a.nombre.localeCompare(b.nombre)),
     emparejados: [...vistosMeds.values()].map((nombre) => { const r = emparejar.buscar(nombre); return r?.m ? { viejo: nombre, clave: norm(nombre), medicamentoId: r.m.id, medicamento: r.m.presentacion ? `${r.m.nombre}, ${r.m.presentacion}` : r.m.nombre, como: r.como } : null; }).filter(Boolean).sort((a, b) => a.viejo.localeCompare(b.viejo)),
     resumen: {
       medicos: items.length, nuevos: items.filter((x) => x.nuevo).length, existentes: items.filter((x) => !x.nuevo).length,
       aportes: { anual: aps.filter((a) => a.tipo === 'anual').length, mensual: aps.filter((a) => a.tipo === 'mensual').length, rango: aps.filter((a) => a.tipo === 'rango').length },
       meses: aps.reduce((s, a) => s + a.periodos.length, 0), generado: r2(aps.reduce((s, a) => s + a.periodos.reduce((t, p) => t + p.generado, 0), 0)),
-      pagos: pagos.length, pagado: r2(pagos.reduce((s, p) => s + p.monto, 0)), deBase: fb.agregados,
+      pagos: pagos.length, pagado: r2(pagos.reduce((s, p) => s + p.monto, 0)), deBase: fb.agregados, unidos: unidos.length,
     },
   };
 }
