@@ -107,6 +107,16 @@ export function emparejadorMedicamentos(catalogo, mapeo = {}) {
   return f;
 }
 
+/**
+ * Configuración del aporte por rango a partir de la tabla de rangos de recetas del portal anterior
+ * ("Aporte por Tabla"). El portal anterior pagaba la 4.ª semana del mes siguiente: se propone el día 22.
+ */
+export function configRangoVieja(recipeRanges) {
+  const tabla = (recipeRanges ?? []).map((r) => ({ min: Math.round(num(r.min) ?? 0), max: r.max === null || r.max === '' || r.max === undefined ? null : Math.round(num(r.max) ?? 0), monto: num(r.amount) ?? 0 }))
+    .filter((r) => r.min > 0 && r.monto > 0).sort((a, b) => a.min - b.min);
+  return tabla.length ? { diaPago: 22, isrPct: 15, tabla, medicamentos: [] } : null;
+}
+
 /** Configuración anual propuesta a partir de la del portal anterior (categorías y meses mínimos), en el formato del portal nuevo. */
 export function configAnualVieja(settings) {
   const cats = settings?.fz51ContributionCategories?.annual?.categories;
@@ -134,7 +144,8 @@ export function recortarFuente(estado) {
   const pagos = (Array.isArray(estado?.maPayments) ? estado.maPayments : []).filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id, doctorName: x.doctorName, type: x.type, period: x.period, amount: x.amount, processedAt: x.processedAt }));
   const st = estado?.settings ?? {};
   const settings = { fz51ContributionCategories: st.fz51ContributionCategories ?? null, fz60CategoryMinMonths: st.fz60CategoryMinMonths ?? null };
-  return { doctorProfiles: perfiles, maPayments: pagos, settings };
+  const recipeRanges = (Array.isArray(estado?.recipeRanges) ? estado.recipeRanges : []).filter((r) => r && typeof r === 'object').map((r) => ({ min: r.min, max: r.max, amount: r.amount }));
+  return { doctorProfiles: perfiles, maPayments: pagos, settings, recipeRanges };
 }
 
 /** Meses de un aporte, del primero (inicio o aceptación) al último registrado, antes del mes en curso. Los huecos quedan en cero. */
@@ -237,7 +248,7 @@ export function planImportacion({ fuente, medicos = [], medicamentos = [], hasta
   }
   const aps = items.flatMap((x) => x.aportes);
   return {
-    items, pagos, avisos, configAnual: configAnualVieja(fuente.settings),
+    items, pagos, avisos, configAnual: configAnualVieja(fuente.settings), configRango: configRangoVieja(fuente.recipeRanges),
     medicamentosSinEmparejar: [...medsSinEmparejar.values()].map((x) => ({ ...x, clave: norm(x.nombre), opciones: emparejar.buscar(x.nombre)?.opciones ?? [] })).sort((a, b) => a.nombre.localeCompare(b.nombre)),
     emparejados: [...vistosMeds.values()].map((nombre) => { const r = emparejar.buscar(nombre); return r?.m ? { viejo: nombre, clave: norm(nombre), medicamentoId: r.m.id, medicamento: r.m.presentacion ? `${r.m.nombre}, ${r.m.presentacion}` : r.m.nombre, como: r.como } : null; }).filter(Boolean).sort((a, b) => a.viejo.localeCompare(b.viejo)),
     resumen: {

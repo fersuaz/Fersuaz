@@ -58,11 +58,14 @@ test('importar: fechas, modalidades y emparejamiento de medicamentos', () => {
   assert.equal(conMapeo('Acetafer')?.id, 'a5', 'lo que eligió la administración manda');
 });
 
-test('importar: el recorte no lleva claves ni datos ajenos a los aportes', () => {
+test('importar: el recorte no lleva claves ni datos ajenos a los aportes', async () => {
   const r = recortarFuente(fuenteEjemplo());
   const texto = JSON.stringify(r);
   assert.ok(!texto.includes('no-debe-viajar') && !texto.includes('secreta'));
-  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments', 'settings']);
+  assert.deepEqual(Object.keys(r), ['doctorProfiles', 'maPayments', 'settings', 'recipeRanges']);
+  const { configRangoVieja } = await import('../src/aportes-importar.js');
+  assert.deepEqual(configRangoVieja([{ id: 'rr2', min: 201, max: 300, amount: 7500 }, { id: 'rr1', min: 100, max: 200, amount: 5000 }, { min: 301, max: '', amount: 9000 }]).tabla, [{ min: 100, max: 200, monto: 5000 }, { min: 201, max: 300, monto: 7500 }, { min: 301, max: null, monto: 9000 }]);
+  assert.equal(configRangoVieja([]), null);
   const cfg = configAnualVieja({ fz51ContributionCategories: { annual: { categories: [{ id: 'C2', label: 'C2', mode: 'fixed', amount: 26000 }, { id: 'C1', label: 'C1', mode: 'fixed', amount: 40000 }, { id: 'C3', label: 'C3', mode: 'ranges', amount: 13000, rangeCount: 3 }] } }, fz60CategoryMinMonths: { annual: { C1: 12, C2: 6 } } });
   assert.deepEqual(cfg.categorias.map((c) => [c.etiqueta, c.modo, c.monto, c.rangos, c.mesesMinimos]), [['C1', 'fijo', 40000, null, 12], ['C2', 'fijo', 26000, null, 6], ['C3', 'rangos', 13000, 3, 12]]);
   assert.equal(configAnualVieja({}), null);

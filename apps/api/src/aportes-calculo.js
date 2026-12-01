@@ -115,10 +115,28 @@ export function evaluarMesMensual({ config, montoMensual, medicamentos = [], act
 }
 
 /** Un mes del aporte rango: recetas válidas (aprobadas, con medicamento elegible) × valor por receta. */
+/** Rango de la tabla en que cae un número de recetas (o null), y el siguiente rango con cuántas recetas le faltan. */
+export function rangoDe(tabla = [], n) {
+  const t = [...tabla].sort((a, b) => a.min - b.min);
+  const actual = t.find((r) => n >= r.min && (r.max == null || n <= r.max)) ?? null;
+  const sig = t.find((r) => r.min > n) ?? null;
+  return { rango: actual, siguiente: sig ? { ...sig, faltan: sig.min - n } : null };
+}
+/**
+ * Aporte por rango (el "Aporte por Tabla" del portal anterior): cuenta las recetas aprobadas del médico en el mes
+ * con algún medicamento elegible (todas si la lista está vacía) y paga el monto fijo del rango en que cae
+ * (ej. de 100 a 200 recetas = RD$ 5,000). Configuraciones viejas con valor por receta siguen funcionando.
+ */
 export function evaluarMesRango({ config, recetas = [] }) {
   const elegibles = new Set(config?.medicamentos ?? []);
   const validas = recetas.filter((r) => (r.items ?? []).some((l) => !elegibles.size || elegibles.has(l.medicamentoId)));
-  const n = validas.length; const valor = Math.max(0, Number(config?.valorPorReceta) || 0); const min = Math.max(0, Number(config?.minRecetas) || 0);
+  const n = validas.length;
+  if (Array.isArray(config?.tabla)) {
+    const { rango, siguiente } = rangoDe(config.tabla, n);
+    const generado = rango ? r2(rango.monto) : 0;
+    return { recetas: n, recetaIds: validas.map((r) => r.id), rango, siguiente, generado, logrado: generado > 0, pagable: generado, diferido: 0 };
+  }
+  const valor = Math.max(0, Number(config?.valorPorReceta) || 0); const min = Math.max(0, Number(config?.minRecetas) || 0);
   const generado = n >= min && n > 0 ? r2(n * valor) : 0;
   return { recetas: n, recetaIds: validas.map((r) => r.id), valorPorReceta: valor, minRecetas: min, generado, logrado: generado > 0, pagable: generado, diferido: 0 };
 }
@@ -129,7 +147,9 @@ export function fechaPagoMes(mes, diaPago) {
   return `${sumarMeses(mes, 1)}-${String(d).padStart(2, '0')}`;
 }
 
-/** ISR retenido y neto de un pago. `isrPct` lo configura la administración (vacío = no se retiene). */
+/** Retención de ISR por defecto en los aportes (como en el portal anterior); se puede cambiar en cada modalidad, también a 0. */
+export const ISR_DEFECTO = 15;
+/** ISR retenido y neto de un pago. `isrPct` lo configura la administración. */
 export function retencion(monto, isrPct) {
   const m = r2(monto); const p = Math.max(0, Math.min(100, Number(isrPct) || 0));
   const isr = r2((m * p) / 100);
@@ -168,7 +188,7 @@ export function validarConfig(tipo, x = {}) {
     if (!Number.isFinite(n) || n < min || n > max || (entero && !Number.isInteger(n))) { e[k] = `Debe ser un número${entero ? ' entero' : ''} entre ${min} y ${max}.`; return null; }
     return n;
   };
-  const config = { isrPct: num(x.isrPct, 'isrPct', { max: 100 }) };
+  const config = { isrPct: num(x.isrPct, 'isrPct', { max: 100 }) ?? ISR_DEFECTO };
   if (tipo === 'anual' || tipo === 'mensual') {
     const cats = Array.isArray(x.categorias) ? x.categorias : [];
     if (!cats.length) e.categorias = 'Agrega al menos una categoría.';
@@ -190,8 +210,19 @@ export function validarConfig(tipo, x = {}) {
   if (tipo === 'anual') config.metaMeses = num(x.metaMeses, 'metaMeses', { min: 1, max: 60, entero: true, requerido: true }) ?? 12;
   if (tipo === 'mensual' || tipo === 'rango') config.diaPago = num(x.diaPago, 'diaPago', { min: 1, max: 28, entero: true, requerido: true }) ?? 1;
   if (tipo === 'rango') {
-    config.valorPorReceta = num(x.valorPorReceta, 'valorPorReceta', { min: 0.01, max: 1e6, requerido: true });
-    config.minRecetas = num(x.minRecetas, 'minRecetas', { max: 100000, entero: true }) ?? 0;
+    // Tabla de rangos: de N a M recetas válidas en el mes = monto fijo. El último puede no tener tope ("o más").
+    const filas = Array.isArray(x.tabla) ? x.tabla : [];
+    if (!filas.length) e.tabla = 'Agrega al menos un rango de recetas.';
+    if (filas.length > 12) e.tabla = 'Máximo 12 rangos.';
+    const tabla = filas.map((f, i) => ({ min: num(f.min, `tabla.${i}.min`, { min: 1, max: 100000, entero: true, requerido: true }), max: num(f.max, `tabla.${i}.max`, { min: 1, max: 100000, entero: true }), monto: num(f.monto, `tabla.${i}.monto`, { min: 0.01, max: 1e7, requerido: true }) }))
+      .sort((a, b) => (a.min ?? 0) - (b.min ?? 0));
+    tabla.forEach((r, i) => {
+      if (r.min != null && r.max != null && r.max < r.min) e[`tabla.${i}.max`] = 'El tope debe ser mayor o igual que el inicio.';
+      if (r.max == null && i < tabla.length - 1) e[`tabla.${i}.max`] = 'Solo el último rango puede quedar sin tope.';
+      const prev = tabla[i - 1];
+      if (prev && prev.max != null && r.min != null && r.min <= prev.max) e[`tabla.${i}.min`] = `Se cruza con el rango anterior (hasta ${prev.max}).`;
+    });
+    config.tabla = tabla;
     config.medicamentos = Array.isArray(x.medicamentos) ? [...new Set(x.medicamentos.map(String))] : [];
   }
   return { config, errores: e };

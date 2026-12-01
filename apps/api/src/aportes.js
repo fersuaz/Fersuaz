@@ -4,7 +4,7 @@ import { AuthError as HttpError } from './auth.js';
 import { esFechaISO } from './periodos.js';
 import { recetaAprobada } from './comercial.js';
 import {
-  TIPOS, MES, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
+  TIPOS, MES, ISR_DEFECTO, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
   liquidarCicloAnual, fechaPagoMes, retencion, estadoParticipacion, validarConfig,
 } from './aportes-calculo.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
@@ -247,7 +247,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       for (const c of ciclosAnuales(p, periodos, cfg)) {
         const clave = `ciclo-${c.ciclo}`;
         if (!c.completo || c.pagable <= 0 || pagado.has(clave)) continue;
-        out.push({ clave, titulo: `Ciclo ${c.ciclo} (${nombreMes(c.desde)} a ${nombreMes(c.hasta)})`, monto: c.pagable, meses: c.meses.map((m) => m.mes), desde: c.hasta, listo: true, isrPct: cfg?.config.isrPct ?? null });
+        out.push({ clave, titulo: `Ciclo ${c.ciclo} (${nombreMes(c.desde)} a ${nombreMes(c.hasta)})`, monto: c.pagable, meses: c.meses.map((m) => m.mes), desde: c.hasta, listo: true, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
       }
       return out;
     }
@@ -255,7 +255,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes))) {
       const cfg = porId.get(x.configId) ?? cfgs[0];
       const desde = fechaPagoMes(x.mes, cfg?.config.diaPago);
-      out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, listo: hoy() >= desde, isrPct: cfg?.config.isrPct ?? null });
+      out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, listo: hoy() >= desde, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
     }
     return out;
   }
@@ -438,10 +438,13 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       }
     }
     const configPropuesta = !anualVigente && plan.configAnual ? validarConfig('anual', plan.configAnual) : null;
+    const rangoVigente = await vigente('rango');
+    const rangoPropuesta = !rangoVigente && plan.configRango ? validarConfig('rango', plan.configRango) : null;
     // Anual: una vez por medicamento en cada ciclo (no la suma de los meses).
     const otrosGenerado = plan.items.flatMap((x) => x.aportes).filter((a) => a.tipo !== 'anual').reduce((t2, a) => t2 + a.periodos.reduce((u, per) => u + per.generado, 0), 0);
     const vista = { huella, resumen: { ...plan.resumen, generado: r2(otrosGenerado + anualGenerado) }, avisos: plan.avisos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar, emparejados: plan.emparejados,
       configAnual: configPropuesta && !Object.keys(configPropuesta.errores).length ? configPropuesta.config : null, hayConfigAnual: Boolean(anualVigente),
+      configRango: rangoPropuesta && !Object.keys(rangoPropuesta.errores).length ? rangoPropuesta.config : null, hayConfigRango: Boolean(rangoVigente),
       nuevos: plan.items.filter((x) => x.nuevo).map((x) => x.nombre), sinPago: { cantidad: sinPagoCant, monto: r2(sinPagoMonto) } };
     if (!body.aplicar) return vista;
     if (!['pagado', 'pendiente'].includes(body.sinPago)) invalido({ sinPago: 'Elige qué hacer con lo pagable del historial que no tiene pago registrado.' });
@@ -454,6 +457,11 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
         const fila = await data.insert('aporteConfigs', { tipo: 'anual', version: 1, config: vista.configAnual, nota: 'Importada del portal anterior', creadoPor: actor.id });
         await audit({ actorId: actor.id, action: 'aporte_config_nueva_version', entity: 'aporte_config', entityId: fila.id, before: null, after: { tipo: 'anual', version: 1, config: vista.configAnual, fuente: 'portal-anterior' } });
         cont.configAnual = true;
+      }
+      if (body.usarConfigRango && vista.configRango && !(await vigente('rango'))) {
+        const fila = await data.insert('aporteConfigs', { tipo: 'rango', version: 1, config: vista.configRango, nota: 'Importada del portal anterior (tabla de rangos)', creadoPor: actor.id });
+        await audit({ actorId: actor.id, action: 'aporte_config_nueva_version', entity: 'aporte_config', entityId: fila.id, before: null, after: { tipo: 'rango', version: 1, config: vista.configRango, fuente: 'portal-anterior' } });
+        cont.configRango = true;
       }
       const cfgs = await cfgsTodas();
       const insertar = async (col, fila, clave) => { try { await data.insert(col, fila); cont[clave]++; return true; } catch (e) { if (e.code === '23505' || /duplicad|unique/i.test(e.message)) { cont[`${clave}YaEstaban`] = (cont[`${clave}YaEstaban`] ?? 0) + 1; return false; } throw e; } };
