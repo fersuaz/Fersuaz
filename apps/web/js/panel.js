@@ -2528,7 +2528,20 @@ V.miPerfilMedico = async () => {
   return vista('Mi perfil', 'Tu nombre y especialidad van en cada receta que cargas.', h('div', { class: 'tarjeta' },
     h('h2', {}, m.nombre), h('p', {}, m.especialidad),
     h('h3', {}, 'Dónde trabajas'), h('ul', {}, ...(m.lugares ?? []).map((l) => h('li', {}, `${l.nombre}, ${l.municipio}, ${l.provincia}`))),
-    h('p', { class: 'hint' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.')));
+    h('p', { class: 'hint' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.')),
+    tarjetaBanco({ medicoId: m.id, medico: m.nombre }, await cuentaMedico(m.id), { editable: true }));
+};
+/** El médico registra la cuenta donde FERSUAZ le transfiere sus aportes. */
+V.miBancoMedico = async () => {
+  const m = (await api('GET', '/api/medico/perfil')).item;
+  if (!m) return vista('Mi cuenta de banco', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  const cuenta = await cuentaMedico(m.id);
+  const c = cuenta?.cuenta;
+  const agregar = h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarBancoMedico(m.id, m.nombre)) router(); } }, c ? 'Cambiar' : 'Agregar mi cuenta de banco');
+  return vista('Mi cuenta de banco', 'Es la cuenta donde FERSUAZ te transfiere tus aportes. Solo la ven completa tú, finanzas, la gerencia y la administración.',
+    c ? null : h('div', { class: 'aviso' }, 'Todavía no tienes cuenta registrada. Agrégala para que finanzas pueda transferirte tus aportes.'),
+    h('div', { class: 'mb-banco' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true })),
+    c ? null : h('div', { class: 'acciones' }, agregar));
 };
 const adjuntosCache = new Map();
 /** Descarga un adjunto con la sesión y lo deja listo para el visor (se guarda mientras la página esté abierta). */
@@ -5873,6 +5886,7 @@ const ICONOS = {
   inicio: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/>',
   cronogramas: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="M8.5 14h2M13.5 14h2M8.5 17h2"/>',
   viaticos: '<rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.4"/><path d="M7 9.5v.01M17 14.5v.01"/>',
+  miBancoMedico: '<path d="M4 9.5 12 5l8 4.5"/><path d="M5 9.5h14M6.5 10v6.5M10 10v6.5M14 10v6.5M17.5 10v6.5M4.5 19.5h15"/>',
   reportesFarmacia: '<path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
   revisar: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20Z"/><path d="M14 3.5V8h4"/><path d="m9.5 14 2 2 3.5-4"/>',
   comisiones: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
@@ -5912,7 +5926,7 @@ const icono = (id) => { const sp = h('span', { class: 'menu-icono', 'aria-hidden
  */
 function menuPara(u) {
   const G = ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role);
-  if (u.role === 'medico') return [[null, [['inicio', 'Inicio'], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['misAportes', 'Mis aportes'], ['miAporte', null], ['miPerfilMedico', 'Mi perfil']]]];
+  if (u.role === 'medico') return [[null, [['inicio', 'Inicio'], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['misAportes', 'Mis aportes'], ['miAporte', null], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]], ['Tienda', [['pedidos', 'Mis pedidos']]]];
   if (u.role === 'representante') {
     const s = [];

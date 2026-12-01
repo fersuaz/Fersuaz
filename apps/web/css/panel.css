@@ -1472,3 +1472,4 @@ input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color:
 .rf-paso textarea, .rf-revisar textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; padding: .6rem .8rem; border: 1px solid #C7D6E3; border-radius: 12px; font: inherit; color: #0F2A44; background: #fff; resize: vertical; }
 .rf-paso .field + .field { margin-top: .75rem; }
 .pg-monto { min-width: 0; }
+.mb-banco { max-width: 34rem; }
