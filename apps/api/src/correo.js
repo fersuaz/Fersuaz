@@ -50,7 +50,7 @@ export function plantilla({ nombre, titulo, texto, enlace, sitio }) {
 <tr><td style="padding:28px">
 <p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
 <h1 style="margin:0 0 12px;font-size:22px;color:#003463">${esc(titulo)}</h1>
-<p style="margin:0 0 24px;font-size:16px;line-height:1.5">${esc(texto)}</p>
+${String(texto ?? '').split(/\n{2,}/).map((x) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(x).replace(/\n/g, '<br>')}</p>`).join('')}<div style="height:10px"></div>
 <a href="${esc(url)}" style="display:inline-block;background:#003463;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Abrir FERSUAZ.NET</a>
 </td></tr>
 <tr><td style="padding:16px 28px;background:#E9F0F6;color:#52677A;font-size:12px">Aviso automático de FERSUAZ.NET. Todas tus notificaciones están en la campana del panel.</td></tr>
