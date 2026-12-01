@@ -6433,6 +6433,7 @@ V.planRuta = async () => {
       esAdmin ? h('button', { class: `${x.plan ? 'btn-sec' : 'btn'} btn-peq`, type: 'button', onclick: () => importarPlan({ id: x.representanteId, nombre: x.nombre }, mes, (p) => irA('planRep', { rep: x.representanteId, mes: p.mes })) }, x.plan ? 'Importar de nuevo' : 'Importar archivo') : null));
   const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
     h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' Importa el Excel de cada ruta, revísalo y apruébalo.' : ''}`),
+    esAdmin ? h('p', { class: 'hint pr-falta-rep' }, 'Aquí salen los representantes con cuenta activa. ¿Falta alguno? ', h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante')) : null,
     items.length ? h('ul', { class: 'pr-reps' }, items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
   const fila = (x) => ({ ...x, t: x.plan?.totales ?? {} });
   const cols = [{ t: 'Representante', v: (x) => x.nombre }, { t: 'Zona', v: (x) => x.zona ?? '' }, { t: 'Provincias', clase: 'pr-col-prov', v: (x) => x.provincias.join(', ') }, { t: 'Estado', v: (x) => chipPlan(x.plan?.estado) },
