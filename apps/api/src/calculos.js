@@ -205,3 +205,19 @@ export function conMargen(costo, margenPct) {
   if (!(c > 0) || !(m >= 0)) return null;
   return Math.round(c * (1 + m / 100) * 100) / 100;
 }
+
+/** Margen general de las farmacias sobre el costo, si nadie lo configuró. */
+export const MARGEN_FARMACIA_DEFECTO = 15;
+/** Margen que aplica a un producto: el suyo si lo tiene; si no, el general. */
+export function margenDe(medicamento, margenGeneral = MARGEN_FARMACIA_DEFECTO) {
+  const propio = medicamento?.margenFarmacia;
+  return propio != null && propio !== '' && Number.isFinite(Number(propio)) ? Number(propio) : Number(margenGeneral ?? MARGEN_FARMACIA_DEFECTO);
+}
+/** Precio en farmacia: el costo con el margen (el mismo cálculo de conMargen). */
+export function precioFarmacia(costo, margenPct) { return conMargen(costo, margenPct); }
+/** Margen válido: de 0 a 300 %, con hasta 2 decimales. Devuelve el número o null si no es válido. */
+export function leerMargen(v) {
+  const n = Number(String(v ?? '').replace(',', '.').replace('%', '').trim());
+  if (String(v ?? '').trim() === '' || !Number.isFinite(n) || n < 0 || n > 300) return null;
+  return Math.round(n * 100) / 100;
+}

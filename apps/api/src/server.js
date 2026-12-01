@@ -387,6 +387,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Catálogos
   ruta('GET', '/api/catalogo/medicamentos', async () => ({ items: await c.catalogo.listarMedicamentos() }));
   ruta('POST', '/api/catalogo/medicamentos', async ({ me, body }) => [201, { item: await c.catalogo.crearMedicamento(me, body) }]);
+  ruta('GET', '/api/catalogo/margen', async () => c.catalogo.verMargen());
+  ruta('POST', '/api/catalogo/margen', async ({ me, body }) => c.catalogo.guardarMargen(me, body ?? {}));
+  ruta('POST', /^\/api\/catalogo\/medicamentos\/([^/]+)\/margen$/, async ({ me, body, p }) => ({ item: await c.catalogo.margenProducto(me, p[1], body ?? {}) }));
   ruta('GET', '/api/catalogo/medicamentos/repetidos', async ({ me }) => c.catalogo.repetidosMedicamentos(me));
   ruta('POST', '/api/catalogo/medicamentos/repetidos', async ({ me, body }) => c.catalogo.limpiarRepetidos(me, body ?? {}));
   ruta('POST', /^\/api\/catalogo\/medicamentos\/([\w-]+)\/eliminar$/, async ({ me, p, body }) => ({ item: await c.catalogo.eliminarMedicamento(me, p[1], body ?? {}) }));

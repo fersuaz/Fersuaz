@@ -302,7 +302,8 @@ async function medicamentos() { return (cache.meds ??= (await api('GET', '/api/c
 
 /** Caja o unidades sueltas (tabletas, cápsulas…): solo para medicamentos con unidades por caja, no jarabes. */
 const precioUnidadMed = (m) => (Number(m?.precio) > 0 && Number(m?.unidadesPorCaja) > 0 ? Math.round((Number(m.precio) / Number(m.unidadesPorCaja)) * 100) / 100 : null);
-const precioSegunForma = (m, forma) => (forma === 'unidad' ? precioUnidadMed(m) : m?.precio ?? null);
+// Precio sugerido en vouchers: el precio en farmacia (costo + margen) que calcula el servidor; si no viene, el costo.
+const precioSegunForma = (m, forma) => (forma === 'unidad' ? m?.precioFarmaciaUnidad ?? precioUnidadMed(m) : m?.precioFarmacia ?? m?.precio ?? null);
 /**
  * Selector "Caja / Unidades" de una línea. `ajustar(m)` lo muestra solo si el medicamento tiene unidades por caja.
  * Con `prec` propone el precio según la forma, sin pisar un precio escrito a mano.
@@ -321,7 +322,7 @@ function formaLinea({ prec = null, alCambiar = () => {}, valor = 'caja' } = {}) 
   const ajustar = (m, { proponer = true } = {}) => {
     med = m ?? null; const ok = Number(m?.unidadesPorCaja) > 0;
     el.hidden = !ok; if (!ok) sel.value = 'caja';
-    nota.textContent = ok ? `Caja de ${fmtN.format(m.unidadesPorCaja)}${precioUnidadMed(m) ? `, ${RD(precioUnidadMed(m))} c/u` : ''}` : '';
+    nota.textContent = ok ? `Caja de ${fmtN.format(m.unidadesPorCaja)}${precioSegunForma(m, 'unidad') ? `, ${RD(precioSegunForma(m, 'unidad'))} c/u en farmacia` : ''}` : '';
     if (proponer) sugerir();
   };
   sel.addEventListener('change', () => { sugerir(); alCambiar(sel.value); });
@@ -386,8 +387,8 @@ function editorVoucher(meds, pct) {
     const fila = h('div', { class: 'vlinea' }, sel, cant, prec,
       h('div', { class: 'vsub-caja' }, h('span', { class: 'hint' }, 'Subtotal'), h('span', { class: 'vsub' }, RD(0))),
       h('button', { type: 'button', class: 'quitar', 'aria-label': 'Quitar medicamento', onclick: () => { if (cont.children.length > 1) { fila.remove(); recalcular(); } } }, 'Quitar'));
-    // Al elegir el medicamento se propone su precio del catálogo; se puede cambiar por el precio real de la venta.
-    sel.querySelector('select').addEventListener('change', (e) => { const m = meds.find((x) => x.id === e.target.value); const inp = prec.querySelector('input'); if (m?.precio && !inp.value) inp.value = m.precio; recalcular(); });
+    // Al elegir el medicamento se propone su precio en farmacia (costo + margen); se puede cambiar por el precio real de la venta.
+    sel.querySelector('select').addEventListener('change', (e) => { const m = meds.find((x) => x.id === e.target.value); const inp = prec.querySelector('input'); const sug = precioSegunForma(m, 'caja'); if (sug && !inp.value) inp.value = sug; recalcular(); });
     fila.addEventListener('input', recalcular);
     cont.append(fila); recalcular();
     if (i > 0) sel.querySelector('select').focus();
@@ -3288,6 +3289,17 @@ V.catalogo = async () => {
   const bloques = [seg];
   if (ver === 'medicamentos') {
     const ms = await medicamentos();
+    const margenGen = (await api('GET', '/api/catalogo/margen')).pct;
+    {
+      const inp = h('input', { id: 'margen-gen', inputmode: 'decimal', value: String(margenGen), 'aria-describedby': 'margen-ayuda', disabled: !ES_GER() });
+      const b = h('button', { class: 'btn-sec', type: 'submit', hidden: !ES_GER() }, 'Guardar margen');
+      const f = h('form', { class: 'tarjeta margen-gen', novalidate: true },
+        h('div', {}, h('h2', {}, 'Margen de las farmacias'), h('p', { id: 'margen-ayuda', class: 'hint' }, `Los precios del catálogo son el costo. El precio en farmacia es el costo más este margen, y es el que se propone en los vouchers. Cada producto puede tener su propio margen (Editar). Ejemplo: costo RD$ 100 con ${fmtN.format(margenGen)} % = ${RD(Math.round(100 * (1 + margenGen / 100) * 100) / 100)}.`)),
+        h('div', { class: 'margen-campo' }, h('label', { for: 'margen-gen' }, 'Margen general'), h('span', { class: 'con-sufijo' }, inp, h('span', { 'aria-hidden': 'true' }, '%')), b),
+        h('div', { class: 'aviso', role: 'status', hidden: true }));
+      f.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(f, b, () => api('POST', '/api/catalogo/margen', { pct: inp.value }))) { cache = {}; router(); } });
+      bloques.push(f);
+    }
     if (ES_GER()) {
       const b = h('button', { class: 'btn', type: 'submit' }, 'Agregar medicamento');
       const f = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Nuevo medicamento'),
@@ -3307,10 +3319,12 @@ V.catalogo = async () => {
         { name: 'codigo', label: 'Código', value: m.codigo ?? '' }, { name: 'nombre', label: 'Medicamento / Producto', value: m.nombre },
         { name: 'presentacion', label: 'Presentación (opcional)', value: m.presentacion ?? '' }, { name: 'linea', label: 'Línea (opcional)', value: m.linea ?? '' },
         { name: 'unidadesPorCaja', label: 'Unidades por caja (vacío si es jarabe)', value: m.unidadesPorCaja ?? '', type: 'number', inputmode: 'numeric' },
-        { name: 'precio', label: 'Precio final RD$', value: m.precio ?? '', type: 'number', inputmode: 'decimal' }] });
+        { name: 'precio', label: 'Costo RD$ (lo que paga la farmacia)', value: m.precio ?? '', type: 'number', inputmode: 'decimal' },
+        { name: 'margen', label: `Margen de farmacia % (vacío = el general, ${fmtN.format(margenGen)} %)`, value: m.margenFarmacia ?? '', inputmode: 'decimal' }] });
       if (!v) return;
       try {
         await api('POST', `/api/catalogo/medicamentos/${m.id}`, { codigo: v.codigo, nombre: v.nombre, presentacion: v.presentacion, linea: v.linea, unidadesPorCaja: v.unidadesPorCaja });
+        if (String(v.margen ?? '').trim() !== String(m.margenFarmacia ?? '')) await api('POST', `/api/catalogo/medicamentos/${m.id}/margen`, { pct: v.margen });
         if (v.precio !== '' && Number(v.precio) !== Number(m.precio)) { accionPendiente = 'cambiar precio'; await api('POST', `/api/catalogo/medicamentos/${m.id}/precios`, { precio: v.precio, vigenteDesde: hoy() }); }
         cache = {}; router();
       } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
@@ -3325,18 +3339,12 @@ V.catalogo = async () => {
       await confirmar(`Precios de ${m.nombre}`, items.length ? items.map((p) => `${fecha(p.vigenteDesde)}: ${RD(p.precio)} (${p.fuente})`).join('  ·  ') : 'Sin historial de precios.', { okTexto: 'Cerrar' });
     };
     bloques.push(S('lista', `Medicamentos (${fmtN.format(ms.length)})`, tabla([{ t: 'Código', v: (m) => (m.codigo ? h('code', { class: 'codigo-med' }, m.codigo) : '') }, { t: 'Medicamento / Producto', v: (m) => [m.nombre, m.presentacion ? h('small', { style: 'display:block;color:var(--texto-2)' }, m.presentacion) : null] }, { t: 'Línea', v: (m) => m.linea ?? '' },
-        { t: 'Precio', num: true, v: (m) => m.precio != null ? h('strong', { class: 'precio-cat' }, RD(m.precio), m.unidadesPorCaja ? h('small', { class: 'hint', style: 'display:block' }, 'por caja') : null) : h('span', { class: 'chip pendiente' }, 'Sin precio') },
-        { t: 'Por unidad', num: true, v: (m) => {
-          const u = precioUnidadMed(m);
-          if (!m.unidadesPorCaja) return h('span', { class: 'hint' }, 'No aplica');
-          if (u == null) return h('span', { class: 'hint' }, `${fmtN.format(m.unidadesPorCaja)} por caja`);
-          // Costo a farmacia por unidad; con el margen usual de la farmacia (15 % a 30 %) como referencia.
-          return h('span', { class: 'precio-unidad' }, h('strong', {}, RD(u)), h('small', {}, `Costo a farmacia (caja de ${fmtN.format(m.unidadesPorCaja)})`),
-            h('small', { title: 'Referencia: la farmacia suma su margen, usualmente de 15 % a 30 %.' }, `Con margen 15–30 %: ${RD(Math.round(u * 115) / 100)} a ${RD(Math.round(u * 130) / 100)}`));
-        } },
-        { t: '', v: (m) => [ES_GER() ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => editarMed(m) }, 'Editar') : null, ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => ponerPrecio(m) }, m.precio != null ? 'Cambiar precio' : 'Poner precio') : null,
+        { t: 'Costo', num: true, v: (m) => m.precio != null ? h('span', { class: 'precio-unidad' }, h('strong', {}, RD(m.precio)), h('small', {}, m.unidadesPorCaja && precioUnidadMed(m) ? `${RD(precioUnidadMed(m))} c/u` : 'por caja')) : h('span', { class: 'chip pendiente' }, 'Sin precio') },
+        { t: 'Margen', num: true, v: (m) => h('span', { class: 'precio-unidad' }, h('strong', {}, `${fmtN.format(m.margenAplicado ?? 15)} %`), h('small', {}, m.margenFarmacia != null ? 'propio' : 'general')) },
+        { t: 'Precio en farmacia', num: true, v: (m) => m.precioFarmacia != null ? h('span', { class: 'precio-unidad' }, h('strong', { class: 'precio-cat' }, RD(m.precioFarmacia)), h('small', {}, m.precioFarmaciaUnidad != null ? `${RD(m.precioFarmaciaUnidad)} c/u (caja de ${fmtN.format(m.unidadesPorCaja)})` : 'por caja')) : h('span', { class: 'hint' }, '—') },
+        { t: '', v: (m) => h('span', { class: 'acciones-fila' }, ES_GER() ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => editarMed(m) }, 'Editar') : null, ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => ponerPrecio(m) }, m.precio != null ? 'Cambiar precio' : 'Poner precio') : null,
           h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => historial(m) }, 'Historial'),
-          ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => eliminarMed(m) }, 'Eliminar') : null] }], ms, ['Catálogo vacío', 'Agrega los medicamentos de FERSUAZ o impórtalos desde Excel.'], { exportar: { nombre: 'medicamentos-fersuaz', titulo: 'Medicamentos' } })));
+          ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => eliminarMed(m) }, 'Eliminar') : null) }], ms, ['Catálogo vacío', 'Agrega los medicamentos de FERSUAZ o impórtalos desde Excel.'], { exportar: { nombre: 'medicamentos-fersuaz', titulo: 'Medicamentos' } })));
     if (ES_GER()) {
       const { grupos } = await api('GET', '/api/catalogo/medicamentos/repetidos');
       const exactos = grupos.filter((g) => g.exacto);

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 // Toda regla de permiso vive aquí, en el servidor.
 import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
-import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes } from './calculos.js';
+import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes, precioFarmacia, margenDe, leerMargen, MARGEN_FARMACIA_DEFECTO } from './calculos.js';
 import { esFechaISO, hoyRD, periodoDe, rangoDe } from './periodos.js';
 import { normalizeName } from './validation.js';
 import { guardarAdjunto } from './adjuntos.js';
@@ -64,6 +64,12 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     return out;
   }
 
+  async function margenGeneral() { const v = await config('margenFarmacia'); return leerMargen(v?.pct) ?? MARGEN_FARMACIA_DEFECTO; }
+  /** El precio del catálogo es el costo; el de farmacia le suma el margen (el del producto o el general). */
+  function conPrecioFarmacia(m, general) {
+    const margen = margenDe(m, general); const pf = precioFarmacia(m.precio, margen);
+    return { ...m, margenFarmacia: m.margenFarmacia ?? null, margenAplicado: margen, precioFarmacia: pf, precioFarmaciaUnidad: precioPorUnidad(pf, m.unidadesPorCaja) };
+  }
   /** Unidades por caja: entero de 2 a 1,000, o vacío (jarabes y productos que no se venden por unidad). */
   function leerUnidadesCaja(e, v) {
     if (v == null || v === '') return null;
@@ -211,7 +217,32 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       }
       return { eliminados, grupos: trabajo.length };
     },
-    async listarMedicamentos() { return (await data.list('medicamentos')).filter((m) => m.activo); },
+    /** Cada producto con su costo, el margen de farmacia que le aplica y su precio en farmacia. */
+    async listarMedicamentos() {
+      const general = await margenGeneral();
+      return (await data.list('medicamentos')).filter((m) => m.activo).map((m) => conPrecioFarmacia(m, general));
+    },
+    async verMargen() { return { pct: await margenGeneral(), defecto: MARGEN_FARMACIA_DEFECTO }; },
+    /** Margen general de las farmacias sobre el costo (por defecto 15 %). Solo administración y gerencia. */
+    async guardarMargen(actor, input) {
+      permitir(tieneRol(actor, ['administrador', 'gerencia']));
+      const pct = leerMargen(input.pct);
+      if (pct == null) throw new HttpError(422, 'Revisa el margen.', { pct: 'Escribe un porcentaje de 0 a 300.' });
+      await setConfig(actor, 'margenFarmacia', { pct });
+      return { pct };
+    },
+    /** Margen propio de un producto; vacío = usa el general. */
+    async margenProducto(actor, id, input) {
+      permitir(tieneRol(actor, ['administrador', 'gerencia']));
+      const m = await data.get('medicamentos', id);
+      if (!m) throw new HttpError(404, 'Ese medicamento no existe.');
+      const vacio = input.pct == null || String(input.pct).trim() === '';
+      const pct = vacio ? null : leerMargen(input.pct);
+      if (!vacio && pct == null) throw new HttpError(422, 'Revisa el margen.', { pct: 'Escribe un porcentaje de 0 a 300, o déjalo vacío para usar el general.' });
+      const out = await data.update('medicamentos', id, { margenFarmacia: pct });
+      await audit({ actorId: actor.id, action: 'margen_farmacia_producto', entity: 'medicamento', entityId: id, before: { margenFarmacia: m.margenFarmacia ?? null }, after: { margenFarmacia: pct } });
+      return conPrecioFarmacia(out, await margenGeneral());
+    },
 
     /** `google`: datos verificados en el servidor (coordenadas, place id); nunca vienen del navegador. */
     async crearFarmacia(actor, input, google = null, { revisado = false } = {}) {
@@ -386,6 +417,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
    * `opcional`: la dependiente puede enviar el voucher sin medicamentos; la revisión los completa antes de aprobar.
    */
   async function contenidoVoucher(input, e, { opcional = false } = {}) {
+    const general = await margenGeneral();
     const items = Array.isArray(input.items) ? input.items : [];
     if (!items.length && !opcional) e.items = 'Agrega al menos un medicamento.';
     if (items.length > 50) e.items = 'Máximo 50 medicamentos por voucher.';
@@ -395,7 +427,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const cantidad = Number(it.cantidad);
       const forma = it.forma === 'unidad' ? 'unidad' : 'caja';
       // Precio por unidad de lo vendido (caja o unidad suelta): el subtotal es precio × cantidad.
-      const precio = it.precio != null && it.precio !== '' ? Number(it.precio) : forma === 'unidad' && med ? precioUnidad(med) : null;
+      // Si no se escribe el precio, se usa el precio en farmacia (costo + margen), por caja o por unidad.
+      const pf = med ? precioFarmacia(med.precio, margenDe(med, general)) : null;
+      const precio = it.precio != null && it.precio !== '' ? Number(it.precio) : med && pf != null ? (forma === 'unidad' ? precioPorUnidad(pf, med.unidadesPorCaja) : pf) : null;
       const monto = precio != null ? precio * cantidad : Number(it.monto);
       if (!med) e[`items.${i}.medicamentoId`] = 'Elige un medicamento del catálogo.';
       else if (forma === 'unidad' && !med.unidadesPorCaja) e[`items.${i}.forma`] = `${med.nombre} no tiene unidades por caja: véndelo por caja o pide a la administración que las configure.`;

@@ -39,13 +39,13 @@ test('medicamento por caja o por unidad; la dependiente puede enviar el voucher 
     const jar = (await call('POST', '/api/catalogo/medicamentos', { nombre: 'Jarabe Ejemplo', precio: 250 }, tg)).body.item;
     assert.equal((await call('POST', '/api/catalogo/medicamentos', { nombre: 'Malo Ejemplo', unidadesPorCaja: 1 }, tg)).status, 422);
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `v-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n]).toString('base64') });
-    // Por unidad: el precio sugerido es el de la caja ÷ unidades
+    // Por unidad: el precio sugerido es el precio en farmacia (costo 600 + 15 % = 690) ÷ 30 unidades = 23
     const v = await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(1), items: [{ medicamentoId: tab.body.item.id, forma: 'unidad', cantidad: 10 }, { medicamentoId: jar.id, cantidad: 1, precio: 250 }] }, td);
     assert.equal(v.status, 201, JSON.stringify(v.body));
     const [l1, l2] = v.body.item.items;
-    assert.deepEqual([l1.forma, l1.precio, l1.monto, l1.cajas, l1.unidadesPorCaja], ['unidad', 20, 200, 0.333, 30]);
+    assert.deepEqual([l1.forma, l1.precio, l1.monto, l1.cajas, l1.unidadesPorCaja], ['unidad', 23, 230, 0.333, 30]);
     assert.deepEqual([l2.forma, l2.cajas], ['caja', 1]);
-    assert.equal(v.body.item.total, 450);
+    assert.equal(v.body.item.total, 480);
     const malo = await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(2), items: [{ medicamentoId: jar.id, forma: 'unidad', cantidad: 2 }] }, td);
     assert.equal(malo.status, 422, 'el jarabe no se vende por unidad');
     // Sin medicamentos: se acepta para la dependiente; no se aprueba hasta completarlo
