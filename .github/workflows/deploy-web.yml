@@ -24,6 +24,8 @@ jobs:
         run: sed -i 's#<meta name="fersuaz-api" content="">#<meta name="fersuaz-api" content="https://api.fersuaz.net">#' apps/web/*.html
       - name: Marcar la versión publicada (el panel avisa cuando hay una nueva)
         run: echo "${{ github.sha }}" > apps/web/version.txt
+      - name: Versión de la app instalable (renueva la copia guardada en los celulares)
+        run: sed -i "s#__VERSION__#${{ github.sha }}#" apps/web/sw.js
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

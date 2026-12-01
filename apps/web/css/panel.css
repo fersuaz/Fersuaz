@@ -1402,3 +1402,15 @@ a.av-fila:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px
 .ap-rango-fila input { font: inherit; font-size: .95rem; color: #0F2A44; background: #fff; border: 1px solid #C7D6E3; border-radius: 10px; padding: .5rem .6rem; width: 100%; min-height: 44px; }
 .ap-rango-fila input:focus-visible { border-color: #246C8E; outline: none; box-shadow: 0 0 0 3px rgba(36, 108, 142, .25); }
 @media (max-width: 600px) { .ap-rango-fila { grid-template-columns: 1fr 1fr; } }
+.perfil-instalar { background: none; border: 0; font: inherit; cursor: pointer; text-align: left; }
+.perfil-instalar[hidden], .pwa-enlace[hidden] { display: none; }
+/* Carga de vouchers: paso 1, la fecha común */
+.cm-zona[hidden] { display: none; }
+.cm-paso-fecha { display: grid; grid-template-columns: auto minmax(0, 15rem); align-items: center; gap: .6rem 1rem; padding: 1.25rem 1.5rem; margin-bottom: 1rem; background: #fff; border: 1px solid #C7D6E3; border-left: 4px solid #003463; border-radius: 16px; }
+.cm-paso-fecha label { display: flex; align-items: center; gap: .75rem; font-family: Poppins, system-ui, sans-serif; font-weight: 600; font-size: 1.1rem; color: #003463; }
+.cm-paso-num { display: inline-grid; place-items: center; width: 2rem; height: 2rem; flex: none; border-radius: 50%; background: #003463; color: #fff; font-size: .95rem; }
+.cm-paso-fecha.hecho .cm-paso-num { background: #3085AC; }
+.cm-paso-fecha input { min-height: 48px; font: 500 1.05rem Figtree, system-ui, sans-serif; color: #0F2A44; padding: .55rem .85rem; border: 1px solid #C7D6E3; border-radius: 12px; background: #fff; width: 100%; box-sizing: border-box; }
+.cm-paso-fecha input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; border-color: #003463; }
+.cm-paso-fecha .hint { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 640px) { .cm-paso-fecha { grid-template-columns: 1fr; padding: 1rem; } }
