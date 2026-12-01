@@ -1414,3 +1414,8 @@ a.av-fila:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px
 .cm-paso-fecha input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; border-color: #003463; }
 .cm-paso-fecha .hint { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 640px) { .cm-paso-fecha { grid-template-columns: 1fr; padding: 1rem; } }
+/* Solicitudes: decidir varias a la vez */
+.sol-lote { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; padding: .85rem 1.1rem; margin-bottom: .9rem; background: #fff; border: 1px solid #C7D6E3; border-radius: 14px; }
+.sol-lote .check { font-weight: 600; color: #003463; }
+.sol-lote .acciones { flex-wrap: wrap; gap: .5rem; }
+input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color: #003463; cursor: pointer; }
