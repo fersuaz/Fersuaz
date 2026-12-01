@@ -4903,7 +4903,7 @@ async function pasoRep(paso, ctx) {
     let planRep = null;
     for (const mm of mesesPlan) {
       const x = (await api('GET', `/api/planes-ruta?mes=${mm}`).catch(() => ({ items: [] }))).items.find((i) => i.representanteId === rep);
-      if (x?.plan) { planRep = (await api('GET', `/api/planes-ruta/${x.plan.id}`).catch(() => ({ item: null }))).item; if (planRep) break; }
+      if (x?.plan) { planRep = (await api('GET', `/api/planes-ruta/${x.plan.id}?mes=${mm}`).catch(() => ({ item: null }))).item; if (planRep) break; }
     }
     const tarjetaPlan = (todos, fuera) => {
       if (!planRep) return h('div', { class: 'tarjeta asis-plan' }, h('h2', {}, 'Llenar con su plan de ruta'),
@@ -4932,7 +4932,7 @@ async function pasoRep(paso, ctx) {
         } catch (e) { avisosEnPausa = false; aviso(e.message, 'error'); b.disabled = false; b.textContent = 'Llenar con su plan de ruta'; }
       });
       return h('div', { class: 'tarjeta asis-plan' }, h('h2', {}, 'Llenar con su plan de ruta'),
-        h('p', {}, `Su plan de ${mesLargo(planRep.mes)} (${planRep.estado === 'aprobado' ? 'aprobado' : 'borrador'}) pasa por ${fmtN.format(munis.size)} municipio(s): ${[...munis.values()].map((t) => t.municipio).join(', ')}.`),
+        h('p', {}, `Su plan de ruta (${planRep.estado === 'aprobado' ? 'aprobado' : 'borrador'}, rige desde ${mesLargo(planRep.vigenteDesde ?? planRep.mes)}) pasa por ${fmtN.format(munis.size)} municipio(s): ${[...munis.values()].map((t) => t.municipio).join(', ')}.`),
         entran.length || salen.length
           ? h('p', { class: 'hint' }, `Con un clic quedan en su ruta los ${fmtN.format(quedan)} lugar(es) de esos municipios: entran ${fmtN.format(entran.length)} que estaban quitados y salen ${fmtN.format(salen.length)} de otros municipios.`)
           : h('p', { class: 'hint' }, 'Su ruta ya coincide con su plan de ruta.'),
@@ -6214,8 +6214,8 @@ async function importarPlan(rep, mes, alGuardar) {
   const dl = dialogoPR(`Importar la ruta de ${rep.nombre}`, [
     h('p', { class: 'hint' }, 'El archivo lleva las columnas DIA y RUTA/ITINERARIO, con las semanas marcadas "SEMANA 1", "SEMANA 2"… "San Cristóbal / Baní" quiere decir mañana en San Cristóbal y tarde en Baní.'),
     h('div', { class: 'field' }, h('span', { class: 'za-etq' }, 'Archivo de la ruta'), zonaArchivo(inp)),
-    h('div', { class: 'field', style: 'max-width:16rem' }, h('label', { for: 'pr-para' }, 'Usar para el mes'), mesInp),
-    h('p', { class: 'hint' }, 'Si el archivo es de otro mes, se pasa a este: semana 1 con semana 1 y lunes con lunes.'),
+    h('div', { class: 'field', style: 'max-width:16rem' }, h('label', { for: 'pr-para' }, 'Rige desde el mes'), mesInp),
+    h('p', { class: 'hint' }, 'Se carga una sola vez: desde ese mes se repite cada mes con sus fechas y feriados (semana 1 con semana 1, lunes con lunes). Puedes cambiarla cuando quieras.'),
     h('div', { class: 'acciones' }, leer), salida,
   ], { ok: null, cancelar: 'Cerrar', ancho: true });
   let leido = null;
@@ -6231,10 +6231,11 @@ async function importarPlan(rep, mes, alGuardar) {
       const r = await api('POST', '/api/planes-ruta/importar', leido);
       const p = r.plan; const trabajo = p.dias.filter((d) => d.seTrabaja !== false).length; const fer = p.dias.filter((d) => d.feriado);
       const sinUbicar = p.dias.flatMap((d) => [d.am, d.pm]).filter((t) => t && !t.municipio).length;
-      const guardar = h('button', { class: 'btn', type: 'button' }, r.existe ? 'Reemplazar el plan del mes' : 'Guardar como borrador');
+      const guardar = h('button', { class: 'btn', type: 'button' }, r.existe || r.reemplazaDesde ? `Usar desde ${mesLargo(p.mes)}` : 'Guardar como borrador');
       salida.replaceChildren(
-        h('div', { class: 'aviso ok' }, `Leído: zona ${p.zona ?? 'sin nombre'}, ${r.archivo.dias} días de ${mesLargo(r.archivo.mes)}. Queda para ${mesLargo(p.mes)}: ${trabajo} días de trabajo${fer.length ? ` y ${fer.length} feriado(s): ${fer.map((d) => `${diaCorto(d.fecha)} ${d.feriado}`).join('; ')}` : ''}.`),
-        r.existe ? h('div', { class: 'aviso' }, 'Este representante ya tiene un plan para ese mes. Si guardas, se reemplaza por el del archivo y vuelve a borrador.') : null,
+        h('div', { class: 'aviso ok' }, `Leído: zona ${p.zona ?? 'sin nombre'}, ${r.archivo.dias} días del archivo de ${mesLargo(r.archivo.mes)}. Rige desde ${mesLargo(p.mes)} y se repite cada mes. En ${mesLargo(p.mes)}: ${trabajo} días de trabajo${fer.length ? ` y ${fer.length} feriado(s): ${fer.map((d) => `${diaCorto(d.fecha)} ${d.feriado}`).join('; ')}` : ''}.`),
+        r.existe ? h('div', { class: 'aviso' }, `Ya hay una ruta que rige desde ${mesLargo(p.mes)}. Si guardas, se reemplaza por la del archivo y vuelve a borrador.`) : null,
+        r.reemplazaDesde ? h('div', { class: 'aviso' }, `Desde ${mesLargo(p.mes)} reemplaza la ruta que rige desde ${mesLargo(r.reemplazaDesde)}. Los meses anteriores quedan como estaban.`) : null,
         sinUbicar ? h('div', { class: 'aviso' }, `${sinUbicar} tanda(s) con un nombre que no es municipio oficial. Guárdalo y, en el plan, toca cada una para decir dónde queda.`) : null,
         (p.costos?.avisos ?? []).filter((a) => /municipio/.test(a)).length ? h('ul', { class: 'pr-avisos' }, p.costos.avisos.filter((a) => /municipio/.test(a)).map((a) => h('li', {}, a))) : null,
         tabla([{ t: 'Día', v: (d) => `${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}` }, { t: 'Semana', num: true, v: (d) => d.semana },
@@ -6326,7 +6327,7 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
   let horario = { am: { ...(plan.horario?.am ?? HORARIO_PR.am) }, pm: { ...(plan.horario?.pm ?? HORARIO_PR.pm) } };
   let zona = plan.zona ?? '';
   const r = plan.representante ?? {};
-  const clave = `${plan.id}`;
+  const clave = `${plan.id}|${plan.mes}`;
   if (prEstado.clave !== clave) { prEstado.clave = clave; prEstado.semana = null; prEstado.sec = 'semana'; }
   const semanas = [...new Set(dias.map((d) => d.semana))].sort((a, b) => a - b);
   if (!semanas.includes(prEstado.semana)) prEstado.semana = semanas.find((s) => dias.some((d) => d.semana === s && d.fecha >= hoy())) ?? semanas[0];
@@ -6340,6 +6341,7 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
     try {
       accionPendiente = 'Guardar plan de ruta';
       let item = plan;
+      if ((sucio || !aprobar) && plan.vigenteDesde && plan.vigenteDesde < plan.mes && !(await confirmar('Guardar desde este mes', `Los cambios rigen desde ${mesLargo(plan.mes)} en adelante. Los meses desde ${mesLargo(plan.vigenteDesde)} hasta el anterior quedan como estaban. La nueva versión queda en borrador hasta que la apruebes.`, { okTexto: 'Guardar desde este mes' }))) { guardarBtn.disabled = false; return; }
       if (sucio || !aprobar) item = (await api('POST', '/api/planes-ruta', { representanteId: plan.representanteId, mes: plan.mes, zona, horario, dias })).item;
       if (aprobar) { accionPendiente = 'Aprobar plan de ruta'; item = (await api('POST', `/api/planes-ruta/${item.id}/aprobar`, {})).item; }
       window.removeEventListener('beforeunload', avisarSalida); router();
@@ -6365,6 +6367,7 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
     h('div', { class: 'pr-hero-txt' },
       h('p', { class: 'pr-hero-pos' }, r.posicion ?? 'Representante'), h('h2', {}, r.nombre ?? ''),
       h('p', { class: 'pr-hero-zona' }, zonaTxt, `, ${mesLargo(plan.mes)}`),
+      h('p', { class: 'pr-hero-rige' }, `Rige desde ${mesLargo(plan.vigenteDesde ?? plan.mes)} y se repite cada mes.${(plan.versiones ?? []).length > 1 ? ` Versiones: ${plan.versiones.map((v) => `desde ${mesLargo(v.desde)}${v.estado === 'borrador' ? ' (borrador)' : ''}`).join('; ')}.` : ''}`),
       h('ul', { class: 'pr-chips', 'aria-label': 'Provincias del mes' }, plan.provincias.map((p) => h('li', {}, p))), horarioTxt),
     h('div', { class: 'pr-hero-lado' }, chipPlan(plan.estado),
       plan.costos?.totales ? h('p', { class: 'pr-hero-total' }, h('span', {}, 'Viáticos del mes'), h('strong', {}, RD(plan.costos.totales.total))) : null,
@@ -6400,17 +6403,18 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
       else partes.push(h('strong', {}, t.municipio), h('small', {}, [t.provincia, t.lugar].filter(Boolean).join(', ')));
       if (t?.nota) partes.push(h('small', { class: 'pr-t-nota' }, t.nota));
       const clase = `pr-tanda pr-${k}${t && !t.municipio ? ' falta' : ''}`;
-      if (!editable || libre) return h('div', { class: clase }, partes);
+      if (d.repiteDe && k === 'pm') partes.push(h('small', { class: 'pr-t-nota' }, `Repite la semana ${d.repiteDe}`));
+      if (!editable || libre || d.repiteDe) return h('div', { class: clase }, partes);
       return h('button', { type: 'button', class: clase, 'aria-label': `${et} del ${dow} ${diaCorto(d.fecha)}: ${t?.municipio ?? t?.texto ?? 'libre'}. Cambiar lugar`, onclick: async () => {
         const nueva = await editarTanda(t, `${et.toLowerCase()} del ${dow.toLowerCase()} ${diaCorto(d.fecha)}`, div);
         if (nueva === undefined) return; dias[i] = { ...dias[i], [k]: nueva }; marcar();
       } }, partes);
     };
-    const kmEl = editable && !libre
+    const kmEl = editable && !libre && !d.repiteDe
       ? h('label', { class: 'pr-km' }, h('span', {}, 'Km del día'), h('input', { type: 'number', min: 0, max: 2000, step: 1, inputmode: 'numeric', value: d.km ?? '', onchange: (e) => { const v = e.target.value; dias[i] = { ...dias[i], km: v === '' ? null : Number(v), kmManual: v !== '' }; marcar(false); } }),
         h('small', {}, d.kmFuente === 'mapa' && !d.kmManual ? 'Del mapa' : d.km != null ? 'Escrito a mano' : 'Sin calcular'))
       : !libre ? h('p', { class: 'pr-km' }, h('span', {}, 'Km del día'), h('strong', {}, d.km != null ? fmtN.format(d.km) : 'Sin calcular')) : null;
-    const nocheEl = libre ? null : editable
+    const nocheEl = libre ? null : editable && !d.repiteDe
       ? h('label', { class: 'check pr-noche' }, h('input', { type: 'checkbox', checked: Boolean(d.duermeFuera), onchange: (e) => { dias[i] = { ...dias[i], duermeFuera: e.target.checked, duermeFueraManual: e.target.checked }; marcar(false); } }), h('span', {}, 'Duerme fuera'))
       : d.duermeFuera ? h('span', { class: 'chip noche' }, 'Duerme fuera') : null;
     return h('li', { class: `pr-dia${libre ? ' libre' : ''}${d.fecha.slice(0, 7) !== plan.mes ? ' otro-mes' : ''}${d.fecha === hoy() ? ' hoy' : ''}` },
@@ -6465,7 +6469,8 @@ V.planRuta = async () => {
   const tarjeta = (x) => h('li', { class: 'tarjeta pr-rep' },
     h('div', { class: 'pr-rep-cab' }, fotoPersona(x.foto, x.nombre),
       h('div', {}, h('strong', {}, x.nombre), h('span', {}, x.posicion ?? 'Representante')), chipPlan(x.plan?.estado)),
-    h('p', { class: 'pr-rep-zona' }, x.zona ? `Zona ${x.zona}` : x.plan ? 'Zona sin nombre' : 'Aún sin plan este mes'),
+    h('p', { class: 'pr-rep-zona' }, x.zona ? `Zona ${x.zona}` : x.plan ? 'Zona sin nombre' : 'Aún sin plan de ruta'),
+    x.plan ? h('p', { class: 'pr-rep-rige' }, `Rige desde ${mesLargo(x.plan.vigenteDesde)}; se repite cada mes`) : null,
     x.provincias.length ? h('ul', { class: 'pr-chips' }, x.provincias.slice(0, 6).map((p) => h('li', {}, p)), x.provincias.length > 6 ? h('li', {}, `+${x.provincias.length - 6}`) : null) : null,
     x.plan ? h('dl', { class: 'pr-rep-datos' }, h('div', {}, h('dt', {}, 'Días'), h('dd', {}, fmtN.format(x.plan.dias))), h('div', {}, h('dt', {}, 'Feriados'), h('dd', {}, fmtN.format(x.plan.feriados))),
       h('div', {}, h('dt', {}, 'Viáticos'), h('dd', {}, x.plan.totales ? RD(x.plan.totales.total) : 'Sin calcular'))) : null,
@@ -6474,7 +6479,7 @@ V.planRuta = async () => {
       x.plan ? h('a', { class: 'btn btn-peq', href: `#planRep?rep=${x.representanteId}&mes=${mes}` }, 'Abrir plan') : null,
       esAdmin ? h('button', { class: `${x.plan ? 'btn-sec' : 'btn'} btn-peq`, type: 'button', onclick: () => importarPlan({ id: x.representanteId, nombre: x.nombre }, mes, (p) => irA('planRep', { rep: x.representanteId, mes: p.mes })) }, x.plan ? 'Importar de nuevo' : 'Importar archivo') : null));
   const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
-    h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' Importa el Excel de cada ruta, revísalo y apruébalo.' : ''}`),
+    h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' La ruta se importa una vez y se repite cada mes; la puedes cambiar cuando quieras.' : ''}`),
     esAdmin ? h('p', { class: 'hint pr-falta-rep' }, 'Aquí salen los representantes con cuenta activa. ¿Falta alguno? ', h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante')) : null,
     items.length ? h('ul', { class: 'pr-reps' }, items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
   const fila = (x) => ({ ...x, t: x.plan?.totales ?? {} });
@@ -6523,11 +6528,11 @@ V.planRep = async () => {
   if (!x) return vista('Plan de ruta', null, volver, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No encontramos a este representante'), 'Puede que ya no esté activo.'));
   const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'planRep', () => `rep=${rep}`, { futuro: true }));
   if (!x.plan) {
-    return vista(`Plan de ruta: ${x.nombre}`, null, volver, filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Sin plan para ${mesLargo(mes)}`),
-      esAdmin ? 'Importa el Excel de su ruta: el sistema arma las semanas, las tandas y los costos.' : 'El administrador aún no crea este plan.',
+    return vista(`Plan de ruta: ${x.nombre}`, null, volver, filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Sin plan de ruta en ${mesLargo(mes)}`),
+      esAdmin ? 'Importa el Excel de su ruta una sola vez: el sistema arma las semanas, las tandas y los costos, y lo repite cada mes.' : 'El administrador aún no crea este plan.',
       esAdmin ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => importarPlan({ id: rep, nombre: x.nombre }, mes, () => router()) }, 'Importar archivo')) : null));
   }
-  const [{ item: plan }, div] = await Promise.all([api('GET', `/api/planes-ruta/${x.plan.id}`), esAdmin ? division() : null]);
+  const [{ item: plan }, div] = await Promise.all([api('GET', `/api/planes-ruta/${x.plan.id}?mes=${mes}`), esAdmin ? division() : null]);
   return vista(`Plan de ruta: ${x.nombre}`, null, volver, filtro, ...detallePlan(plan, { editable: esAdmin, div }));
 };
 
@@ -6535,7 +6540,7 @@ V.miRuta = async () => {
   const mes = mesDe();
   const { item } = await api('GET', `/api/planes-ruta/mio?mes=${mes}`);
   const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'miRuta', null, { futuro: true }));
-  if (!item) return vista('Mi ruta', 'Tu plan del mes: dónde trabajas cada mañana y cada tarde.', filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Tu ruta de ${mesLargo(mes)} aún no está aprobada`), 'Te llegará un aviso cuando el administrador la apruebe.'));
+  if (!item) return vista('Mi ruta', 'Tu plan del mes: dónde trabajas cada mañana y cada tarde.', filtro, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Todavía no tienes ruta aprobada para ${mesLargo(mes)}`), 'Te llegará un aviso cuando el administrador la apruebe. Se hace una vez y se repite cada mes.'));
   return vista('Mi ruta', 'Tu plan del mes: dónde trabajas cada mañana y cada tarde.', filtro, ...detallePlan(item));
 };
 

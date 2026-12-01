@@ -6,7 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
-import { leerPlanRuta, moverAMes, aplicarFeriados, costearPlan, FERIADOS_OFICIALES } from '../src/plan-ruta.js';
+import { leerPlanRuta, moverAMes, aplicarFeriados, costearPlan, cicloDe, aPlantilla, FERIADOS_OFICIALES } from '../src/plan-ruta.js';
 
 // Ejemplo con el formato del Excel de rutas (dos semanas).
 const FILAS = [
@@ -33,21 +33,32 @@ test('leer el Excel de rutas: zona, mes, año por los días de la semana, tandas
   assert.throws(() => leerPlanRuta([['hola']], {}), /mes/);
 });
 
-test('usar la ruta para otro mes y feriados: la ruta del feriado pasa al siguiente día de trabajo', () => {
+test('plantilla en cualquier mes: ciclo sin días repetidos, semanas que faltan y feriados', () => {
   const r = leerPlanRuta(FILAS, {});
-  const nov = moverAMes(r.dias, '2026-11');
-  // Noviembre 2026 empieza en domingo: la semana 1 es del lunes 2 al viernes 6; la semana 2 empieza el lunes 9
+  // Cada día pertenece a un solo mes: desde el lunes de su semana 1 hasta el día antes de la semana 1 siguiente
+  assert.deepEqual(cicloDe('2026-12'), { inicio: '2026-11-30', fin: '2026-12-27', semanas: 4 });
+  assert.deepEqual(cicloDe('2027-01'), { inicio: '2026-12-28', fin: '2027-01-31', semanas: 5 });
+  assert.equal(cicloDe('2025-10').inicio, '2025-09-29', 'como el archivo de octubre');
+  const plantilla = aPlantilla(r.dias);
+  assert.ok(plantilla.every((d) => !d.fecha && d.dow >= 1 && d.dow <= 5));
+  const nov = moverAMes(plantilla, '2026-11');
   assert.deepEqual(nov.slice(0, 5).map((d) => d.fecha), ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06']);
-  assert.deepEqual(moverAMes(r.dias, '2026-10').slice(0, 2).map((d) => d.fecha), ['2026-09-28', '2026-09-29'], 'octubre 2026 empieza en jueves: la semana 1 trae lunes y martes de septiembre');
-  const lunes9 = nov.find((d) => d.fecha === '2026-11-09');
-  assert.ok(lunes9, 'semana 2, lunes 9');
+  assert.deepEqual(moverAMes(plantilla, '2026-10').slice(0, 2).map((d) => d.fecha), ['2026-09-28', '2026-09-29'], 'octubre 2026 empieza en jueves: la semana 1 trae lunes y martes de septiembre');
+  // Plantilla de 2 semanas en un mes de 4: las semanas 3 y 4 repiten la 1 y la 2
+  const nov2 = moverAMes(plantilla, '2026-11');
+  assert.deepEqual([nov2.filter((d) => d.semana === 3).every((d) => d.repiteDe === 1), nov2.filter((d) => d.semana === 4).every((d) => d.repiteDe === 2), nov2.length], [true, true, 20]);
+  // Feriado que no se trabaja: su ruta pasa al siguiente día de trabajo
   const f = aplicarFeriados(nov, FERIADOS_OFICIALES);
   const d9 = f.dias.find((d) => d.fecha === '2026-11-09'); const d10 = f.dias.find((d) => d.fecha === '2026-11-10');
   assert.deepEqual([d9.feriado, d9.seTrabaja], ['Día de la Constitución', false]);
   assert.deepEqual([d10.movidoDe, d10.movidas.map((t) => t.municipio)], [['2026-11-09'], ['Santa Cruz de Barahona', 'Santa Cruz de Barahona']]);
-  // Si el administrador decide trabajar el feriado, no se mueve nada
   const g = aplicarFeriados(nov.map((d) => (d.fecha === '2026-11-09' ? { ...d, trabajaFeriado: true } : d)), FERIADOS_OFICIALES);
   assert.deepEqual([g.dias.find((d) => d.fecha === '2026-11-09').seTrabaja, g.dias.find((d) => d.fecha === '2026-11-10').movidas.length], [true, 0]);
+  // Navidad 2026 es el último día del ciclo de diciembre: sus visitas pasan al primer día de enero (lunes 28 de diciembre)
+  const dic = aplicarFeriados(moverAMes(plantilla, '2026-12'), FERIADOS_OFICIALES);
+  assert.equal(dic.sobran[0].deFeriado, '2026-12-25');
+  const ene = aplicarFeriados(moverAMes(plantilla, '2027-01'), FERIADOS_OFICIALES, { arrastre: dic.sobran });
+  assert.deepEqual([ene.dias[0].fecha, ene.dias[0].movidoDe], ['2026-12-28', ['2026-12-25']]);
 });
 
 test('costos del plan: combustible, comida, hotel y reparto por provincia y municipio', () => {
@@ -83,13 +94,13 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     assert.equal((await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, ger.t)).status, 403, 'solo el administrador');
     const vp = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11' }, adm.t);
     assert.equal(vp.status, 200, JSON.stringify(vp.body));
-    assert.deepEqual([vp.body.vistaPrevia, vp.body.archivo.mes, vp.body.plan.mes, vp.body.plan.zona], [true, '2025-10', '2026-11', 'El Sur']);
+    assert.deepEqual([vp.body.vistaPrevia, vp.body.archivo.mes, vp.body.plan.vigenteDesde, vp.body.plan.zona], [true, '2025-10', '2026-11', 'El Sur']);
     assert.equal((await call('GET', '/api/planes-ruta?mes=2026-11', null, adm.t)).body.items[0].plan, null, 'la vista previa no guarda');
     const g = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11', guardar: true }, adm.t);
     const plan = g.body.plan;
     assert.equal(plan.estado, 'borrador');
     // El administrador ubica "Palenque" y escribe km (sin mapa conectado)
-    const dias = plan.dias.map((d) => ({ ...d, km: 80, pm: d.pm?.texto === 'Palenque' ? { ...d.pm, provincia: 'San Cristóbal', municipio: 'San Cristóbal' } : d.pm }));
+    const dias = plan.dias.map((d) => ({ ...d, km: 80, kmManual: true, pm: d.pm?.texto === 'Palenque' ? { ...d.pm, provincia: 'San Cristóbal', municipio: 'San Cristóbal' } : d.pm }));
     const gu = await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias, horario: { am: { desde: '07:30', hasta: '12:00' } } }, adm.t);
     assert.equal(gu.status, 200, JSON.stringify(gu.body));
     assert.equal(gu.body.item.horario.am.desde, '07:30');
@@ -100,8 +111,26 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     assert.equal(vp2.body.plan.dias[0].pm.municipio, 'San Cristóbal');
     assert.equal((await call('GET', '/api/planes-ruta/mio?mes=2026-11', null, rep.t)).body.item, null, 'en borrador el representante no lo ve');
     assert.equal((await call('POST', `/api/planes-ruta/${plan.id}/aprobar`, {}, adm.t)).body.item.estado, 'aprobado');
-    const mio = (await call('GET', '/api/planes-ruta/mio?mes=2026-11', null, rep.t)).body.item;
-    assert.equal(mio.representante.nombre, 'rep Ejemplo');
+    // Se hace una vez y vale para los meses siguientes, con sus fechas y feriados
+    const dic = (await call('GET', `/api/planes-ruta/${plan.id}?mes=2026-12`, null, adm.t)).body.item;
+    assert.deepEqual([dic.mes, dic.vigenteDesde, dic.dias[0].fecha, dic.dias[0].km], ['2026-12', '2026-11', '2026-11-30', 80]);
+    const feb = (await call('GET', '/api/planes-ruta?mes=2027-02', null, ger.t)).body.items[0];
+    assert.deepEqual([feb.plan.id, feb.plan.vigenteDesde, feb.plan.estado], [plan.id, '2026-11', 'aprobado']);
+    const mio = (await call('GET', '/api/planes-ruta/mio?mes=2027-03', null, rep.t)).body.item;
+    assert.deepEqual([mio.representante.nombre, mio.mes], ['rep Ejemplo', '2027-03']);
+    assert.equal((await call('GET', '/api/planes-ruta/mio?mes=2026-10', null, rep.t)).body.item, null, 'antes de que rija, no hay plan');
+    // Cambiar desde enero: nace una versión nueva; noviembre y diciembre quedan como estaban
+    const ene = (await call('GET', `/api/planes-ruta/${plan.id}?mes=2027-01`, null, adm.t)).body.item;
+    const cambio = ene.dias.map((d) => (d.semana === 1 && d.dow === 1 ? { ...d, am: { provincia: 'Azua', municipio: 'Azua de Compostela' } } : d));
+    const v2 = (await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2027-01', dias: cambio, zona: 'El Sur 2' }, adm.t)).body.item;
+    assert.deepEqual([v2.vigenteDesde, v2.estado, v2.zona, v2.dias[0].am.municipio], ['2027-01', 'borrador', 'El Sur 2', 'Azua de Compostela']);
+    assert.notEqual(v2.id, plan.id);
+    assert.equal(v2.versiones.length, 2);
+    const dic2 = (await call('GET', '/api/planes-ruta?mes=2026-12', null, adm.t)).body.items[0];
+    assert.deepEqual([dic2.plan.id, dic2.zona], [plan.id, 'El Sur'], 'diciembre sigue con la versión anterior');
+    assert.equal((await call('GET', '/api/planes-ruta?mes=2027-02', null, adm.t)).body.items[0].plan.id, v2.id, 'desde enero rige la nueva');
+    // Mientras la nueva no se aprueba, el representante sigue viendo la aprobada
+    assert.equal((await call('GET', '/api/planes-ruta/mio?mes=2027-02', null, rep.t)).body.item.zona, 'El Sur');
     const lista = (await call('GET', '/api/planes-ruta?mes=2026-11', null, ger.t)).body.items;
     assert.deepEqual([lista[0].plan.estado, lista[0].posicion], ['aprobado', 'visitador']);
     // Foto de perfil

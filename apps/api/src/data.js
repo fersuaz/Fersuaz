@@ -32,7 +32,7 @@ export const COLECCIONES = {
   aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
   aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor'], json: ['medicamentos'] },
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
-  planesRuta: { tabla: 'planes_ruta', campos: ['representanteId', 'mes', 'zona', 'horario', 'dias', 'costos', 'estado', 'fuente', 'creadoPor', 'aprobadoPor', 'aprobadoAt'], json: ['horario', 'dias', 'costos'] },
+  planesRuta: { tabla: 'planes_ruta', campos: ['representanteId', 'mes', 'zona', 'horario', 'dias', 'costos', 'ajustes', 'estado', 'fuente', 'creadoPor', 'aprobadoPor', 'aprobadoAt'], json: ['horario', 'dias', 'costos', 'ajustes'] },
   fotosPerfil: { tabla: 'fotos_perfil', campos: ['usuarioId', 'adjunto'], json: ['adjunto'] },
   reportesFarmacia: { tabla: 'reportes_farmacia', campos: ['farmaciaId', 'cargadoPor', 'desde', 'hasta', 'paginas', 'montoDeclarado', 'montoAprobado', 'nota', 'estado', 'motivo', 'decididoPor', 'decididoAt', 'pagadoAt', 'pagadoPor', 'pagoReferencia', 'pagoCuenta'], json: ['paginas', 'pagoCuenta'] },
   aportePagos: { tabla: 'aporte_pagos', campos: ['participacionId', 'tipo', 'clave', 'meses', 'monto', 'isr', 'neto', 'detalle', 'pagadoPor', 'referencia'], json: ['meses', 'detalle'] },
