@@ -61,21 +61,29 @@ test('plantilla en cualquier mes: ciclo sin días repetidos, semanas que faltan 
   assert.deepEqual([ene.dias[0].fecha, ene.dias[0].movidoDe], ['2026-12-28', ['2026-12-25']]);
 });
 
-test('costos del plan: combustible, comida, hotel y reparto por provincia y municipio', () => {
+test('costos del plan: combustible, comida según noche fuera, hotel y reparto por provincia y municipio', () => {
   const t = (municipio, provincia) => ({ municipio, provincia });
   const dias = [
     { fecha: '2026-11-02', seTrabaja: true, am: t('San Cristóbal', 'San Cristóbal'), pm: t('Baní', 'Peravia'), km: 100 },
     { fecha: '2026-11-03', seTrabaja: true, am: t('Santa Cruz de Barahona', 'Barahona'), pm: t('Santa Cruz de Barahona', 'Barahona'), km: 200, duermeFuera: true },
     { fecha: '2026-11-04', seTrabaja: false, feriado: 'Ejemplo', am: t('Neiba', 'Bahoruco'), pm: t('Neiba', 'Bahoruco') },
   ];
-  const base = { rendimiento: 40, precioDe: () => 300, comidaDentro: 500, comidaFuera: 700, esDentro: (p) => p !== 'Barahona', hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo' }) };
+  // Ejemplo: almuerzo 500, desayuno 300, cena 400
+  const base = { rendimiento: 40, precioDe: () => 300, almuerzo: 500, desayuno: 300, cena: 400, comidaNoche: null, esDentro: (p) => p !== 'Barahona', hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo', desayunoIncluido: false }) };
   const c = costearPlan(dias, base);
-  // 100 km / 40 = 2.5 gal × 300 = 750; 200 km = 1,500
-  assert.deepEqual(c.dias.map((d) => d.costo?.total ?? null), [750 + 500, 1500 + 700 + 2500, null]);
-  assert.deepEqual(c.totales, { km: 300, combustible: 2250, comida: 1200, hotel: 2500, noches: 1, diasTrabajo: 2, feriados: 1, total: 5950 });
+  // Sin noche fuera: solo almuerzo. Con noche fuera: desayuno + almuerzo + cena. 100 km / 40 = 2.5 gal × 300 = 750
+  assert.deepEqual(c.dias.map((d) => d.costo?.comida ?? null), [500, 1200, null]);
+  assert.deepEqual(c.dias.map((d) => d.costo?.total ?? null), [750 + 500, 1500 + 1200 + 2500, null]);
+  assert.deepEqual(c.totales, { km: 300, combustible: 2250, comida: 1700, hotel: 2500, noches: 1, diasTrabajo: 2, feriados: 1, total: 6450 });
   const bar = c.porProvincia.find((p) => p.nombre === 'Barahona');
-  assert.deepEqual([bar.total, bar.noches, bar.dias], [4700, 1, 1]);
+  assert.deepEqual([bar.total, bar.noches, bar.dias], [5200, 1, 1]);
   assert.equal(c.porMunicipio.find((m) => m.nombre === 'Baní').combustible, 375, 'la mitad del día');
+  // Hotel calificado que incluye desayuno: solo almuerzo y cena
+  const conDes = costearPlan(dias, { ...base, hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo', desayunoIncluido: true }) });
+  assert.deepEqual([conDes.dias[1].costo.comida, conDes.dias[1].costo.comidas.desayunoEnHotel], [900, true]);
+  // Sin desglose en el perfil: la tarifa del día completo cuando duerme fuera, menos el desayuno del hotel si se sabe su valor
+  const sinDesg = costearPlan(dias, { ...base, desayuno: null, cena: null, comidaNoche: 1300, hotelDe: () => ({ precio: 2500, nombre: 'Hotel Ejemplo', desayunoIncluido: true, valorDesayuno: 250 }) });
+  assert.deepEqual(sinDesg.dias.map((d) => d.costo?.comida ?? null), [500, 1050, null]);
   const sinHotel = costearPlan(dias, { ...base, hotelDe: () => null });
   assert.ok(sinHotel.avisos.some((a) => /no hay hotel/.test(a)));
 });
