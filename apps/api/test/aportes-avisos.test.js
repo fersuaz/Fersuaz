@@ -68,3 +68,35 @@ test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del
     assert.match(pago.texto, /RD\$ 400.00.*Referencia: TR-9/);
   } finally { server.close(); }
 });
+
+test('cuenta de banco del médico: quién la ve completa y quién la registra; aviso de pago al correo de la cuenta', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const enviados = [];
+  const correo = { activo: true, enviar: async (m) => { enviados.push(m); return { enviado: true }; } };
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), correo, sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-10T16:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const mk = async (k, role) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const fin = await mk('fin', 'finanzas'); const sup = await mk('sup', 'supervisor'); const ger = await mk('ger', 'gerencia');
+    const med = await data.insert('medicos', { nombre: 'Dr. Ejemplo Sin Cuenta', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
+    assert.equal((await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do' }, sup.t)).status, 403);
+    assert.equal((await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'otro', tipo: 'ahorro', numero: '12' }, fin.t)).status, 422);
+    const g = await call('POST', `/api/aportes/medicos/${med.id}/banco`, { banco: 'scotiabank', tipo: 'ahorro', numero: '123-456-789', correo: 'dr@ejemplo.do' }, fin.t);
+    assert.deepEqual([g.status, g.body.item.numero, g.body.item.bancoNombre, g.body.item.titular], [200, '123456789', 'Scotiabank', 'Dr. Ejemplo Sin Cuenta']);
+    assert.equal((await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, sup.t)).body.cuenta.numero, '····6789', 'supervisión: enmascarado');
+    assert.equal((await call('GET', `/api/aportes/medicos/${med.id}/banco`, null, ger.t)).body.cuenta.numero, '123456789');
+    assert.ok(!JSON.stringify(store.audit).includes('123456789'), 'la auditoría no guarda el número completo');
+    // Pago de un mes: el médico sin cuenta en el portal recibe el aviso en el correo de su cuenta de banco
+    await call('POST', '/api/aportes/config/rango', { diaPago: 5, valorPorReceta: 100, medicamentos: [] }, ger.t);
+    const p = (await call('POST', '/api/aportes/participaciones', { tipo: 'rango', medicoId: med.id, fechaAceptacion: '2026-10-01', fechaInicio: '2026-11-01' }, ger.t)).body.item;
+    await data.insert('aportePeriodos', { participacionId: p.id, tipo: 'rango', mes: '2026-10', configId: null, entrada: {}, resultado: { recetas: 3, recetaIds: [] }, generado: 300, pagable: 300, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: '2026-10', referencia: 'TR-7' }, fin.t)).status, 200);
+    await new Promise((r) => setTimeout(r, 50));
+    const m = enviados.find((x) => x.para === 'dr@ejemplo.do');
+    assert.ok(m, 'correo enviado a la cuenta de banco');
+    assert.match(m.texto, /RD\$ 300.00.*Referencia: TR-7/);
+    const det = (await call('GET', `/api/aportes/participaciones/${p.id}`, null, ger.t)).body.item;
+    assert.deepEqual(det.otras.map((x) => x.tipo), ['rango']);
+  } finally { server.close(); }
+});

@@ -7,6 +7,9 @@ import { normalizeName } from './validation.js';
 
 export const BANCOS = Object.freeze({ bhd: 'BHD', popular: 'Banco Popular', banreservas: 'Banreservas' });
 export const TIPOS_CUENTA = Object.freeze({ ahorro: 'Ahorro', corriente: 'Corriente' });
+/** Bancos para la cuenta de un médico (pago de aportes). */
+export const BANCOS_MEDICO = Object.freeze({ ...BANCOS, scotiabank: 'Scotiabank', santacruz: 'Banco Santa Cruz', promerica: 'Banco Promerica', bdi: 'Banco BDI', caribe: 'Banco Caribe',
+  banesco: 'Banesco', vimenca: 'Banco Vimenca', lopezdeharo: 'Banco López de Haro', lafise: 'Banco Lafise', ademi: 'Banco Ademi', apap: 'APAP', cibao: 'Asociación Cibao', lanacional: 'Asociación La Nacional', citibank: 'Citibank' });
 const VEN_COMPLETO = ['administrador', 'gerencia', 'finanzas'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
@@ -15,7 +18,7 @@ export const enmascarar = (numero) => `····${String(numero ?? '').slice(-4)}
 
 export function createBanco({ data, users, audit }) {
   const activo = (a) => a?.status === STATUS.ACTIVO;
-  const vista = (c, completo) => c && ({ ...c, bancoNombre: BANCOS[c.banco], tipoNombre: TIPOS_CUENTA[c.tipo], numero: completo ? c.numero : enmascarar(c.numero), completo });
+  const vista = (c, completo) => c && ({ ...c, bancoNombre: BANCOS_MEDICO[c.banco], tipoNombre: TIPOS_CUENTA[c.tipo], numero: completo ? c.numero : enmascarar(c.numero), completo });
   const deUsuario = async (id) => (await data.list('cuentasBanco', { usuarioId: id }))[0] ?? null;
 
   async function ver(actor, usuarioId) {
@@ -58,7 +61,42 @@ export function createBanco({ data, users, audit }) {
   async function listar(actor) {
     if (!(activo(actor) && [...VEN_COMPLETO, 'supervisor'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para esta acción.');
     const completo = VEN_COMPLETO.includes(actor.role);
-    return (await data.list('cuentasBanco')).map((c) => vista(c, completo));
+    return (await data.list('cuentasBanco')).filter((c) => c.usuarioId).map((c) => vista(c, completo));
   }
-  return { ver, guardar, listar };
+  // ------------------------------------------------------------ cuenta del médico (pago de aportes)
+  const deMedico = async (id) => (await data.list('cuentasBanco', { medicoId: id }))[0] ?? null;
+  /** El número completo lo ven el médico, la administración, la gerencia y finanzas; la supervisión, enmascarado. */
+  async function verMedico(actor, medicoId) {
+    const m = await data.get('medicos', String(medicoId));
+    if (!m) throw new HttpError(404, 'El médico no existe.');
+    const propio = activo(actor) && actor.role === 'medico' && m.usuarioId === actor.id;
+    if (!propio && !(activo(actor) && [...VEN_COMPLETO, 'supervisor'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para ver esta cuenta.');
+    const u = m.usuarioId ? await users.findUserById(m.usuarioId) : null;
+    return { cuenta: vista(await deMedico(m.id), propio || VEN_COMPLETO.includes(actor.role)), correoSugerido: u?.email ?? null, titularSugerido: m.nombre };
+  }
+  async function guardarMedico(actor, medicoId, input = {}) {
+    const m = await data.get('medicos', String(medicoId));
+    if (!m) throw new HttpError(404, 'El médico no existe.');
+    const propio = activo(actor) && actor.role === 'medico' && m.usuarioId === actor.id;
+    if (!propio && !(activo(actor) && VEN_COMPLETO.includes(actor.role))) throw new HttpError(403, 'Solo el médico, finanzas, la gerencia o la administración registran su cuenta de banco.');
+    const e = {};
+    if (!BANCOS_MEDICO[input.banco]) e.banco = 'Elige el banco.';
+    if (!TIPOS_CUENTA[input.tipo]) e.tipo = 'Elige si la cuenta es de ahorro o corriente.';
+    const numero = String(input.numero ?? '').replace(/[\s-]/g, '');
+    if (!/^\d{6,20}$/.test(numero)) e.numero = 'Escribe el número de cuenta, solo dígitos (entre 6 y 20).';
+    const titular = normalizeName(input.titular) || m.nombre;
+    if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
+    const correo = String(input.correo ?? '').trim().toLowerCase();
+    if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
+    const antes = await deMedico(m.id);
+    const datos = { medicoId: m.id, banco: input.banco, tipo: input.tipo, numero, titular: titular.slice(0, 120), correo: correo || '', actualizadoPor: actor.id };
+    const c = antes ? await data.update('cuentasBanco', antes.id, datos) : await data.insert('cuentasBanco', datos);
+    await audit({ actorId: actor.id, action: antes ? 'cuenta_banco_medico_actualizada' : 'cuenta_banco_medico_registrada', entity: 'cuenta_banco', entityId: c.id,
+      before: antes ? { banco: antes.banco, tipo: antes.tipo, numero: enmascarar(antes.numero) } : null, after: { medicoId: m.id, banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero) } });
+    return vista(c, true);
+  }
+  /** Para el aviso de pago a un médico sin cuenta en el portal: el correo de su cuenta de banco. */
+  async function correoMedico(medicoId) { return (await deMedico(medicoId))?.correo || null; }
+  return { ver, guardar, listar, verMedico, guardarMedico, correoMedico };
 }
