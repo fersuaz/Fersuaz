@@ -423,7 +423,11 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
    * en unidades, el precio sugerido es el de la caja ÷ unidades y `cajas` lleva el equivalente en cajas.
    * `opcional`: la dependiente puede enviar el voucher sin medicamentos; la revisión los completa antes de aprobar.
    */
-  async function contenidoVoucher(input, e, { opcional = false } = {}) {
+  /**
+   * `sinPrecio`: vouchers que carga una promotora. Solo llevan medicamento, cantidad, médico, centro y especialidad:
+   * sin precio ni margen (monto 0). El costo + margen de farmacia aplica a dependientes, visitadores, vendedores y PVC.
+   */
+  async function contenidoVoucher(input, e, { opcional = false, sinPrecio = false } = {}) {
     const general = await margenGeneral();
     const items = Array.isArray(input.items) ? input.items : [];
     if (!items.length && !opcional) e.items = 'Agrega al menos un medicamento.';
@@ -431,18 +435,18 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     const lineas = [];
     for (const [i, it] of items.entries()) {
       const med = await medicamentoActivo(it.medicamentoId);
-      const cantidad = Number(it.cantidad);
+      const cantidad = Number(it.cantidad ?? it.unidades);
       const forma = it.forma === 'unidad' || it.forma === 'caja' ? it.forma : med?.formaDefecto ?? 'caja';
       // Precio por unidad de lo vendido (caja o unidad suelta): el subtotal es precio × cantidad.
       // Si no se escribe el precio, se usa el precio en farmacia (costo + margen), por caja o por unidad.
       const pf = med ? precioFarmacia(med.precio, margenDe(med, general)) : null;
-      const precio = it.precio != null && it.precio !== '' ? Number(it.precio) : med && pf != null ? (forma === 'unidad' ? precioPorUnidad(pf, med.unidadesPorCaja) : pf) : null;
-      const monto = precio != null ? precio * cantidad : Number(it.monto);
+      const precio = sinPrecio ? null : it.precio != null && it.precio !== '' ? Number(it.precio) : med && pf != null ? (forma === 'unidad' ? precioPorUnidad(pf, med.unidadesPorCaja) : pf) : null;
+      const monto = sinPrecio ? 0 : precio != null ? precio * cantidad : Number(it.monto);
       if (!med) e[`items.${i}.medicamentoId`] = 'Elige un medicamento del catálogo.';
       else if (forma === 'unidad' && !med.unidadesPorCaja) e[`items.${i}.forma`] = `${med.nombre} no tiene unidades por caja: véndelo por caja o pide a la administración que las configure.`;
       if (!Number.isInteger(cantidad) || cantidad < 1) e[`items.${i}.cantidad`] = 'La cantidad debe ser un número entero mayor que cero.';
       if (precio != null && (!Number.isFinite(precio) || precio <= 0)) e[`items.${i}.precio`] = 'Escribe el precio en RD$, mayor que cero.';
-      else if (!Number.isFinite(monto) || monto <= 0) e[`items.${i}.${precio != null ? 'precio' : 'monto'}`] = 'Escribe el precio en RD$, mayor que cero.';
+      else if (!sinPrecio && (!Number.isFinite(monto) || monto <= 0)) e[`items.${i}.${precio != null ? 'precio' : 'monto'}`] = 'Escribe el precio en RD$, mayor que cero.';
       if (med) {
         const upc = forma === 'unidad' ? Number(med.unidadesPorCaja) || null : null;
         lineas.push({ medicamentoId: med.id, medicamento: med.nombre, presentacion: med.presentacion ?? null, forma, cantidad, ...(upc ? { unidadesPorCaja: upc } : {}),
@@ -486,7 +490,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (!esFechaISO(input.fecha)) e.fecha = 'Elige la fecha del voucher.';
       else if (input.fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
       // Medicamentos, médico y establecimiento son opcionales al subir: la revisión los completa antes de aprobar.
-      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true });
+      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true, sinPrecio: esPromotora(actor) });
       const establecimiento = await establecimientoDe(e, input.establecimientoId);
       if (Object.keys(e).length) invalido(e);
       const previos = (await data.list('vouchers', { dependienteId: dep.id })).filter((v) => v.estado !== 'anulado');
@@ -510,11 +514,12 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const nombres = async () => Object.fromEntries((await users.listUsers()).map((u) => [u.id, u.fullName]));
       const conNombres = async (vs) => {
         const us = await users.listUsers(); const n = Object.fromEntries(us.map((u) => [u.id, u.fullName]));
+        const promotoras = new Set(us.filter((u) => esPromotora(u)).map((u) => u.id));
         // provincia y municipio de la farmacia de cada dependiente, para filtrar por zona
         const farmaciaDe = Object.fromEntries(us.filter((u) => u.farmaciaId).map((u) => [u.id, u.farmaciaId]));
         const fs = Object.fromEntries((await data.list('farmacias')).map((f) => [f.id, f]));
         const est = Object.fromEntries((await data.list('establecimientos')).map((x) => [x.id, x.nombre]));
-        return vs.map((v) => { const f = fs[farmaciaDe[v.dependienteId]]; return { ...v, establecimiento: est[v.establecimientoId] ?? null, dependiente: n[v.dependienteId] ?? '', cargadoPor: v.registradoPor && v.registradoPor !== v.dependienteId ? n[v.registradoPor] ?? '' : null, provincia: f?.provincia ?? null, municipio: f?.municipio ?? null }; });
+        return vs.map((v) => { const f = fs[farmaciaDe[v.dependienteId]]; return { ...v, sinPrecio: promotoras.has(v.registradoPor), establecimiento: est[v.establecimientoId] ?? null, dependiente: n[v.dependienteId] ?? '', cargadoPor: v.registradoPor && v.registradoPor !== v.dependienteId ? n[v.registradoPor] ?? '' : null, provincia: f?.provincia ?? null, municipio: f?.municipio ?? null }; });
       };
       if (esDependiente(actor)) return conNombres(await data.list('vouchers', { dependienteId: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       if (cargaPorDependiente(actor)) return conNombres(await data.list('vouchers', { registradoPor: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
@@ -549,7 +554,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (v.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen vouchers pendientes.');
       const e = {}; const patch = {};
       if (input.items !== undefined) {
-        const { lineas } = await contenidoVoucher({ items: input.items }, e);
+        const { lineas } = await contenidoVoucher({ items: input.items }, e, { sinPrecio: esPromotora(await users.findUserById(v.registradoPor)) });
         patch.items = lineas; patch.total = round2(lineas.reduce((s, l) => s + l.monto, 0));
       }
       if (input.medicoId !== undefined) {
@@ -589,7 +594,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const e = {};
       if (!esFechaISO(input.fecha)) e.fecha = 'Elige la fecha del voucher.';
       else if (input.fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
-      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true });
+      const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true, sinPrecio: esPromotora(await users.findUserById(v.registradoPor)) });
       const establecimiento = input.establecimientoId !== undefined ? await establecimientoDe(e, input.establecimientoId) : undefined;
       if (Object.keys(e).length) invalido(e);
       if (await periodoCerrado(v.dependienteId, input.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.', { fecha: 'El período de esa fecha ya se cerró.' });

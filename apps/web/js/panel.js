@@ -668,7 +668,8 @@ V.voucher = async () => {
   let cm;
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
-    nombre: 'voucher', meds, conPrecio: true, etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
+    // Las promotoras registran medicamento, médico, centro y especialidad, sin precio ni margen.
+    nombre: 'voucher', meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
     extras: () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
       const med = selectorMedico(catMed, { ubicacion: () => (selDep ? { dependienteId: selDep.querySelector('select').value } : {}), preferir: depElegida });
@@ -755,7 +756,7 @@ function lineasMeds({ meds, conPrecio, items = [], alCambiar = () => {} }) {
   const linea = (it = {}) => {
     const sel = h('select', { 'aria-label': 'Medicamento', 'data-m': '1' }, h('option', { value: '' }, 'Elige el medicamento'), ...activos.map((m) => h('option', { value: m.id }, `${m.nombre}${m.presentacion ? `, ${m.presentacion}` : ''}`)));
     sel.value = it.medicamentoId ?? '';
-    const cant = h('input', { inputmode: 'numeric', value: (conPrecio ? it.cantidad : it.unidades) ?? 1, 'aria-label': conPrecio ? 'Cantidad' : 'Cantidad indicada', 'data-c': '1' });
+    const cant = h('input', { inputmode: 'numeric', value: (conPrecio ? it.cantidad : it.unidades ?? it.cantidad) ?? 1, 'aria-label': conPrecio ? 'Cantidad' : 'Cantidad indicada', 'data-c': '1' });
     const precio = conPrecio ? h('input', { inputmode: 'decimal', value: it.precio ?? (it.monto && it.cantidad ? (it.monto / it.cantidad).toFixed(2) : ''), 'aria-label': 'Precio RD$ c/u', 'data-p': '1' }) : null;
     const forma = formaLinea({ prec: precio, valor: it.forma, alCambiar: recalc });
     forma.ajustar(activos.find((x) => x.id === sel.value), { proponer: false });
@@ -815,7 +816,7 @@ async function catalogoMedicos() {
  * tipo: 'vouchers' | 'recetas'. `guardar()` manda solo lo que cambió y devuelve el registro actualizado.
  */
 function editorRevision({ tipo, x, meds, catMed }) {
-  const conPrecio = tipo === 'vouchers';
+  const conPrecio = tipo === 'vouchers' && !x.sinPrecio; // vouchers de promotora: sin precio
   const ed = lineasMeds({ meds: meds.filter((m) => m.activo !== false), conPrecio, items: x.items ?? [] });
   const med = selectorMedico(catMed, { vacio: 'Elige el médico', ubicacion: () => ({ provincia: x.provincia, municipio: x.municipio }), preferir: () => ({ provincia: x.provincia, municipio: x.municipio }) });
   if (x.medicoId) med.nodos[0].querySelector('select').value = x.medicoId;
@@ -903,7 +904,7 @@ async function corregirVoucher(v) {
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };
   const activos = meds.filter((m) => m.activo !== false);
   const fechaIn = h('input', { type: 'date', value: v.fecha, max: hoy(), id: 'cv-fecha' });
-  const ed = lineasMeds({ meds: activos, conPrecio: true, items: v.items });
+  const ed = lineasMeds({ meds: activos, conPrecio: !v.sinPrecio, items: v.items });
   const lineas = ed.el; const totalEl = ed.totalEl;
   const med = selectorMedico(catMed, {});
   if (v.medicoId) { const s = med.nodos[0].querySelector('select'); s.value = v.medicoId; }

@@ -86,7 +86,7 @@ test('vouchers y recetas por foto: sin número, sin fotos repetidas; promotora c
     assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.pro)).status, 403);
     const rpt = (await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.ger)).body;
     assert.equal(rpt.filas.length, 1);
-    assert.deepEqual([rpt.filas[0].recetadas, rpt.filas[0].volumenRecetado, rpt.filas[0].vendidasVoucher, rpt.filas[0].montoVoucher, rpt.filas[0].alerta], [10, 2000, 5, 1250, true]);
+    assert.deepEqual([rpt.filas[0].recetadas, rpt.filas[0].volumenRecetado, rpt.filas[0].vendidasVoucher, rpt.filas[0].montoVoucher, rpt.filas[0].alerta], [10, 2000, 5, 1000, true], 'el voucher que cargó la promotora no lleva monto');
     assert.equal(rpt.ranking[0].medico, 'Ana Ejemplo'); assert.equal(rpt.ranking[0].volumen, 2000);
     assert.equal(rpt.totales.vouchers, 3);
     assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11&provincia=La Vega', null, tok.ger)).body.filas.length, 0);
