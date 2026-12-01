@@ -2534,11 +2534,31 @@ V.miPerfilMedico = async () => {
   const p = await api('GET', '/api/medico/perfil');
   const m = p.item;
   if (!m) return vista('Mi perfil', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
-  return vista('Mi perfil', 'Tu nombre y especialidad van en cada receta que cargas.', h('div', { class: 'tarjeta' },
-    h('h2', {}, m.nombre), h('p', {}, m.especialidad),
-    h('h3', {}, 'Dónde trabajas'), h('ul', {}, ...(m.lugares ?? []).map((l) => h('li', {}, `${l.nombre}, ${l.municipio}, ${l.provincia}`))),
-    h('p', { class: 'hint' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.')),
-    tarjetaBanco({ medicoId: m.id, medico: m.nombre }, await cuentaMedico(m.id), { editable: true }));
+  const cuenta = await cuentaMedico(m.id);
+  const aportes = yo.aportes ?? [];
+  const real = (x) => (x && x !== 'Por confirmar' ? x : null);
+  const lugares = m.lugares ?? [];
+  const icoLugar = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></svg>';
+  const conIcono = (svg) => { const s = h('span', { class: 'mp-ico' }); s.innerHTML = svg; return s; };
+  const dato = (t, v) => (v ? h('div', { class: 'mp-dato' }, h('dt', {}, t), h('dd', {}, v)) : null);
+  const hero = h('header', { class: 'pm-hero' },
+    h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(m.nombre) || 'M'),
+    h('div', { class: 'pm-id' }, h('h1', {}, m.nombre), h('p', {}, [real(m.especialidad), real(m.municipio) && real(m.provincia) ? `${m.municipio}, ${m.provincia}` : null].filter(Boolean).join(' · ') || 'Médico del programa de aportes'),
+      h('div', { class: 'pm-chips' }, ...aportes.filter((x) => x.estado !== 'cerrado').map((x) => h('span', { class: 'chip' }, APORTE_NOMBRE[x.tipo])), cuenta?.cuenta ? h('span', { class: 'chip' }, 'Cuenta de banco registrada') : h('span', { class: 'chip' }, 'Falta la cuenta de banco'))));
+  const trabajo = h('section', { class: 'tarjeta mp-tarjeta' },
+    h('h2', {}, 'Dónde trabajas'),
+    lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', ')))))) : h('p', { class: 'hint' }, 'Todavía no hay lugares de trabajo en tu ficha.'),
+    h('p', { class: 'hint mp-nota' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.'));
+  const misAportes = h('section', { class: 'tarjeta mp-tarjeta' },
+    h('h2', {}, 'Mis aportes'),
+    aportes.length ? h('ul', { class: 'mp-aportes' }, ...aportes.map((x) => h('li', {}, h('div', {}, h('strong', {}, APORTE_NOMBRE[x.tipo]), h('span', {}, `Generado ${RD(x.totales?.generado ?? 0)} · Pagado ${RD(x.totales?.pagado ?? 0)}`)),
+      chipAporte(x.estado), h('a', { class: 'btn-sec btn-peq', href: x.estado === 'cerrado' ? `#miAporte?id=${x.id}` : `#${MENU_APORTE[x.tipo]}` }, 'Ver')))) : h('p', { class: 'hint' }, 'Todavía no participas en un aporte. Cuando la administración te asigne uno, aparece aquí.'));
+  const datos = h('section', { class: 'tarjeta mp-tarjeta' },
+    h('h2', {}, 'Mis datos'),
+    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
+  return [hero, h('div', { class: 'pm-grid mp-grid' },
+    h('div', { class: 'mp-principal' }, misAportes, trabajo),
+    h('aside', { class: 'pm-lado' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true }), datos))];
 };
 /** El médico registra la cuenta donde FERSUAZ le transfiere sus aportes. */
 V.miBancoMedico = async () => {

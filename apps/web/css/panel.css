@@ -1473,3 +1473,25 @@ input[data-solicitud], #sol-todas { width: 1.2rem; height: 1.2rem; accent-color:
 .rf-paso .field + .field { margin-top: .75rem; }
 .pg-monto { min-width: 0; }
 .mb-banco { max-width: 34rem; }
+/* Mi perfil (médico) */
+.mp-grid { margin-top: 1.25rem; }
+.mp-principal { display: grid; gap: 1rem; min-width: 0; }
+.mp-tarjeta { padding: 1.3rem 1.4rem; }
+.mp-tarjeta h2 { margin: 0 0 .9rem; font-size: 1.1rem; }
+.mp-lugares, .mp-aportes { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.mp-lugares li { display: flex; gap: .85rem; align-items: flex-start; padding: .8rem .9rem; background: #F5F8FB; border: 1px solid #E9F0F6; border-radius: 14px; }
+.mp-lugares li div, .mp-aportes li div { display: grid; gap: .1rem; min-width: 0; }
+.mp-lugares li span, .mp-aportes li span { color: #52677A; font-size: .92rem; }
+.mp-ico { flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: #E9F0F6; display: grid; place-items: center; }
+.mp-ico svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: #003463; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mp-aportes li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem 1rem; padding: .8rem .9rem; border: 1px solid #E9F0F6; border-radius: 14px; }
+.mp-nota { margin: .9rem 0 0; }
+.mp-datos { margin: 0; display: grid; gap: .7rem; }
+.mp-dato dt { font-size: .85rem; color: #52677A; }
+.mp-dato dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .mp-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .mp-aportes li { grid-template-columns: 1fr auto; } .mp-aportes li .btn-sec { grid-column: 1 / -1; justify-self: start; } .mp-tarjeta { padding: 1rem; } }
+.mp-grid .tarjeta { margin: 0; }
+.pm-lado .mp-tarjeta { padding: 1.3rem 1.4rem; }
+.pm-lado .mp-tarjeta h2 { margin: 0 0 .9rem; font-size: 1.1rem; }
+@media (max-width: 560px) { .pm-lado .mp-tarjeta { padding: 1rem; } }
