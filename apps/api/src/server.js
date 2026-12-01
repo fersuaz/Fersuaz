@@ -27,6 +27,7 @@ import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico } from './medicos.js';
+import { createMedicosDup } from './medicos-dup.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createKpis } from './kpis.js';
@@ -178,6 +179,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const agregados = createVehiculosAgregados({ data, audit: (e) => store.addAudit(e) });
   const ventas = createVentas({ data, audit: (e) => store.addAudit(e), lector: lectorIA, territorio: t, hoy: () => hoyRD(now ? now() : new Date()) });
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
+  const medicosDup = createMedicosDup({ data, audit: (e) => store.addAudit(e) });
   const movimiento = createMovimiento({ data, users: store });
   const kpis = createKpis({ data, users: store });
   const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m),
@@ -399,6 +401,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/catalogo/farmacias', async ({ me, body }) => [201, { item: await c.catalogo.crearFarmacia(me, body) }]);
   ruta('GET', '/api/catalogo/medicos', async () => ({ items: await medicos.listar(), especialidades: medicos.especialidades(), iaActiva: medicos.iaActiva() }));
   ruta('POST', '/api/catalogo/medicos', async ({ me, body }) => { const r = await medicos.registrar(me, body ?? {}); return [r.accion === 'creado' ? 201 : 200, r]; });
+  // Repetidos antes de la ruta con id, para que "repetidos" no se lea como un id de médico.
+  ruta('GET', '/api/catalogo/medicos/repetidos', async ({ me }) => medicosDup.listar(me));
+  ruta('POST', '/api/catalogo/medicos/repetidos', async ({ me, body }) => medicosDup.unir(me, body ?? {}));
   ruta('POST', /^\/api\/catalogo\/medicos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await medicos.editar(me, p[1], body ?? {}) }));
   ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
   // Aportes a médicos (anual, mensual y rango)
