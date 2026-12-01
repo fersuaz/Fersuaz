@@ -4898,6 +4898,47 @@ async function pasoRep(paso, ctx) {
       sel.clear(); await pintar();
     };
     const quitar = (ids) => cambiar({ quitar: ids }, `${fmtN.format(ids.length)} lugar(es) quitado(s) de la ruta de ${nombreRep}.`);
+    // Plan de ruta del mes (o del siguiente o el anterior): sus municipios deciden qué lugares entran a la ruta.
+    const mesesPlan = (() => { const [y, m] = (mes || mesActual()).split('-').map(Number); const f = (d) => new Date(Date.UTC(y, m - 1 + d, 15)).toISOString().slice(0, 7); return [f(0), f(1), f(-1)]; })();
+    let planRep = null;
+    for (const mm of mesesPlan) {
+      const x = (await api('GET', `/api/planes-ruta?mes=${mm}`).catch(() => ({ items: [] }))).items.find((i) => i.representanteId === rep);
+      if (x?.plan) { planRep = (await api('GET', `/api/planes-ruta/${x.plan.id}`).catch(() => ({ item: null }))).item; if (planRep) break; }
+    }
+    const tarjetaPlan = (todos, fuera) => {
+      if (!planRep) return h('div', { class: 'tarjeta asis-plan' }, h('h2', {}, 'Llenar con su plan de ruta'),
+        h('p', { class: 'hint' }, 'Todavía no tiene plan de ruta. Cuando lo importes, aquí podrás dejar en su ruta solo los lugares de los municipios que visita.'),
+        yo.role === 'administrador' ? h('div', { class: 'acciones' }, h('a', { class: 'btn-sec btn-peq', href: `#planRuta?mes=${mesesPlan[0]}` }, 'Ir a Plan de ruta')) : null);
+      const clave = (pv, mu) => `${pv}|${mu}`;
+      const munis = new Map();
+      for (const d of planRep.dias) for (const t of [d.am, d.pm, ...(d.extra ?? [])]) if (t?.municipio) munis.set(clave(t.provincia, t.municipio), t);
+      const dentro = (x) => munis.has(clave(x.provincia, x.municipio));
+      const entran = fuera.filter(dentro); const salen = todos.filter((x) => !dentro(x));
+      const conLugares = new Set([...todos, ...fuera].filter(dentro).map((x) => clave(x.provincia, x.municipio)));
+      const sinLugares = [...munis.values()].filter((t) => !conLugares.has(clave(t.provincia, t.municipio)));
+      const quedan = todos.length - salen.length + entran.length;
+      const b = h('button', { class: 'btn', type: 'button', disabled: !entran.length && !salen.length }, 'Llenar con su plan de ruta');
+      b.addEventListener('click', async () => {
+        if (!(await confirmar('Llenar con su plan de ruta', `Quedarán en su ruta ${fmtN.format(quedan)} lugar(es) de los ${fmtN.format(munis.size)} municipios del plan: entran ${fmtN.format(entran.length)} y salen ${fmtN.format(salen.length)}. Nada se borra del catálogo y puedes deshacerlo.`, { okTexto: 'Llenar' }))) return;
+        b.disabled = true; b.textContent = 'Aplicando…';
+        const q = salen.map((x) => x.id); const v = entran.map((x) => x.id);
+        try {
+          avisosEnPausa = true;
+          for (let i = 0; i < Math.max(q.length, v.length); i += 900) await api('POST', `/api/territorio/zonas/${rep}/excluidos`, { quitar: q.slice(i, i + 900), volver: v.slice(i, i + 900) });
+          avisosEnPausa = false;
+          aviso(`Listo: ${fmtN.format(quedan)} lugar(es) en su ruta, según su plan de ruta.`);
+          deshacer = { texto: `Ruta llenada con su plan de ruta: entraron ${fmtN.format(v.length)} y salieron ${fmtN.format(q.length)}.`, cuerpo: { quitar: v, volver: q } };
+          sel.clear(); await pintar();
+        } catch (e) { avisosEnPausa = false; aviso(e.message, 'error'); b.disabled = false; b.textContent = 'Llenar con su plan de ruta'; }
+      });
+      return h('div', { class: 'tarjeta asis-plan' }, h('h2', {}, 'Llenar con su plan de ruta'),
+        h('p', {}, `Su plan de ${mesLargo(planRep.mes)} (${planRep.estado === 'aprobado' ? 'aprobado' : 'borrador'}) pasa por ${fmtN.format(munis.size)} municipio(s): ${[...munis.values()].map((t) => t.municipio).join(', ')}.`),
+        entran.length || salen.length
+          ? h('p', { class: 'hint' }, `Con un clic quedan en su ruta los ${fmtN.format(quedan)} lugar(es) de esos municipios: entran ${fmtN.format(entran.length)} que estaban quitados y salen ${fmtN.format(salen.length)} de otros municipios.`)
+          : h('p', { class: 'hint' }, 'Su ruta ya coincide con su plan de ruta.'),
+        sinLugares.length ? h('div', { class: 'aviso' }, `Sin lugares registrados en: ${sinLugares.map((t) => t.municipio).join(', ')}. Búscalos abajo en Google Maps, o revisa en "Zona de trabajo" que esos municipios estén en su zona.`) : null,
+        h('div', { class: 'acciones' }, b));
+    };
     const volver = (ids) => cambiar({ volver: ids }, `${fmtN.format(ids.length)} lugar(es) agregado(s) de nuevo a su ruta.`);
     async function pintar() {
       let lz; try { lz = await api('GET', `/api/territorio/zonas/${rep}/lugares`); } catch (e) { cont.replaceChildren(h('div', { class: 'aviso error' }, e.message)); return; }
@@ -4945,6 +4986,7 @@ async function pasoRep(paso, ctx) {
           cols: [{ t: 'Lugar', v: (x) => [x.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, x.direccion ?? '')] }, { t: 'Tipo', v: (x) => TIP[x.tipo] ?? x.tipo }, { t: 'Municipio', v: (x) => `${x.municipio}, ${x.provincia}` },
             { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => volver([x.id]) }, 'Volver a agregar') }] })) : null;
       cont.replaceChildren(...[
+        tarjetaPlan(todos, fuera),
         deshacer ? h('div', { class: 'asis-deshacer', role: 'status' }, h('span', {}, deshacer.texto), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => cambiar(deshacer.cuerpo, null) }, 'Deshacer')) : null,
         h('div', { class: 'tarjeta' }, h('h2', {}, `Establecimientos que visitará (${fmtN.format(todos.length)})`),
           h('p', { class: 'hint' }, 'Son los lugares de su zona que entran a su cronograma y a su meta de visitas. Quitar aquí lo saca solo de su ruta: no se borra del catálogo ni de la zona de los demás.'),
