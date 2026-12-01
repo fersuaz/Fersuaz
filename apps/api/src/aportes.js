@@ -458,7 +458,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
   async function importarHistorialSeguro(actor, body = {}) {
     permitir(activo(actor) && actor.role === 'administrador', 'Solo la administración importa el historial del portal anterior.');
     const fuente = recortarFuente(body.fuente ?? {});
-    if (!fuente.doctorProfiles.length) invalido({ fuente: 'El archivo no tiene perfiles de médicos (doctorProfiles).' }, 'Ese archivo no parece la copia del portal anterior.');
+    if (!fuente.doctorProfiles.length && !(fuente.base.economicos.length + fuente.base.tabla.length)) invalido({ fuente: 'El archivo no tiene perfiles de médicos (doctorProfiles).' }, 'Ese archivo no parece la copia del portal anterior.');
     const [medicos, medicamentos] = await Promise.all([data.list('medicos'), data.list('medicamentos')]);
     const mapeo = body.mapeo && typeof body.mapeo === 'object' ? Object.fromEntries(Object.entries(body.mapeo).filter(([, v]) => v === '' || medicamentos.some((m) => String(m.id) === String(v)))) : {};
     const plan = planImportacion({ fuente, medicos: medicos.filter((m) => m.estado !== 'rechazado'), medicamentos, hastaMes: mesHoy(), mapeo });
