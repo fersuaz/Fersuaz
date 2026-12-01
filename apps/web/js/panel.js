@@ -1944,7 +1944,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   const sug = p.sugerencias?.length ? h('section', { class: 'tarjeta ap-sug', 'aria-labelledby': 'ap-sug-t' }, h('h2', { id: 'ap-sug-t' }, soloLectura ? 'Sugerencias para ti' : 'Sugerencias del departamento comercial'),
     h('ul', {}, p.sugerencias.map((x) => h('li', {}, x))), !soloLectura ? h('p', { class: 'hint' }, p.medicoConCuenta ? 'El médico las recibe en su campana y por correo al cerrar cada mes.' : 'Este médico no tiene cuenta en el portal: no recibe avisos en la campana.') : null) : null;
   const seccion = (t, ...hijos) => h('section', { class: 'pm-seccion' }, h('h2', { class: 'ap-h2' }, t), ...hijos);
-  return [h('p', { class: 'pm-volver' }, h('a', { href: soloLectura ? '#misAportes' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Mis aportes' : `Aportes: ${APORTE_NOMBRE[p.tipo].toLowerCase()}`}`)),
+  return [h('p', { class: 'pm-volver' }, h('a', { href: soloLectura ? '#inicio' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Inicio' : `Aportes: ${APORTE_NOMBRE[p.tipo].toLowerCase()}`}`)),
     hero, pestanas, cifras,
     h('div', { class: 'pm-grid' },
       h('div', { class: 'pm-main' }, seccion('Por pagar', porPagar), ciclos ? seccion('Ciclos', ciclos) : null, seccion('Meses cerrados', periodos), seccion('Pagos', pagos)),
@@ -1952,6 +1952,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
 }
 V.aporte = () => detalleAporte(param('id'));
 V.misAportes = async () => {
+  if (yo.role === 'medico') { location.hash = '#inicio'; return []; }
   const { items } = await api('GET', '/api/aportes/mios');
   if (!items.length) return vista('Mis aportes', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no participas en un aporte'), 'Cuando FERSUAZ te asigne uno, aquí verás tus metas, meses y pagos.'));
   return vista('Mis aportes', 'Tus metas, tus meses evaluados y tus pagos. Los montos se calculan con tus recetas aprobadas.', h('div', { class: 'ap-mios' }, ...items.map((p) => h('article', { class: 'tarjeta ap-mio' },
@@ -1961,6 +1962,14 @@ V.misAportes = async () => {
     h('a', { class: 'btn-sec btn-peq', href: `#miAporte?id=${p.id}` }, 'Ver detalle')))));
 };
 V.miAporte = () => detalleAporte(param('id'), { soloLectura: true });
+/** La pestaña de una modalidad: la participación vigente de ese tipo (o la última, si ya se cerró). */
+const miAporteDe = (tipo) => async () => {
+  const xs = (yo.aportes ?? []).filter((x) => x.tipo === tipo);
+  const p = xs.find((x) => x.estado !== 'cerrado') ?? xs[0];
+  if (!p) return vista(MENU_APORTE_TXT[tipo], null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No tienes este aporte'), 'Cuando la administración te asigne uno, aparece aquí.'));
+  return detalleAporte(p.id, { soloLectura: true });
+};
+V.miAnual = miAporteDe('anual'); V.miMensual = miAporteDe('mensual'); V.miRango = miAporteDe('rango');
 
 // KPI por lugar, médico y quién cargó: qué medicamentos, cuántos y de dónde salen (solo aprobados).
 V.kpis = async () => {
@@ -5865,15 +5874,28 @@ async function inicioGestion(r) {
   ];
 }
 
-function inicioMedico(r) {
-  const n = (k) => fmtN.format(r.recetas?.[k] ?? 0);
-  return vista(`Hola, ${r.usuario.nombre.split(' ')[0]}`, r.ficha ? `${r.ficha.especialidad}. Tus recetas de este mes.` : 'Tus recetas de este mes.',
-    h('dl', { class: 'rejilla' }, kpi('Recetas cargadas', fmtN.format(r.total ?? 0), null, { destacada: true, enlace: '#misRecetas' }), kpi('Aprobadas', n('aprobada')), kpi('Por revisar', n('pendiente')), kpi('Rechazadas', n('rechazada'))),
-    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Ver mis recetas')));
+/** Inicio del médico: sus aportes (lo que configuró la administración), no recetas ni ventas. */
+async function inicioMedico(r) {
+  const items = yo.aportes ?? [];
+  // "Dra. Ana Pérez" → "Dra. Ana": el saludo lleva el título si lo tiene.
+  const w = r.usuario.nombre.split(/\s+/); const nombre = /^dr[a]?\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
+  let cuenta = null; try { const m = (await api('GET', '/api/medico/perfil')).item; cuenta = m ? (await cuentaMedico(m.id))?.cuenta ?? null : null; } catch { /* sin ficha */ }
+  if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad ?? null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no participas en un aporte'), 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus metas, tus meses y tus pagos.'));
+  const tot = items.reduce((a, p) => ({ generado: a.generado + (p.totales?.generado ?? 0), pagado: a.pagado + (p.totales?.pagado ?? 0), porPagar: a.porPagar + (p.totales?.porPagar ?? 0) }), { generado: 0, pagado: 0, porPagar: 0 });
+  const orden = ['anual', 'mensual', 'rango'];
+  const tarjetas = [...items].sort((a, b) => orden.indexOf(a.tipo) - orden.indexOf(b.tipo) || (a.estado === 'cerrado') - (b.estado === 'cerrado')).map((p) => h('article', { class: 'tarjeta ap-mio' },
+    h('h2', {}, APORTE_NOMBRE[p.tipo], ' ', chipAporte(p.estado)),
+    p.tipo === 'anual' ? cicloVisual(p.cicloActual) : p.tipo === 'mensual' ? h('p', {}, `${RD(p.montoMensual)} al mes si cumples la meta del mes.`) : h('p', {}, 'El monto del mes depende de cuántas recetas válidas tengas, según la tabla de rangos.'),
+    h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(p.totales.generado))), h('div', {}, h('dt', {}, 'Pagado'), h('dd', {}, RD(p.totales.pagado))), p.totales.porPagar ? h('div', {}, h('dt', {}, 'Por pagar'), h('dd', {}, RD(p.totales.porPagar))) : null),
+    h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
+  return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
+    cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
+    h('dl', { class: 'rejilla' }, kpi('Por pagar', RD(tot.porPagar), null, { destacada: true }), kpi('Generado', RD(tot.generado)), kpi('Pagado', RD(tot.pagado))),
+    h('div', { class: 'ap-mios' }, ...tarjetas));
 }
 V.inicio = async () => {
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
-  const partes = r.tipo === 'medico' ? inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
+  const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
   return [h('div', { class: 'inicio' }, partes)];
 };
 
@@ -5892,6 +5914,9 @@ const ICONOS = {
   comisiones: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
   reportes: '<path d="M5 20V10M10 20V5M15 20v-7M20 20v-4"/>',
   aportes: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+  miAnual: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+  miMensual: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+  miRango: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   misAportes: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   kpis: '<path d="M4 20h16"/><path d="M7 16v-4M12 16V6M17 16v-7"/><circle cx="12" cy="6" r="1.5"/>',
   misRecetas: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3"/>',
@@ -5924,9 +5949,15 @@ const icono = (id) => { const sp = h('span', { class: 'menu-icono', 'aria-hidden
  * Menú por rol: primero accesos directos (sin título), luego hasta 3 grupos de hasta 5 ítems,
  * y utilidades en la base. Formato: [título|null, [[id, etiqueta], ...], 'pie'?]
  */
+const MENU_APORTE = { anual: 'miAnual', mensual: 'miMensual', rango: 'miRango' };
+const MENU_APORTE_TXT = { anual: 'Mi aporte anual', mensual: 'Mi aporte mensual', rango: 'Mi aporte por rango' };
 function menuPara(u) {
   const G = ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role);
-  if (u.role === 'medico') return [[null, [['inicio', 'Inicio'], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['misAportes', 'Mis aportes'], ['miAporte', null], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
+  // El médico ve su perfil según el aporte que le configuró la administración: una pestaña por modalidad.
+  if (u.role === 'medico') {
+    const tipos = ['anual', 'mensual', 'rango'].filter((t) => (u.aportes ?? []).some((x) => x.tipo === t));
+    return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
+  }
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]], ['Tienda', [['pedidos', 'Mis pedidos']]]];
   if (u.role === 'representante') {
     const s = [];
@@ -6077,6 +6108,7 @@ $('#salir').addEventListener('click', salir);
   iniciarMenu();
   $('#usuario-rol').textContent = `${ROLES[yo.role]}${yo.position ? `, ${yo.position}` : ''}`;
   if (yo.debeCambiarClave) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaCambioClave()); return; }
+  if (yo.role === 'medico') { try { yo.aportes = (await api('GET', '/api/aportes/mios')).items; } catch { yo.aportes = []; } }
   secciones = menuPara(yo);
   addEventListener('hashchange', router);
   router();
