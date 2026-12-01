@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 // Toda regla de permiso vive aquí, en el servidor.
 import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
-import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes, precioFarmacia, margenDe, leerMargen, MARGEN_FARMACIA_DEFECTO } from './calculos.js';
+import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes, precioFarmacia, margenDe, leerMargen, MARGEN_FARMACIA_DEFECTO, unidadesEfectivas } from './calculos.js';
 import { esFechaISO, hoyRD, periodoDe, rangoDe } from './periodos.js';
 import { normalizeName } from './validation.js';
 import { guardarAdjunto } from './adjuntos.js';
@@ -64,9 +64,15 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     return out;
   }
 
+  /** Unidades por caja efectivas (las del catálogo o las de la presentación) y cómo se indica por defecto. */
+  function conUnidades(m) {
+    const u = unidadesEfectivas(m);
+    return { ...m, unidadesPorCaja: u, unidadesInferidas: m.unidadesPorCaja == null && u != null, formaDefecto: u && m.formaDefecto === 'unidad' ? 'unidad' : 'caja' };
+  }
   async function margenGeneral() { const v = await config('margenFarmacia'); return leerMargen(v?.pct) ?? MARGEN_FARMACIA_DEFECTO; }
   /** El precio del catálogo es el costo; el de farmacia le suma el margen (el del producto o el general). */
   function conPrecioFarmacia(m, general) {
+    m = conUnidades(m);
     const margen = margenDe(m, general); const pf = precioFarmacia(m.precio, margen);
     return { ...m, margenFarmacia: m.margenFarmacia ?? null, margenAplicado: margen, precioFarmacia: pf, precioFarmaciaUnidad: precioPorUnidad(pf, m.unidadesPorCaja) };
   }
@@ -86,7 +92,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     for (const [i, it] of items.entries()) {
       const m = await medicamentoActivo(it.medicamentoId);
       const unidades = Number(it.unidades ?? it.cantidad);
-      const forma = it.forma === 'unidad' ? 'unidad' : 'caja';
+      const forma = it.forma === 'unidad' || it.forma === 'caja' ? it.forma : m?.formaDefecto ?? 'caja';
       if (!m) e[`items.${i}.medicamentoId`] = 'Elige un medicamento del catálogo.';
       else if (vistos.has(m.id)) e[`items.${i}.medicamentoId`] = 'Ese medicamento ya está en la receta.';
       else if (forma === 'unidad' && !m.unidadesPorCaja) e[`items.${i}.forma`] = `${m.nombre} no tiene unidades por caja: indícalo en cajas.`;
@@ -113,7 +119,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
   const precioUnidad = (m) => precioPorUnidad(m?.precio, m?.unidadesPorCaja);
   async function medicamentoActivo(id) {
     const m = id && (await data.get('medicamentos', id));
-    return m && m.activo ? m : null;
+    return m && m.activo ? conUnidades(m) : null;
   }
 
   // ------------------------------------------------------------ catálogos
@@ -150,6 +156,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (input.presentacion !== undefined) patch.presentacion = texto(e, 'presentacion', input.presentacion, { etiqueta: 'La presentación', requerido: false }) || null;
       if (input.linea !== undefined) patch.linea = texto(e, 'linea', input.linea, { etiqueta: 'La línea', requerido: false }) || null;
       if (input.unidadesPorCaja !== undefined) patch.unidadesPorCaja = leerUnidadesCaja(e, input.unidadesPorCaja);
+      if (input.formaDefecto !== undefined) { if (input.formaDefecto && !['caja', 'unidad'].includes(input.formaDefecto)) e.formaDefecto = 'Elige caja o unidades.'; else patch.formaDefecto = input.formaDefecto === 'unidad' ? 'unidad' : null; }
       if (input.codigo !== undefined) {
         const c = codigoMed(input.codigo);
         if (c && !/^[A-Z0-9-]{2,30}$/.test(c)) e.codigo = 'El código solo lleva letras, números y guiones.';
@@ -425,7 +432,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     for (const [i, it] of items.entries()) {
       const med = await medicamentoActivo(it.medicamentoId);
       const cantidad = Number(it.cantidad);
-      const forma = it.forma === 'unidad' ? 'unidad' : 'caja';
+      const forma = it.forma === 'unidad' || it.forma === 'caja' ? it.forma : med?.formaDefecto ?? 'caja';
       // Precio por unidad de lo vendido (caja o unidad suelta): el subtotal es precio × cantidad.
       // Si no se escribe el precio, se usa el precio en farmacia (costo + margen), por caja o por unidad.
       const pf = med ? precioFarmacia(med.precio, margenDe(med, general)) : null;
