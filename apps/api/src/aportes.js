@@ -10,7 +10,7 @@ import {
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { POR_CONFIRMAR } from './medicos.js';
 import { avisoMes, avisoPago, sugerencias } from './aportes-avisos.js';
-import { planImportacion, recortarFuente, norm as norm2 } from './aportes-importar.js';
+import { planImportacion, recortarFuente, claveMedico } from './aportes-importar.js';
 import { createHash } from 'node:crypto';
 
 const GESTION = ['administrador', 'gerencia'];
@@ -492,7 +492,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const rangoPropuesta = !rangoVigente && plan.configRango ? validarConfig('rango', plan.configRango) : null;
     // Anual: una vez por medicamento en cada ciclo (no la suma de los meses).
     const otrosGenerado = plan.items.flatMap((x) => x.aportes).filter((a) => a.tipo !== 'anual').reduce((t2, a) => t2 + a.periodos.reduce((u, per) => u + per.generado, 0), 0);
-    const vista = { huella, resumen: { ...plan.resumen, generado: r2(otrosGenerado + anualGenerado) }, avisos: plan.avisos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar, emparejados: plan.emparejados,
+    const vista = { huella, resumen: { ...plan.resumen, generado: r2(otrosGenerado + anualGenerado) }, avisos: plan.avisos, unidos: plan.unidos, medicamentosSinEmparejar: plan.medicamentosSinEmparejar, emparejados: plan.emparejados,
       configAnual: configPropuesta && !Object.keys(configPropuesta.errores).length ? configPropuesta.config : null, hayConfigAnual: Boolean(anualVigente),
       configRango: rangoPropuesta && !Object.keys(rangoPropuesta.errores).length ? rangoPropuesta.config : null, hayConfigRango: Boolean(rangoVigente),
       nuevos: plan.items.filter((x) => x.nuevo).map((x) => x.nombre), sinPago: { cantidad: sinPagoCant, monto: r2(sinPagoMonto) } };
@@ -518,7 +518,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       for (const it of plan.items) {
         let medicoId = it.medicoId;
         if (!medicoId) {
-          const ya = (await data.list('medicos')).find((m) => norm2(m.nombre) === it.clave);
+          const ya = (await data.list('medicos')).find((m) => claveMedico(m.nombre) === it.clave);
           const provincia = provinciaOficial(it.zona) ?? POR_CONFIRMAR;
           medicoId = ya?.id ?? (await data.insert('medicos', { nombre: it.nombre, especialidad: it.especialidad ?? POR_CONFIRMAR, centro: it.centro, provincia, municipio: (provincia !== POR_CONFIRMAR && municipioOficial(provincia, it.zona)) || POR_CONFIRMAR, estado: 'validado', fuente: 'portal-anterior', creadoPor: actor.id })).id;
           if (!ya) cont.medicosCreados++;

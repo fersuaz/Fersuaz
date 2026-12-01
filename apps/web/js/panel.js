@@ -1375,6 +1375,19 @@ function seccionImportarAportes() {
     await revisar();
   });
   const lista = (titulo, xs, abierto = false) => (xs.length ? h('details', { class: 'ap-det', ...(abierto ? { open: true } : {}) }, h('summary', {}, `${titulo} (${fmtN.format(xs.length)})`), h('ul', {}, ...xs.slice(0, 400).map((x) => h('li', {}, x))), xs.length > 400 ? h('p', { class: 'hint' }, `Y ${fmtN.format(xs.length - 400)} más.`) : null) : null);
+  // Un médico, una línea: sus avisos juntos, en vez de una línea por cada medicamento.
+  const avisosAgrupados = (xs) => {
+    if (!xs?.length) return null;
+    const grupos = new Map(); const sueltos = [];
+    for (const a of xs) {
+      const m = /^(.+?)(?: \((anual|mensual|rango)\))?: (.+)$/.exec(a);
+      if (!m || m[1].startsWith('Pago')) { sueltos.push(a); continue; }
+      const k = m[1].trim(); if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(`${m[2] ? `${m[2][0].toUpperCase()}${m[2].slice(1)}: ` : ''}${m[3]}`);
+    }
+    const items = [...[...grupos].map(([n, notas]) => h('li', {}, h('strong', {}, n), notas.length === 1 ? `: ${notas[0]}` : h('ul', {}, ...notas.map((x) => h('li', {}, x))))), ...sueltos.map((x) => h('li', {}, x))];
+    return h('details', { class: 'ap-det' }, h('summary', {}, `Avisos (${fmtN.format(grupos.size + sueltos.length)} médico(s) o pago(s))`), h('ul', {}, ...items));
+  };
   let usarCfg = null;
   const nombreCat = (m) => (m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre);
   const COMO = { exacto: 'mismo nombre', repetido: 'el más completo de los repetidos', parecido: 'nombre parecido', manual: 'elegido por ti' };
@@ -1447,7 +1460,10 @@ function seccionImportarAportes() {
       seccionConfig(v),
       seccionConfigRango(v),
       lista('Médicos que se crean', v.nuevos),
-      lista('Avisos', v.avisos),
+      (v.unidos ?? []).length ? h('details', { class: 'ap-det', open: true }, h('summary', {}, `Médicos repetidos que se unen en uno (${fmtN.format(v.unidos.length)})`),
+        h('p', { class: 'hint' }, 'Mismo médico escrito de otra forma (otro orden, con título o sin un apellido). Se importa una sola vez, en el nombre de la derecha. Si alguno no es la misma persona, avísanos antes de importar.'),
+        h('ul', {}, ...v.unidos.map((u) => h('li', {}, `${u.nombre} → ${u.con}`, h('small', { class: 'hint' }, ` (${u.donde})`))))) : null,
+      avisosAgrupados(v.avisos),
       radios, err, h('div', { class: 'acciones' }, boton),
     ].filter(Boolean));
   };
