@@ -3692,6 +3692,38 @@ function campoCentro(ests, div, valor = '') {
   sel.querySelector('select').addEventListener('change', (e) => { zona.hidden = e.target.value !== '__otro'; });
   return { nodos: [sel, zona], valor: () => { const v = sel.querySelector('select').value; return v === '__otro' || !v ? { provincia: z.sp.value, municipio: z.sm.value } : { establecimientoId: v }; } };
 }
+/** Médicos repetidos: el mismo médico escrito de otra forma. Se elige cuál se conserva y todo lo del otro pasa a él. */
+async function seccionMedicosRepetidos() {
+  let grupos = [];
+  try { ({ grupos } = await api('GET', '/api/catalogo/medicos/repetidos')); } catch (e) { return S('repetidos', 'Repetidos', h('div', { class: 'aviso error', role: 'alert' }, e.message)); }
+  const exactos = grupos.filter((g) => g.exacto);
+  const usoTxt = (m) => [m.aportes && `${m.aportes} aporte(s)`, m.recetas && `${m.recetas} receta(s)`, m.vouchers && `${m.vouchers} voucher(s)`, m.cuenta && 'cuenta de banco', m.usuarioId && 'cuenta en el portal'].filter(Boolean).join(', ') || 'Sin historial';
+  const tarjeta = (g, i) => {
+    const op = g.items.map((m) => h('label', { class: 'rep-opcion' }, h('input', { type: 'radio', name: `med-grupo-${i}`, value: m.id, checked: m.id === g.conservar }),
+      h('span', {}, h('strong', {}, m.nombre), h('small', {}, `${m.especialidad}${m.centro ? `, ${m.centro}` : ''}. ${m.municipio}, ${m.provincia}`), h('small', {}, usoTxt(m)))));
+    const b = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      const conservar = op.map((l) => l.querySelector('input')).find((x) => x.checked).value;
+      const k = g.items.find((m) => m.id === conservar); const otros = g.items.filter((m) => m.id !== conservar);
+      if (!(await confirmar('Unir médicos', `Se conserva ${k.nombre}. Las recetas, vouchers, aportes, cuenta de banco y carteras de ${otros.map((m) => m.nombre).join(', ')} pasan a él, y ${otros.length === 1 ? 'ese queda inactivo' : 'esos quedan inactivos'}. Si los dos tienen cuenta de banco, se queda la del conservado.`, { okTexto: 'Unir médicos' }))) return;
+      accionPendiente = 'unir médicos';
+      try { await api('POST', '/api/catalogo/medicos/repetidos', { conservar, quitar: otros.map((m) => m.id) }); router(); } catch (e) { alert(e.message); }
+    } }, 'Conservar el marcado y unir los demás');
+    return h('div', { class: 'tarjeta rep-grupo' }, h('p', {}, h('span', { class: `chip ${g.exacto ? 'alerta' : 'pendiente'}` }, g.exacto ? 'Repetido' : 'Posible repetido'), ` ${g.motivo}`), op, h('div', { class: 'acciones' }, b));
+  };
+  const auto = exactos.length ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+    if (!(await confirmar('Unir repetidos automáticamente', `Se unen ${exactos.length} grupo(s) con el mismo nombre en la misma zona. En cada uno se conserva el de más historial. Los que tengan el mismo tipo de aporte o dos cuentas en el portal se saltan para revisarlos a mano.`, { okTexto: 'Unir repetidos' }))) return;
+    try {
+      avisosEnPausa = true;
+      const r = await api('POST', '/api/catalogo/medicos/repetidos', { auto: true });
+      avisosEnPausa = false;
+      aviso(`Listo: ${r.unidos} médico(s) repetido(s) unido(s).${r.saltados.length ? ` ${r.saltados.length} grupo(s) quedan para revisar a mano.` : ''}`, r.saltados.length ? 'info' : 'ok');
+      router();
+    } catch (e) { avisosEnPausa = false; alert(e.message); }
+  } }, `Unir automáticamente ${exactos.length} grupo(s) de repetidos exactos`) : null;
+  return S('repetidos', `Repetidos (${fmtN.format(grupos.length)})`,
+    h('p', { class: 'hint' }, 'El sistema compara las palabras del nombre en cualquier orden, sin Dr., Dra. ni tildes ("Dra. Lisania Paulino García" y "PAULINO GARCIA LISANIA"). "Posible repetido" es cuando a uno le falta un apellido o están en provincias distintas: revísalos, pueden ser dos personas. Nada se borra: el repetido queda inactivo y todo queda en la auditoría.'),
+    grupos.length ? [auto ? h('div', { class: 'acciones' }, auto) : null, ...grupos.map(tarjeta)] : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay médicos repetidos'), 'La lista de médicos está limpia.'));
+}
 async function seccionesMedicos() {
   const [mds, div, ests] = await Promise.all([api('GET', '/api/catalogo/medicos'), division(), api('GET', '/api/territorio/establecimientos').then((x) => x.items).catch(() => [])]);
   const lista = ests.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -3728,6 +3760,7 @@ async function seccionesMedicos() {
       { t: 'Redes', v: (m) => redesCelda(m.redes) }, { t: 'Estado', v: (m) => chip(m.estado) },
       { t: '', v: (m) => (ES_GER() ? h('div', { class: 'acciones-fila' }, m.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: () => validarMed(m) }, 'Validar') : null, h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => editar(m) }, 'Editar')) : '') }],
     vis, ['Aún no hay médicos con estos filtros', 'Agrégalos a mano, carga un documento o usa el registro automático desde Google Maps.'], { exportar: { nombre: 'medicos-fersuaz', titulo: 'Médicos' } })));
+  if (ES_GER()) out.push(await seccionMedicosRepetidos());
   if (!puedeRegistrarMedico()) return out;
   // A mano
   const esp = campoEspecialidad(mds.especialidades); const cen = campoCentro(lista, div);
