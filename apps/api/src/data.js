@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
  * Cada una tiene tabla propia en PostgreSQL (migración 002). `json` = columnas JSONB.
  */
 export const COLECCIONES = {
-  medicamentos: { tabla: 'medicamentos', campos: ['codigo', 'nombre', 'linea', 'presentacion', 'precio', 'activo', 'descripcion', 'ficha', 'imagenes', 'publicado', 'unidadesPorCaja'], json: ['ficha', 'imagenes'] },
+  medicamentos: { tabla: 'medicamentos', campos: ['codigo', 'nombre', 'linea', 'presentacion', 'precio', 'activo', 'descripcion', 'ficha', 'imagenes', 'publicado', 'unidadesPorCaja', 'margenFarmacia'], json: ['ficha', 'imagenes'] },
   pedidos: { tabla: 'pedidos', campos: ['numero', 'farmaciaId', 'creadoPor', 'items', 'total', 'unidades', 'pago', 'comprobante', 'nota', 'estado', 'historial', 'vendedorId', 'provincia', 'municipio'], json: ['items', 'comprobante', 'historial'] },
   farmacias: { tabla: 'farmacias', campos: ['nombre', 'provincia', 'municipio', 'sector', 'direccion', 'telefono', 'lat', 'lng', 'placeId', 'fuente', 'estado', 'creadoPor', 'fotos'], json: ['fotos'] },
   medicos: { tabla: 'medicos', campos: ['nombre', 'especialidad', 'centro', 'provincia', 'municipio', 'estado', 'creadoPor', 'telefono', 'direccion', 'redes', 'establecimientoId', 'lat', 'lng', 'placeId', 'fuente', 'usuarioId', 'lugares'], json: ['redes', 'lugares'] },
@@ -84,7 +84,7 @@ export class PgData {
     for (const f of c.campos) {
       let v = r[snake(f)];
       if (v instanceof Date) v = v.toISOString().slice(0, 10);
-      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
+      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['total', 'margenFarmacia', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
       out[f] = v;
     }
     return out;

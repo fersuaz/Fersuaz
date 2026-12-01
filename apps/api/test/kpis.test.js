@@ -57,7 +57,7 @@ test('KPI por API: solo aprobados, permisos y período', async () => {
     await completarRevision(data, call, tok.sup, 'vouchers', v1.id);
     assert.equal((await call('POST', `/api/vouchers/${v1.id}/aprobar`, {}, tok.sup)).status, 200);
     k = (await call('GET', '/api/reportes/kpis?desde=2026-10&hasta=2026-11', null, tok.sup)).body;
-    assert.deepEqual([k.totales.vouchers, k.totales.cajasVendidas, k.totales.montoVendido], [1, 0.5, 300]);
+    assert.deepEqual([k.totales.vouchers, k.totales.cajasVendidas, k.totales.montoVendido], [1, 0.5, 345], 'voucher por unidad valorado al precio en farmacia (costo + 15 %)');
     // Sale del establecimiento donde se prescribió (La Vega), no de la provincia de la farmacia
     assert.deepEqual(k.grupos.provincia.map((g) => g.id), ['La Vega']);
     assert.equal(k.grupos.establecimiento[0].nombre, 'Hospital Ejemplo');
