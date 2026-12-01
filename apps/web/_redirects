@@ -1,0 +1,4 @@
+# Enlaces cortos para compartir (WhatsApp, flyers, QR). Cloudflare Pages.
+/dependientes   /registro.html?rol=dependiente   302
+/dependientes/  /registro.html?rol=dependiente   302
+/app            /entrar.html                     302
