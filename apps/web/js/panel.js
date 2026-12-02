@@ -2612,6 +2612,79 @@ V.misTerritorios = async () => {
       : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
 };
 
+/** Desempeño Comercial: carga de reportes mensuales (Excel o PDF) e historial de cargas. */
+const EST_REP = { borrador: 'En revisión', publicado: 'Publicado', reemplazado: 'Reemplazado', descartado: 'Descartado' };
+const chipRep = (e) => h('span', { class: `chip ${({ publicado: 'aprobado', borrador: 'pendiente', reemplazado: 'anulado', descartado: 'anulado' })[e] ?? ''}` }, EST_REP[e] ?? e);
+const nombreMesRep = (p) => new Date(`${p}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+async function descargarOriginal(r) {
+  try {
+    const res = await fetch(`${API}/api/desempeno/reportes/${r.id}/original`, { headers: { authorization: `Bearer ${token()}` } });
+    if (!res.ok) throw new Error(res.status === 403 ? 'Tu rol no descarga reportes.' : 'No se pudo descargar el archivo original.');
+    const url = URL.createObjectURL(await res.blob()); const a = h('a', { href: url, download: r.archivoNombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (e) { aviso(e.message, 'error'); }
+}
+V.desReportes = async () => {
+  const r = await api('GET', '/api/desempeno/reportes');
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  let form = null;
+  if (r.puedeEditar) {
+    const hoyM = hoy().slice(0, 7); const [y, m] = hoyM.split('-').map(Number); const ant = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const mes = h('input', { type: 'month', id: 'dr-mes', value: ant, max: hoyM, required: true });
+    const arch = h('input', { type: 'file', id: 'dr-archivo', accept: '.xls,.xlsx,.pdf,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', required: true });
+    const b = h('button', { class: 'btn', type: 'submit' }, 'Cargar y revisar');
+    const err = h('p', { class: 'error', role: 'alert' });
+    form = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Cargar el reporte del mes'),
+      h('p', { class: 'vista-sub' }, 'El reporte "Logros de Ventas: Territorios" en Excel (.xls o .xlsx) o PDF, hasta 10 MB. Primero se revisa; nada se publica hasta que lo confirmes y no tenga errores.'),
+      h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dr-mes' }, 'Mes y año del reporte'), mes), h('div', { class: 'field' }, h('label', { for: 'dr-archivo' }, 'Archivo'), arch)), err,
+      h('div', { class: 'acciones' }, b));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); err.textContent = '';
+      const f = arch.files[0];
+      if (!mes.value) { err.textContent = 'Elige el mes y el año.'; return; }
+      if (!f) { err.textContent = 'Elige el archivo del reporte.'; return; }
+      if (f.size > 10 * 1024 * 1024) { err.textContent = 'El archivo debe pesar menos de 10 MB.'; return; }
+      b.disabled = true; b.textContent = 'Leyendo el archivo…';
+      try { const x = await api('POST', '/api/desempeno/reportes', { periodo: mes.value, archivo: { nombre: f.name, base64: await archivoB64(f) } }); irA('desReporte', { id: x.item.id }); }
+      catch (x) { err.textContent = x.message; b.disabled = false; b.textContent = 'Cargar y revisar'; }
+    });
+  }
+  const hist = tabla([
+    { t: 'Período', v: (x) => [nombreMesRep(x.periodo), sub(`Versión ${x.version}`)] },
+    { t: 'Archivo', v: (x) => [x.archivoNombre, sub(`${fmtN.format(Math.round(x.archivoTam / 1024))} KB`)] },
+    { t: 'Estado', v: (x) => [chipRep(x.estado), x.resumen?.validaciones?.errores?.length && x.estado === 'borrador' ? sub(`${x.resumen.validaciones.errores.length} error(es)`) : null] },
+    { t: 'Cargado', v: (x) => fecha(x.createdAt) },
+    { t: '', v: (x) => h('a', { class: 'btn-sec btn-peq', href: `#desReporte?id=${x.id}` }, x.estado === 'borrador' && r.puedeEditar ? 'Revisar' : 'Ver') },
+  ], r.items, ['Todavía no se ha cargado ningún reporte', r.puedeEditar ? 'Carga el reporte del mes arriba.' : 'La administración los carga cada mes.']);
+  return vista('Carga de reportes', 'Reportes mensuales de ventas por territorio. Cada carga es una versión: publicar una nueva deja la anterior como reemplazada, sin borrarla.', form, h('h2', { style: 'margin-top:1.5rem' }, 'Historial de cargas'), hist);
+};
+V.desReporte = async () => {
+  const id = param('id'); if (!id) { irA('desReportes'); return vista('Reporte', null); }
+  const { item: r } = await api('GET', `/api/desempeno/reportes/${id}`);
+  const v = r.resumen?.validaciones ?? { errores: [], avisos: [], ok: [] }; const t = r.resumen?.totales ?? {};
+  const item = (cls, icono, txt) => h('li', { class: `dr-val ${cls}` }, h('span', { 'aria-hidden': 'true', class: 'dr-ico' }, icono), h('span', {}, txt));
+  const n2 = (x) => RD(x ?? 0);
+  const acciones = h('div', { class: 'acciones' },
+    r.puedePublicar ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await confirmar(`Publicar ${nombreMesRep(r.periodo)}`, 'Cada equipo verá los resultados de sus territorios y se le avisará. Si después hay que corregir, se sube una versión nueva.', { okTexto: 'Publicar' })) { await api('POST', `/api/desempeno/reportes/${r.id}/publicar`); router(); } } }, `Confirmar y publicar ${nombreMesRep(r.periodo)}`) : null,
+    r.puedeEditar && r.estado === 'borrador' ? h('button', { class: 'btn-sec', type: 'button', onclick: async () => { if (await confirmar('Descartar esta carga', 'No se publica. Queda en el historial como descartada.', { okTexto: 'Descartar' })) { await api('POST', `/api/desempeno/reportes/${r.id}/descartar`); irA('desReportes'); } } }, 'Descartar') : null,
+    h('button', { class: 'btn-sec', type: 'button', onclick: () => descargarOriginal(r) }, 'Descargar original'));
+  const cols = [
+    { t: 'Territorio', v: (l) => [h('span', { class: 'dt-cod' }, l.codigo), ' ', l.territorio ?? h('span', { class: 'chip rechazado' }, 'No existe'), h('small', { style: 'display:block;color:var(--texto-2)' }, `En el archivo: ${l.nombreArchivo}`)] },
+    { t: 'Venta bruta', v: (l) => n2(l.ventaBruta), num: true }, { t: 'Genérico', v: (l) => n2(l.generico), num: true }, { t: 'Populares', v: (l) => n2(l.populares), num: true },
+    { t: 'Suministro', v: (l) => n2(l.suministro), num: true }, { t: 'Nota de crédito', v: (l) => n2(l.notaCredito), num: true },
+    { t: 'Neta ética', v: (l) => h('strong', {}, n2(l.netaEtica)), num: true }, { t: 'Neta vendedor', v: (l) => h('strong', {}, n2(l.netaVendedor)), num: true },
+    { t: 'Objetivo (archivo)', v: (l) => n2(l.objetivoArchivo), num: true }, { t: 'Calif. (archivo)', v: (l) => l.calificacionArchivo ?? '—' },
+  ];
+  return vista(`Reporte de ${nombreMesRep(r.periodo)}`, `Versión ${r.version}. ${r.archivoNombre}.`,
+    h('p', {}, h('a', { href: '#desReportes' }, '← Historial de cargas'), ' ', chipRep(r.estado)),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Revisión del archivo'),
+      v.errores.length ? h('p', { class: 'error', role: 'alert' }, 'Tiene errores: no se puede publicar. Corrige el archivo y súbelo otra vez.') : null,
+      h('ul', { class: 'dr-vals' }, ...v.errores.map((x) => item('mal', '✕', x)), ...v.avisos.map((x) => item('aviso', '!', x)), ...v.ok.map((x) => item('bien', '✓', x)))),
+    h('dl', { class: 'rejilla kpis', style: 'margin-top:1rem' }, kpi('Venta bruta', n2(t.bruta)), kpi('Nota de crédito', n2(t.nc)), kpi('Venta neta vendedores', n2(t.netaVendedor), 'Bruta − nota de crédito', { destacada: true }),
+      kpi('Venta neta ética', n2(t.netaEtica), 'Visitadores y promotores'), kpi('Objetivos del archivo', n2(t.objetivoArchivo), 'Se usa la meta oficial')),
+    acciones, h('h2', { style: 'margin-top:1.5rem' }, 'Territorios identificados'),
+    tabla(cols, r.lineas, ['El archivo no trae territorios', 'Revisa que sea el reporte correcto.'], { porPagina: 20, exportar: { nombre: `reporte-${r.periodo}-v${r.version}`, titulo: `Reporte ${nombreMesRep(r.periodo)} v${r.version}` } }));
+};
+
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
   const { items } = await api('GET', `/api/recetas?mes=${mes}`);
@@ -6899,7 +6972,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Desempeño comercial', [['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
+    ['Desempeño comercial', [['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],

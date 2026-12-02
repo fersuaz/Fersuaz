@@ -24,6 +24,7 @@ import { createVentas } from './ventas.js';
 import { hoyRD } from './periodos.js';
 import { createInventarioZona } from './inventario-zona.js';
 import { createDesempenoTerritorios } from './desempeno-territorios.js';
+import { createDesempenoReportes, nombrePeriodo } from './desempeno-reportes.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
@@ -191,6 +192,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     correoMedico: async (medico, m) => { const email = await banco.correoMedico(medico.id); return email ? n.correoA(email, medico.nombre, m) : { enviado: false }; } });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const desTerr = createDesempenoTerritorios({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  // Al publicar un reporte se avisa a cada equipo de territorio (en la app) que ya están sus resultados.
+  const desRep = createDesempenoReportes({ data, files, audit: (e) => store.addAudit(e), notificar: async (r) => {
+    const dia = hoyRD(now ? now() : new Date());
+    const ids = new Set((await data.list('territorioEquipo', { activo: true })).filter((m) => m.desde <= dia && (!m.hasta || m.hasta >= dia)).map((m) => m.representanteId));
+    for (const id of ids) avisar(() => n.notificar(id, { tipo: 'desempeno', titulo: 'Resultados de ventas publicados', texto: `Ya están los resultados de ${nombrePeriodo(r.periodo)} de tus territorios.`, enlace: '#misTerritorios' }));
+  } });
   const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -575,6 +582,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await desTerr.cambiar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo$/, async ({ me, p, body }) => [201, { item: await desTerr.agregar(me, p[1], body ?? {}) }]);
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo\/([\w-]+)\/quitar$/, async ({ me, p, body }) => ({ item: await desTerr.quitar(me, p[1], p[2], body ?? {}) }));
+  // Desempeño Comercial: reportes mensuales (Excel o PDF). Cargar y publicar: administración y gerencia.
+  ruta('GET', '/api/desempeno/reportes', async ({ me }) => desRep.listar(me));
+  ruta('POST', '/api/desempeno/reportes', async ({ me, body }) => [201, { item: await desRep.cargar(me, body ?? {}) }], { limite: 15 * 1024 * 1024 });
+  ruta('GET', /^\/api\/desempeno\/reportes\/([\w-]+)$/, async ({ me, p }) => ({ item: await desRep.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/desempeno\/reportes\/([\w-]+)\/publicar$/, async ({ me, p }) => ({ item: await desRep.publicar(me, p[1]) }));
+  ruta('POST', /^\/api\/desempeno\/reportes\/([\w-]+)\/descartar$/, async ({ me, p }) => ({ item: await desRep.descartar(me, p[1]) }));
+  ruta('GET', /^\/api\/desempeno\/reportes\/([\w-]+)\/original$/, async ({ me, p }) => ({ raw: await desRep.original(me, p[1]) }));
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('POST', '/api/inventario/conteo', async ({ me, body }) => [201, await invZona.contar(me, body ?? {})]);

@@ -1731,3 +1731,11 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .dt-equipo small { margin-left: .35rem; color: var(--texto-2); }
 .dt-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .dt-lista li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .7rem .9rem; border: 1px solid var(--linea); border-radius: 12px; }
+
+/* ---------- Desempeño comercial: reportes ---------- */
+.dr-vals { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
+.dr-val { display: flex; gap: .65rem; align-items: flex-start; padding: .6rem .8rem; border-radius: 12px; }
+.dr-val.bien { background: #EEF4F9; color: var(--marino); }
+.dr-val.aviso { background: #FBEDE8; color: #8E2F1C; }
+.dr-val.mal { background: var(--alerta, #C0462C); color: #fff; }
+.dr-ico { font-weight: 700; min-width: 1rem; }
