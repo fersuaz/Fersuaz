@@ -4,7 +4,7 @@
 // Cada carga es una versión; publicar otra del mismo mes deja la anterior como "reemplazado", sin borrarla.
 import { createHash } from 'node:crypto';
 import { AuthError as HttpError } from './auth.js';
-import { leerXls } from './xls.js';
+import { leerXls, fechaCreacionXls } from './xls.js';
 import { leerFilas } from './hojas.js';
 import { lineasPdf } from './pdf-texto.js';
 import { EDITAN, CONSULTAN, ordenTerritorio } from './desempeno-territorios.js';
@@ -47,6 +47,35 @@ function filasPdf(buf) {
   });
 }
 
+const iso = (y, m, d) => { const dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? dt.toISOString().slice(0, 10) : null; };
+/** Una fecha escrita en el reporte: "30/11/2026", "2026-11-30" o "30 de noviembre de 2026" (también "al 15 de noviembre del 2026"). */
+export function fechaEnTexto(texto) {
+  const t = sinTilde(texto).toLowerCase();
+  let m = t.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b/); if (m) return iso(Number(m[3]), Number(m[2]), Number(m[1]));
+  m = t.match(/\b(\d{4})-(\d{2})-(\d{2})\b/); if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = t.match(/\b(\d{1,2})\s+de\s+([a-z]+)\s+(?:de|del)\s+(\d{4})\b/); if (m && MESES.includes(m[2])) return iso(Number(m[3]), MESES.indexOf(m[2]) + 1, Number(m[1]));
+  return null;
+}
+/** Mes y año en el nombre del archivo: "Cierre_de_Noviembre_2026.xls" → 2026-11. */
+export function periodoDeNombre(nombre) {
+  const t = sinTilde(nombre).toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const m = MESES.findIndex((x) => new RegExp(`\\b${x}\\b`).test(t)); const y = t.match(/\b(20\d{2})\b/);
+  return m >= 0 && y ? `${y[1]}-${String(m + 1).padStart(2, '0')}` : null;
+}
+const ultimoDia = (p) => { const [y, m] = p.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+/**
+ * Fecha del reporte (en el mes se suben reportes diarios con las ventas acumuladas a esa fecha):
+ * la que se indique al cargar → la que diga el archivo → hoy, si es el mes en curso → el último día del mes (cierre).
+ * Solo cuenta una fecha que caiga dentro del mes del reporte y que no sea futura.
+ */
+export function fechaDelReporte(periodo, fechaArchivo, { elegida = null, hoy = null } = {}) {
+  const valida = (f) => f && f.startsWith(periodo) && (!hoy || f <= hoy);
+  if (valida(elegida)) return { dia: elegida, fuente: 'elegida' };
+  if (valida(fechaArchivo)) return { dia: fechaArchivo, fuente: 'archivo' };
+  if (hoy && hoy.startsWith(periodo)) return { dia: hoy, fuente: 'carga' };
+  return { dia: ultimoDia(periodo), fuente: 'cierre' };
+}
+
 /**
  * Interpreta las filas del reporte (de cualquier formato). Los valores de cada territorio se leen EN ORDEN
  * (venta bruta, genérico, populares, suministro, nota de crédito, venta neta, objetivo, resultado, %, calificación),
@@ -54,6 +83,7 @@ function filasPdf(buf) {
  */
 export function interpretarReporte(filas) {
   let periodo = null; const lineas = []; let total = null; let encabezado = false;
+  let fecha = null;
   for (const f of filas) {
     const vals = f.celdas.filter((c) => c !== '' && c != null);
     if (!vals.length) continue;
@@ -61,6 +91,7 @@ export function interpretarReporte(filas) {
     const mp = sinTilde(vals.join(' ')).match(/a.o:\s*(\d{4}),\s*mes:\s*([a-z]+)/i);
     if (mp && !periodo) { const m = MESES.indexOf(mp[2].toLowerCase()); if (m >= 0) periodo = `${mp[1]}-${String(m + 1).padStart(2, '0')}`; }
     if (/venta\s*bruta/i.test(vals.join(' ')) && /nota\s*credito/i.test(sinTilde(vals.join(' ')))) encabezado = true;
+    if (!fecha && !/^\s*T\s*\d/i.test(String(vals[0]))) fecha = fechaEnTexto(vals.filter((v) => typeof v === 'string').join(' '));
     const mt = primero.match(/^\s*T\s*(\d{1,3})\b\s*-?\s*(.*)$/i);
     const esTotal = /^total\s+general/i.test(sinTilde(primero).trim());
     if (!mt && !esTotal) continue;
@@ -73,7 +104,7 @@ export function interpretarReporte(filas) {
     if (esTotal) total = datos;
     else lineas.push({ codigo: `T${Number(mt[1])}`, nombre: mt[2].trim(), ...datos });
   }
-  return { periodo, encabezado, lineas, total };
+  return { periodo, encabezado, lineas, total, fecha };
 }
 
 /** Lee el archivo según su formato real. */
@@ -83,7 +114,7 @@ export function leerReporte(buf) {
   let filas;
   try { filas = t.ext === 'xls' ? leerXls(buf) : t.ext === 'xlsx' ? leerFilas(buf, 'reporte.xlsx') : filasPdf(buf); }
   catch (e) { throw new HttpError(422, `No se pudo leer el archivo: ${e.message}`, { archivo: 'Archivo dañado o con un formato no soportado.' }); }
-  return { ...t, ...interpretarReporte(filas) };
+  return { ...t, ...interpretarReporte(filas), generado: t.ext === 'xls' ? fechaCreacionXls(buf) : null };
 }
 
 /** Validaciones del reporte contra el período elegido y los territorios del sistema. errores bloquean la publicación. */
@@ -119,25 +150,30 @@ export function validarReporte({ periodo, lineas, total, encabezado }, { periodo
   return { errores, avisos, ok };
 }
 
-export function createDesempenoReportes({ data, files, audit, notificar = null }) {
+export function createDesempenoReportes({ data, files, audit, notificar = null, hoy = () => new Date().toISOString().slice(0, 10) }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para esto.') => { if (!ok) throw new HttpError(403, msg); };
   const edita = (u) => activo(u) && EDITAN.includes(u.role);
   const consulta = (u) => activo(u) && CONSULTAN.includes(u.role);
   const noExiste = () => { throw new HttpError(404, 'Ese reporte no existe.'); };
 
-  async function cargar(actor, { periodo, archivo } = {}) {
+  async function cargar(actor, { periodo, archivo, fecha } = {}) {
     permitir(edita(actor), 'Solo la administración o la gerencia cargan reportes.');
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(periodo ?? ''))) throw new HttpError(422, 'Elige el mes y el año.', { periodo: 'Elige el mes y el año.' });
+    if (periodo && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(periodo))) throw new HttpError(422, 'El mes elegido no es válido.', { periodo: 'Mes no válido.' });
     const b64 = String(archivo?.base64 ?? '');
     if (!b64) throw new HttpError(422, 'Elige el archivo del reporte.', { archivo: 'Elige el archivo.' });
     const buf = Buffer.from(b64, 'base64');
     if (!buf.length || buf.length > MAX_ARCHIVO) throw new HttpError(422, 'El archivo debe pesar menos de 10 MB.', { archivo: 'Archivo muy grande o vacío.' });
     const hash = createHash('sha256').update(buf).digest('hex');
+    const leido = leerReporte(buf);
+    // El mes y el año salen del reporte ("Año: 2026, Mes: Noviembre"); si no los trae, del nombre del archivo.
+    const detectado = leido.periodo ?? periodoDeNombre(archivo?.nombre ?? '');
+    if (!periodo && !detectado) throw new HttpError(422, 'No se encontró el mes y el año en el archivo. Elígelos y vuelve a cargarlo.', { periodo: 'Elige el mes y el año.' });
+    periodo = periodo || detectado;
+    if (fecha != null && fecha !== '' && !(/^\d{4}-\d{2}-\d{2}$/.test(String(fecha)) && iso(...String(fecha).split('-').map(Number)) === String(fecha) && String(fecha).startsWith(periodo) && String(fecha) <= hoy())) throw new HttpError(422, `La fecha del reporte debe ser un día de ${nombrePeriodo(periodo)}, hoy o antes.`, { fecha: 'Fecha no válida.' });
     const previos = await data.list('reportesVentas', { periodo });
     const igual = previos.find((r) => r.archivoHash === hash && r.estado !== 'descartado');
     if (igual) throw new HttpError(409, `Este mismo archivo ya se cargó para ${nombrePeriodo(periodo)} (versión ${igual.version}).`, { archivo: 'Archivo repetido.' });
-    const leido = leerReporte(buf);
     const territorios = await data.list('territorios');
     const val = validarReporte(leido, { periodoElegido: periodo, territorios });
     const porCodigo = new Map(territorios.map((t) => [t.codigo, t]));
@@ -145,7 +181,7 @@ export function createDesempenoReportes({ data, files, audit, notificar = null }
     const nombre = String(archivo?.nombre ?? `reporte.${leido.ext}`).replace(/[^\w .()-]/g, '_').slice(0, 160);
     const version = previos.reduce((m, r) => Math.max(m, r.version), 0) + 1;
     const tot = (k) => r2(leido.lineas.reduce((s, l) => s + l[k], 0));
-    const resumen = { periodoArchivo: leido.periodo, validaciones: val, lineas: leido.lineas.length,
+    const resumen = { periodoArchivo: leido.periodo, periodoFuente: leido.periodo ? 'archivo' : periodoDeNombre(archivo?.nombre ?? '') === periodo ? 'nombre' : 'elegido', fecha: fechaDelReporte(periodo, leido.fecha, { elegida: fecha || null, hoy: hoy() }), generado: leido.generado ?? null, validaciones: val, lineas: leido.lineas.length,
       totales: { bruta: tot('bruta'), generico: tot('generico'), populares: tot('populares'), suministro: tot('suministro'), nc: tot('nc'), netaEtica: tot('neta'), netaVendedor: r2(tot('bruta') - tot('nc')), objetivoArchivo: tot('objetivo') } };
     const rep = await data.insert('reportesVentas', { periodo, version, estado: 'borrador', archivoNombre: nombre, archivoTipo: leido.tipo, archivoClave: clave, archivoHash: hash, archivoTam: buf.length, resumen, cargadoPor: actor.id });
     const vistos = new Set();
@@ -179,6 +215,8 @@ export function createDesempenoReportes({ data, files, audit, notificar = null }
     if (r.estado !== 'borrador') throw new HttpError(409, 'Solo se publica un reporte en revisión.');
     if (r.resumen?.validaciones?.errores?.length) throw new HttpError(409, 'El reporte tiene errores: corrígelos en el archivo y súbelo otra vez.');
     const antes = (await data.list('reportesVentas', { periodo: r.periodo, estado: 'publicado' }))[0];
+    const diaNuevo = r.resumen?.fecha?.dia; const diaAntes = antes?.resumen?.fecha?.dia;
+    if (diaNuevo && diaAntes && diaNuevo < diaAntes) throw new HttpError(409, `Este reporte es del ${diaNuevo.slice(8)} y ya está publicado el del ${diaAntes.slice(8)}: no se puede volver atrás. Si es una corrección, súbelo con la fecha correcta.`);
     if (antes) await data.update('reportesVentas', antes.id, { estado: 'reemplazado' });
     const out = await data.update('reportesVentas', r.id, { estado: 'publicado', publicadoPor: actor.id, publicadoAt: new Date().toISOString() });
     await audit({ actorId: actor.id, action: 'reporte_ventas_publicado', entity: 'reporte_ventas', entityId: r.id, before: antes ? { publicado: antes.id, version: antes.version } : null, after: { periodo: r.periodo, version: r.version } });

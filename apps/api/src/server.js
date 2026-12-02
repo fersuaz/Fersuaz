@@ -194,10 +194,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const desTerr = createDesempenoTerritorios({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   // Al publicar un reporte se avisa a cada equipo de territorio (en la app) que ya están sus resultados.
-  const desRep = createDesempenoReportes({ data, files, audit: (e) => store.addAudit(e), notificar: async (r) => {
+  const desRep = createDesempenoReportes({ data, files, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: async (r) => {
     const dia = hoyRD(now ? now() : new Date());
     const ids = new Set((await data.list('territorioEquipo', { activo: true })).filter((m) => m.desde <= dia && (!m.hasta || m.hasta >= dia)).map((m) => m.representanteId));
-    for (const id of ids) avisar(() => n.notificar(id, { tipo: 'desempeno', titulo: 'Resultados de ventas publicados', texto: `Ya están los resultados de ${nombrePeriodo(r.periodo)} de tus territorios.`, enlace: '#misTerritorios' }));
+    for (const id of ids) avisar(() => n.notificar(id, { tipo: 'desempeno', titulo: 'Resultados de ventas publicados', texto: `Ya están las ventas de tus territorios${r.resumen?.fecha?.dia ? ` al ${Number(r.resumen.fecha.dia.slice(8))} de ${nombrePeriodo(r.periodo)}` : ` de ${nombrePeriodo(r.periodo)}`}.`, enlace: '#misTerritorios' }));
   } });
   const desRes = createDesempenoResultados({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
   const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });

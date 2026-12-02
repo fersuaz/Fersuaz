@@ -2628,28 +2628,31 @@ V.desReportes = async () => {
   const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
   let form = null;
   if (r.puedeEditar) {
-    const hoyM = hoy().slice(0, 7); const [y, m] = hoyM.split('-').map(Number); const ant = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-    const mes = h('input', { type: 'month', id: 'dr-mes', value: ant, max: hoyM, required: true });
+    const mes = h('input', { type: 'month', id: 'dr-mes', max: hoy().slice(0, 7) });
+    const dia = h('input', { type: 'date', id: 'dr-dia', max: hoy() });
     const arch = h('input', { type: 'file', id: 'dr-archivo', accept: '.xls,.xlsx,.pdf,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', required: true });
     const b = h('button', { class: 'btn', type: 'submit' }, 'Cargar y revisar');
     const err = h('p', { class: 'error', role: 'alert' });
     form = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Cargar el reporte del mes'),
-      h('p', { class: 'vista-sub' }, 'El reporte "Logros de Ventas: Territorios" en Excel (.xls o .xlsx) o PDF, hasta 10 MB. Primero se revisa; nada se publica hasta que lo confirmes y no tenga errores.'),
-      h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dr-mes' }, 'Mes y año del reporte'), mes), h('div', { class: 'field' }, h('label', { for: 'dr-archivo' }, 'Archivo'), arch)), err,
+      h('p', { class: 'vista-sub' }, 'Arrastra aquí el reporte "Logros de Ventas: Territorios" en Excel (.xls o .xlsx) o PDF, hasta 10 MB. Primero se revisa; nada se publica hasta que lo confirmes y no tenga errores.'),
+      h('div', { class: 'field' }, h('span', { class: 'za-etq' }, 'Archivo del reporte'), zonaArchivo(arch)),
+      h('p', { class: 'hint' }, 'Durante el mes puedes subir el reporte cada día: cada uno trae las ventas acumuladas y reemplaza al anterior. El sistema lee el mes y el año del reporte; si no trae el día, toma la fecha de hoy (o el último día, si el mes ya cerró).'),
+      h('details', { class: 'dr-mes' }, h('summary', {}, '¿Quieres indicar tú el mes o el día del reporte?'),
+        h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dr-mes' }, 'Mes y año (opcional)'), mes, h('p', { class: 'hint' }, 'Si el archivo dice otro mes, se marca como error.')),
+          h('div', { class: 'field' }, h('label', { for: 'dr-dia' }, 'Ventas al día (opcional)'), dia, h('p', { class: 'hint' }, 'El día hasta el que llegan las ventas del reporte.')))), err,
       h('div', { class: 'acciones' }, b));
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); err.textContent = '';
       const f = arch.files[0];
-      if (!mes.value) { err.textContent = 'Elige el mes y el año.'; return; }
-      if (!f) { err.textContent = 'Elige el archivo del reporte.'; return; }
+      if (!f) { err.textContent = 'Arrastra o elige el archivo del reporte.'; return; }
       if (f.size > 10 * 1024 * 1024) { err.textContent = 'El archivo debe pesar menos de 10 MB.'; return; }
       b.disabled = true; b.textContent = 'Leyendo el archivo…';
-      try { const x = await api('POST', '/api/desempeno/reportes', { periodo: mes.value, archivo: { nombre: f.name, base64: await archivoB64(f) } }); irA('desReporte', { id: x.item.id }); }
+      try { const x = await api('POST', '/api/desempeno/reportes', { ...(mes.value ? { periodo: mes.value } : (dia.value ? { periodo: dia.value.slice(0, 7) } : {})), ...(dia.value ? { fecha: dia.value } : {}), archivo: { nombre: f.name, base64: await archivoB64(f) } }); irA('desReporte', { id: x.item.id }); }
       catch (x) { err.textContent = x.message; b.disabled = false; b.textContent = 'Cargar y revisar'; }
     });
   }
   const hist = tabla([
-    { t: 'Período', v: (x) => [nombreMesRep(x.periodo), sub(`Versión ${x.version}`)] },
+    { t: 'Período', v: (x) => [nombreMesRep(x.periodo), sub(`Versión ${x.version}${x.resumen?.fecha ? `. Ventas al ${fecha(x.resumen.fecha.dia)}` : ''}`)] },
     { t: 'Archivo', v: (x) => [x.archivoNombre, sub(`${fmtN.format(Math.round(x.archivoTam / 1024))} KB`)] },
     { t: 'Estado', v: (x) => [chipRep(x.estado), x.resumen?.validaciones?.errores?.length && x.estado === 'borrador' ? sub(`${x.resumen.validaciones.errores.length} error(es)`) : null] },
     { t: 'Cargado', v: (x) => fecha(x.createdAt) },
@@ -2674,7 +2677,10 @@ V.desReporte = async () => {
     { t: 'Neta ética', v: (l) => h('strong', {}, n2(l.netaEtica)), num: true }, { t: 'Neta vendedor', v: (l) => h('strong', {}, n2(l.netaVendedor)), num: true },
     { t: 'Objetivo (archivo)', v: (l) => n2(l.objetivoArchivo), num: true }, { t: 'Calif. (archivo)', v: (l) => l.calificacionArchivo ?? '—' },
   ];
-  return vista(`Reporte de ${nombreMesRep(r.periodo)}`, `Versión ${r.version}. ${r.archivoNombre}.`,
+  const f = r.resumen?.fecha;
+  const fuenteP = { archivo: 'leído del reporte', nombre: 'leído del nombre del archivo', elegido: 'elegido al cargar' }[r.resumen?.periodoFuente] ?? '';
+  const fechaTxt = f ? `Ventas al ${new Date(`${f.dia}T12:00:00Z`).toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} (${({ archivo: 'la dice el reporte', elegida: 'indicada al cargar', carga: 'día en que se subió', cierre: 'cierre del mes' })[f.fuente] ?? ''}). Mes y año ${fuenteP}.${r.resumen?.generado ? ` Generado el ${fecha(r.resumen.generado.slice(0, 10))}.` : ''}` : '';
+  return vista(`Reporte de ${nombreMesRep(r.periodo)}`, `Versión ${r.version}. ${r.archivoNombre}. ${fechaTxt}`,
     h('p', {}, h('a', { href: '#desReportes' }, '← Historial de cargas'), ' ', chipRep(r.estado)),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Revisión del archivo'),
       v.errores.length ? h('p', { class: 'error', role: 'alert' }, 'Tiene errores: no se puede publicar. Corrige el archivo y súbelo otra vez.') : null,
@@ -2742,13 +2748,15 @@ const colsDes = (r) => [
   { t: 'Calificación', v: (f) => chipCalif(f.calificacion), filtro: true, f: (f) => f.calificacion ?? 'Sin meta' },
   { t: `Vs. ${r.anterior ? nombreMesRep(r.anterior) : 'mes anterior'}`, v: (f) => chipVar(f) },
 ];
+/** "Ventas al 15 de noviembre de 2026" o "Noviembre de 2026 (cierre)". */
+const alDiaTxt = (r) => { const d = r.publicado?.alDia; if (!d) return nombreMesRep(r.periodo); const t = new Date(`${d}T12:00:00Z`).toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); return r.publicado.cierre ? `${nombreMesRep(r.periodo)}, cierre del mes` : `Ventas al ${t}`; };
 function sinPublicar(titulo, sub) { return vista(titulo, sub, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay resultados publicados'), 'Aparecen cuando la administración publica el reporte del mes.')); }
 
 V.desPanel = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const r = await api('GET', `/api/desempeno/resultados?${new URLSearchParams({ ...(q.periodo ? { periodo: q.periodo } : {}), ...(q.modo ? { modo: q.modo } : {}) })}`);
   if (!r.periodo) return sinPublicar('Dashboard general', 'Ventas por territorio contra su meta.');
-  return vista('Dashboard general', `${nombreMesRep(r.periodo)}, versión ${r.publicado?.version ?? '—'}. Los ${r.territorios.length} territorios; la gerencia y la administración ven el total de todas las zonas.${yo.role === 'supervisor' || yo.role === 'finanzas' ? ' Tu rol solo consulta.' : ''}`,
+  return vista('Dashboard general', `${alDiaTxt(r)}, versión ${r.publicado?.version ?? '—'}. Los ${r.territorios.length} territorios; la gerencia y la administración ven el total de todas las zonas.${yo.role === 'supervisor' || yo.role === 'finanzas' ? ' Tu rol solo consulta.' : ''}`,
     h('div', { class: 'form-fila' }, selPeriodo(r, 'desPanel', { modo: r.modo })), selModo(r, 'desPanel'), kpisDes(r),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Cumplimiento por territorio'), h('p', { class: 'vista-sub' }, 'Venta neta ÷ meta. La línea marca el 100 %.'), barrasCumplimiento(r.territorios)),
     evolucion(r), h('h2', { style: 'margin-top:1.5rem' }, 'Territorios'),
@@ -2762,7 +2770,7 @@ V.miDesempeno = async () => {
   const tarjeta = (f) => h('article', { class: 'tarjeta dc-zona' }, h('p', { class: 'dc-zc' }, f.codigo), h('h3', {}, f.nombre),
     h('dl', { class: 'dc-zd' }, h('dt', {}, 'Venta bruta'), h('dd', {}, RD0(f.bruta)), h('dt', {}, 'Deducciones'), h('dd', {}, RD0(f.deducciones)), h('dt', {}, 'Venta neta'), h('dd', {}, h('strong', {}, RD0(f.neta))), h('dt', {}, 'Meta'), h('dd', {}, RD0(f.meta)), h('dt', {}, 'Pendiente'), h('dd', {}, RD0(f.pendiente))),
     h('div', { class: 'acciones', style: 'margin:0' }, chipCalif(f.calificacion), h('span', { class: 'chip' }, pctTxt(f.cumplimiento)), chipVar(f)));
-  return vista('Mi resumen comercial', `${yo.fullName}. ${nombreMesRep(r.periodo)}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`,
+  return vista('Mi resumen comercial', `${yo.fullName}. ${alDiaTxt(r)}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`,
     h('div', { class: 'form-fila' }, selPeriodo(r, 'miDesempeno')), selModo(r, 'miDesempeno'), kpisDes(r),
     ...(r.territorios.length > 1 ? [h('h2', {}, 'Detalle por territorio'), h('div', { class: 'dc-zonas' }, r.territorios.map(tarjeta)), h('section', { class: 'tarjeta' }, h('h2', {}, 'Cumplimiento por territorio'), barrasCumplimiento(r.territorios))] : [h('div', { class: 'dc-zonas' }, r.territorios.map(tarjeta))]),
     evolucion(r), h('p', {}, h('a', { href: `#desComparador?periodo=${r.periodo}` }, 'Comparar con otro mes →')));
