@@ -37,6 +37,8 @@ export const COLECCIONES = {
   reportesFarmacia: { tabla: 'reportes_farmacia', campos: ['farmaciaId', 'cargadoPor', 'desde', 'hasta', 'paginas', 'montoDeclarado', 'montoAprobado', 'nota', 'estado', 'motivo', 'decididoPor', 'decididoAt', 'pagadoAt', 'pagadoPor', 'pagoReferencia', 'pagoCuenta'], json: ['paginas', 'pagoCuenta'] },
   aportePagos: { tabla: 'aporte_pagos', campos: ['participacionId', 'tipo', 'clave', 'meses', 'monto', 'isr', 'neto', 'detalle', 'pagadoPor', 'referencia'], json: ['meses', 'detalle'] },
   cronogramas: { tabla: 'cronogramas', campos: ['representanteId', 'fecha', 'lugares', 'nota', 'estado', 'motivo', 'creadoPor', 'kmEstimado', 'minutosEstimados', 'kmOrigen', 'duermeFuera', 'hotelId'], json: ['lugares'] },
+  territorios: { tabla: 'territorios', campos: ['codigo', 'nombre', 'lugares', 'nota', 'estado', 'creadoPor'], json: ['lugares'] },
+  territorioEquipo: { tabla: 'territorio_equipo', campos: ['territorioId', 'representanteId', 'activo', 'desde', 'hasta', 'motivo', 'agregadoPor', 'quitadoPor'], json: [] },
   notificaciones: { tabla: 'notificaciones', campos: ['usuarioId', 'tipo', 'titulo', 'texto', 'enlace', 'leida', 'correo'], json: [] },
   presupuestos: { tabla: 'presupuestos_viatico', campos: ['representanteId', 'mes', 'detalle', 'supuestos', 'total', 'estado', 'montoAprobado', 'aprobadoPor', 'motivo', 'desembolsos', 'gastos', 'liquidacion', 'ajustes', 'origen'], json: ['detalle', 'supuestos', 'desembolsos', 'gastos', 'liquidacion', 'ajustes'] },
 };

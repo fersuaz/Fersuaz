@@ -1720,3 +1720,14 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .rm-ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; }
 .rm-lugares { margin: .25rem 0 0; padding-left: 1.1rem; color: var(--tinta); }
 .pr-dlg .field input, .pr-dlg .field select { width: 100%; min-height: 46px; padding: .6rem .8rem; border: 1.5px solid var(--linea); border-radius: 12px; font: inherit; background: #fff; color: var(--tinta); }
+
+/* ---------- Desempeño comercial: territorios ---------- */
+.dt-terr { display: grid; gap: .6rem; margin-bottom: 1rem; }
+.dt-terr h2 { margin: 0; font-size: 1.1rem; }
+.dt-cab { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+.dt-cod { display: inline-block; min-width: 2.6rem; padding: .05rem .45rem; border-radius: 8px; background: var(--marino); color: #fff; font: 600 .85rem var(--sans); text-align: center; vertical-align: .1em; }
+.dt-equipo { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; margin: 0; padding: 0; }
+.dt-equipo li { padding: .3rem .7rem; border-radius: 999px; background: var(--panel); color: var(--tinta); font-size: .9rem; }
+.dt-equipo small { margin-left: .35rem; color: var(--texto-2); }
+.dt-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.dt-lista li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .7rem .9rem; border: 1px solid var(--linea); border-radius: 12px; }

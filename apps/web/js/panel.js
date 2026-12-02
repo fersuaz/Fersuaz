@@ -2537,6 +2537,81 @@ V.invZona = async () => {
       : h('div', { class: 'tarjeta vacio' }, h('h2', {}, 'No hay farmacias en tu zona'), h('p', {}, gestion ? 'Agrega farmacias en Catálogo.' : 'Pide a tu supervisor que configure tu zona o agregue las farmacias.')));
 };
 
+// ---------------------------------------------------------------- Desempeño Comercial: territorios y equipos
+const lugaresTxt = (ls) => (ls?.length ? ls.map((l) => (l.municipios?.length ? `${l.municipios.join(', ')} (${l.provincia})` : l.provincia)).join('; ') : 'Sin provincia');
+const POS_CORTA = { Vendedor: 'Vendedor', Visitador: 'Visitador', Promotora: 'Promotora', PVC: 'PVC' };
+/** Lista de los 19 territorios del reporte de ventas con su equipo (gestión). */
+V.desTerritorios = async () => {
+  const r = await api('GET', '/api/desempeno/territorios');
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  const iniciar = r.puedeEditar && r.faltan ? h('div', { class: 'tarjeta', style: 'margin-bottom:1rem' }, h('h2', {}, r.items.length ? `Faltan ${r.faltan} territorio(s) del reporte` : 'Crea los territorios del reporte'),
+    h('p', {}, 'Se crean T1 a T19 con los nombres del reporte "Logros de Ventas: Territorios" y las provincias y municipios que incluye cada uno. Luego armas el equipo de cada territorio.'),
+    h('button', { class: 'btn', type: 'button', onclick: async () => { await api('POST', '/api/desempeno/territorios/iniciar'); router(); } }, 'Crear los territorios del reporte')) : null;
+  if (!r.items.length) return vista('Territorios y equipos', null, iniciar ?? h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay territorios'), 'La administración o la gerencia los crean.'));
+  const tarjeta = (t) => h('li', { class: 'tarjeta dt-terr' },
+    h('div', { class: 'dt-cab' }, h('div', {}, h('h2', {}, h('span', { class: 'dt-cod' }, t.codigo), ' ', t.nombre), sub(lugaresTxt(t.lugares))),
+      h('span', { class: `chip ${t.estado === 'activo' ? (t.equipo.length ? 'ok' : 'pendiente') : 'anulado'}` }, t.estado !== 'activo' ? 'Inactivo' : t.equipo.length ? `${t.equipo.length} en el equipo` : 'Sin equipo')),
+    t.equipo.length ? h('ul', { class: 'dt-equipo' }, t.equipo.map((m) => h('li', {}, m.nombre, h('small', {}, POS_CORTA[m.posicion] ?? m.posicion ?? '')))) : h('p', { class: 'vista-sub', style: 'margin:0' }, 'Nadie ve este territorio todavía, solo la gestión.'),
+    t.sugeridos.length && r.puedeEditar ? sub(`Sugeridos por su zona: ${t.sugeridos.map((s) => s.nombre).join(', ')}`) : null,
+    h('div', { class: 'acciones', style: 'margin:0' }, h('a', { class: 'btn-sec btn-peq', href: `#desTerritorio?id=${t.id}` }, r.puedeEditar ? 'Ver y editar equipo' : 'Ver equipo')));
+  return vista('Territorios y equipos', `Los ${r.items.length} territorios del reporte de ventas. Cada uno lo comparten sus vendedores, visitadores y promotores: todos ven sus resultados y nadie puede cambiarlos.${r.puedeEditar ? '' : ' Tu rol solo consulta.'}`,
+    iniciar,
+    listaFiltrable(r.items, tarjeta, { clase: 'inv-lista', buscar: 'Buscar territorio, provincia o persona…', texto: (t) => [t.codigo, t.nombre, lugaresTxt(t.lugares), ...t.equipo.map((m) => m.nombre)].join(' '),
+      filtros: [['Equipo', (t) => (t.equipo.length ? 'Con equipo' : 'Sin equipo')], ['Posición', (t) => t.equipo.map((m) => m.posicion), true]] }));
+};
+/** Un territorio: su equipo, sugeridos, alta y baja con fecha, e historial. */
+V.desTerritorio = async () => {
+  const id = param('id');
+  if (!id) { irA('desTerritorios'); return vista('Territorio', null); }
+  const { item: t } = await api('GET', `/api/desempeno/territorios/${id}`);
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  const quitar = async (m) => {
+    const fechaI = h('input', { type: 'date', id: 'dt-hasta', value: hoy(), min: m.desde });
+    const motivo = h('input', { id: 'dt-motivo', autocomplete: 'off', placeholder: 'Ej.: cambió de zona' });
+    const err = h('p', { class: 'error', role: 'alert' });
+    const dlg = dialogoPR(`Quitar a ${m.nombre} de ${t.codigo}`, [h('p', { class: 'hint' }, 'No se borra: queda en el historial con la fecha de salida. Desde el día siguiente deja de ver este territorio.'),
+      h('div', { class: 'field' }, h('label', { for: 'dt-hasta' }, 'Último día en el equipo'), fechaI), h('div', { class: 'field' }, h('label', { for: 'dt-motivo' }, 'Motivo (opcional)'), motivo), err], { ok: 'Quitar del equipo' });
+    dlg.d.querySelector('form').addEventListener('submit', async (e) => {
+      if (e.submitter?.value !== 'ok') return; e.preventDefault();
+      try { await api('POST', `/api/desempeno/territorios/${t.id}/equipo/${m.id}/quitar`, { hasta: fechaI.value, motivo: motivo.value }); dlg.d.close('ok'); router(); } catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
+    });
+  };
+  const agregar = (repId, desde) => api('POST', `/api/desempeno/territorios/${t.id}/equipo`, { representanteId: repId, desde });
+  const equipo = t.equipo.length ? h('ul', { class: 'dt-lista' }, t.equipo.map((m) => h('li', {},
+    h('div', {}, h('strong', {}, m.nombre), sub(`${m.posicion ?? ''}. Desde ${fecha(m.desde)}${m.vigente ? '' : ' (todavía no empieza)'}${m.agregadoPor ? `. Lo agregó ${m.agregadoPor}` : ''}.`)),
+    t.puedeEditar ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => quitar(m) }, 'Quitar') : null)))
+    : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Sin equipo'), t.puedeEditar ? 'Agrega a los vendedores, visitadores y promotores que comparten este territorio.' : 'La administración arma el equipo.');
+  let form = null;
+  if (t.puedeEditar) {
+    const desde = h('input', { type: 'date', id: 'dt-desde', value: hoy() });
+    const sel = h('select', { id: 'dt-rep' }, h('option', { value: '' }, 'Elige la persona'),
+      t.sugeridos.length ? h('optgroup', { label: 'Sugeridos por su zona' }, t.sugeridos.map((s) => h('option', { value: s.representanteId }, `${s.nombre} (${s.posicion})`))) : null,
+      h('optgroup', { label: 'Todo el equipo comercial' }, t.disponibles.filter((d) => !t.sugeridos.some((s) => s.representanteId === d.representanteId)).map((d) => h('option', { value: d.representanteId }, `${d.nombre} (${d.posicion})`))));
+    const b = h('button', { class: 'btn', type: 'submit' }, 'Agregar al equipo');
+    form = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Agregar al equipo'),
+      h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dt-rep' }, 'Vendedor, visitador o promotora'), sel), h('div', { class: 'field' }, h('label', { for: 'dt-desde' }, 'Forma parte desde'), desde)),
+      t.sugeridos.length ? h('div', { class: 'acciones' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { for (const s of t.sugeridos) await api('POST', `/api/desempeno/territorios/${t.id}/equipo`, { representanteId: s.representanteId, desde: desde.value }); router(); } }, t.sugeridos.length === 1 ? `Agregar a ${t.sugeridos[0].nombre}, sugerida por su zona` : `Agregar a los ${t.sugeridos.length} sugeridos`)) : null,
+      h('div', { class: 'acciones' }, b));
+    form.addEventListener('submit', async (e) => { e.preventDefault(); if (!sel.value) { aviso('Elige la persona.', 'error'); return; } if (await enviar(form, b, () => agregar(sel.value, desde.value))) router(); });
+  }
+  const hist = tabla([
+    { t: 'Persona', v: (x) => [x.nombre, sub(x.posicion)] },
+    { t: 'Desde', v: (x) => fecha(x.desde) }, { t: 'Hasta', v: (x) => (x.hasta ? fecha(x.hasta) : 'Sigue') },
+    { t: 'Cambios', v: (x) => [x.agregadoPor ? `Agregó: ${x.agregadoPor}` : '', x.quitadoPor ? sub(`Quitó: ${x.quitadoPor}`) : null, x.motivo ? sub(`Motivo: ${x.motivo}`) : null] },
+  ], t.historial, ['Sin cambios todavía', 'Cada alta o salida del equipo aparecerá aquí.']);
+  return vista(`${t.codigo} ${t.nombre}`, `Incluye: ${lugaresTxt(t.lugares)}.${t.nota ? ` ${t.nota}` : ''}`,
+    h('p', {}, h('a', { href: '#desTerritorios' }, '← Todos los territorios')),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Equipo actual'), h('p', { class: 'vista-sub' }, 'Todos ven los mismos resultados del territorio. El vendedor se mide con todo lo vendido; el visitador y el promotor, solo con los éticos.'), equipo),
+    form, h('h2', { style: 'margin-top:1.5rem' }, 'Historial del equipo'), hist);
+};
+/** Representante: los territorios que comparte. */
+V.misTerritorios = async () => {
+  const r = await api('GET', '/api/desempeno/territorios');
+  return vista('Mis territorios', 'Los territorios del reporte de ventas que compartes con tu equipo. Los resultados aparecen cuando la administración publica el reporte del mes.',
+    r.items.length ? h('ul', { class: 'inv-lista' }, r.items.map((t) => h('li', { class: 'tarjeta dt-terr' }, h('h2', {}, h('span', { class: 'dt-cod' }, t.codigo), ' ', t.nombre), h('p', { class: 'vista-sub', style: 'margin:0' }, lugaresTxt(t.lugares)))))
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
+};
+
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
   const { items } = await api('GET', `/api/recetas?mes=${mes}`);
@@ -6810,12 +6885,12 @@ function menuPara(u) {
     const s = [];
     if (u.position === 'Promotora') {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
-      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
+      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['misTerritorios', 'Mis territorios'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
-      s.push(['Mi zona', [['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
+      s.push(['Mi zona', [['misTerritorios', 'Mis territorios'], ['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
     return s;
@@ -6824,6 +6899,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
+    ['Desempeño comercial', [['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],
