@@ -2685,6 +2685,146 @@ V.desReporte = async () => {
     tabla(cols, r.lineas, ['El archivo no trae territorios', 'Revisa que sea el reporte correcto.'], { porPagina: 20, exportar: { nombre: `reporte-${r.periodo}-v${r.version}`, titulo: `Reporte ${nombreMesRep(r.periodo)} v${r.version}` } }));
 };
 
+/** Desempeño Comercial: dashboard general (gestión), mi resumen (representante), comparador y metas. */
+const CALIF_TXT = { A: 'Muy bueno', B: 'Bueno', C: 'Aprobado', D: 'Deficiente', I: 'Insuficiente' };
+const chipCalif = (c) => (c ? h('span', { class: `chip dc-calif dc-${c}` }, `${c}: ${CALIF_TXT[c]}`) : h('span', { class: 'chip' }, 'Sin meta'));
+const pctTxt = (n) => (n == null ? 'N/A' : `${n.toLocaleString('es-DO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
+const chipVar = (f) => (f.variacion == null ? h('span', { class: 'chip' }, 'Sin mes anterior') : f.variacionPct == null && f.variacion !== 0
+  ? h('span', { class: `chip dc-var ${f.variacion > 0 ? 'sube' : 'baja'}` }, `${f.variacion > 0 ? '▲' : '▼'} N/A`)
+  : h('span', { class: `chip dc-var ${f.tendencia}` }, `${f.tendencia === 'sube' ? '▲' : f.tendencia === 'baja' ? '▼' : '='} ${pctTxt(f.variacionPct)}`));
+const RD0 = (n) => (n == null ? '—' : `${n < 0 ? '−' : ''}RD$${Math.abs(Math.round(n)).toLocaleString('es-DO')}`);
+function selPeriodo(r, ruta, extra = {}) {
+  if (!r.periodos.length) return null;
+  const s = h('select', { id: 'dc-periodo', 'aria-label': 'Mes' }, r.periodos.map((p) => h('option', { value: p, selected: p === r.periodo }, nombreMesRep(p))));
+  s.addEventListener('change', () => irA(ruta, { ...extra, periodo: s.value }));
+  return h('div', { class: 'field', style: 'max-width:16rem' }, h('label', { for: 'dc-periodo' }, 'Mes publicado'), s);
+}
+function selModo(r, ruta) {
+  if (!r.gestion) return h('p', { class: 'vista-sub' }, r.modo === 'vendedor' ? 'Como vendedor, tu venta neta es venta bruta − nota de crédito (todo lo vendido en tu zona).' : 'Tu venta neta es la de éticos: bruta − genérico − populares − suministro − nota de crédito.');
+  return h('div', { class: 'dc-modo' }, h('span', {}, 'Medir como'), segmentos('Medir como', [['etica', 'Visitador y promotor (solo éticos)'], ['vendedor', 'Vendedor (todo lo vendido)']], r.modo, (v) => irA(ruta, { periodo: r.periodo, ...(r.anterior && ruta === 'desComparador' ? { anterior: r.anterior } : {}), modo: v })));
+}
+function kpisDes(r) {
+  const c = r.consolidado;
+  return h('dl', { class: 'rejilla kpis' },
+    kpi(r.gestion ? 'Meta del mes' : 'Meta comercial', RD0(c.meta), r.gestion && c.metaGeneral ? `Meta general oficial: ${RD0(c.metaGeneral)}` : 'Suma de tus territorios'),
+    kpi('Venta bruta', RD0(c.bruta)), kpi('Deducciones', RD0(c.deducciones), r.modo === 'vendedor' ? 'Solo nota de crédito' : 'Genérico, populares, suministro y NC'),
+    kpi('Venta neta', RD0(c.neta), c.variacion == null ? 'Sin mes anterior publicado' : `${c.variacion >= 0 ? '▲' : '▼'} ${pctTxt(c.variacionPct)} vs. ${nombreMesRep(r.anterior)}`, { destacada: true }),
+    kpi('Pendiente por lograr', RD0(c.pendiente), c.pendiente != null && c.pendiente <= 0 ? 'Meta lograda' : 'Meta − venta neta'),
+    kpi('Cumplimiento', pctTxt(c.cumplimiento), c.calificacion ? `Calificación ${c.calificacion}: ${CALIF_TXT[c.calificacion]}` : 'Falta la meta'),
+    ...(r.recetasAprobadas != null ? [kpi('Recetas aprobadas', fmtN.format(r.recetasAprobadas), `Las que cargaste en ${nombreMesRep(r.periodo)}`)] : []));
+}
+function barrasCumplimiento(filas) {
+  const con = filas.filter((f) => f.meta);
+  if (!con.length) return h('p', { class: 'vista-sub' }, 'Configura las metas del mes para ver el cumplimiento.');
+  const tope = 150;
+  return h('div', { class: 'dc-barras', role: 'list' }, con.map((f) => {
+    const p = Math.max(0, Math.min(f.cumplimiento ?? 0, tope));
+    return h('div', { class: 'dc-barra', role: 'listitem' }, h('span', { class: 'dc-bn', title: f.nombre }, h('strong', {}, f.codigo), ` ${f.nombre}`),
+      h('span', { class: 'dc-bt', 'aria-hidden': 'true' }, h('span', { class: `dc-bv ${f.cumplimiento >= 100 ? 'ok' : f.cumplimiento >= 60 ? 'medio' : 'bajo'}`, style: `width:${(p / tope) * 100}%` }), h('span', { class: 'dc-b100', style: `left:${(100 / tope) * 100}%` })),
+      h('span', { class: 'dc-bp' }, pctTxt(f.cumplimiento)));
+  }));
+}
+function evolucion(r) {
+  if (r.evolucion.length < 1) return null;
+  const top = Math.max(...r.evolucion.map((e) => Math.max(e.neta, e.meta ?? 0)), 1) * 1.1;
+  return h('section', { class: 'tarjeta' }, h('h2', {}, 'Evolución mensual'),
+    h('p', { class: 'vista-sub' }, h('span', { class: 'dc-ley neta' }), ' Venta neta ', h('span', { class: 'dc-ley meta' }), ' Meta del mes'),
+    h('div', { class: 'dc-evol', role: 'list' }, r.evolucion.map((e) => h('div', { class: 'dc-ev', role: 'listitem', 'aria-label': `${nombreMesRep(e.periodo)}: venta neta ${RD0(e.neta)}${e.meta ? `, meta ${RD0(e.meta)}` : ''}` },
+      h('span', { class: 'dc-evv' }, `${Math.round(e.neta / 1000).toLocaleString('es-DO')} mil`),
+      h('span', { class: 'dc-evc' }, h('span', { class: `dc-evb${e.periodo === r.periodo ? ' actual' : ''}`, style: `height:${Math.max(0, (e.neta / top) * 100)}%` }), e.meta ? h('span', { class: 'dc-evm', style: `bottom:${(e.meta / top) * 100}%` }) : null),
+      h('span', { class: 'dc-evl' }, new Date(`${e.periodo}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'short', timeZone: 'UTC' }))))));
+}
+const colsDes = (r) => [
+  { t: 'Territorio', v: (f) => [h('span', { class: 'dt-cod' }, f.codigo), ' ', f.nombre] },
+  { t: 'Venta bruta', v: (f) => RD0(f.bruta), num: true }, { t: 'Deducciones', v: (f) => RD0(f.deducciones), num: true },
+  { t: 'Venta neta', v: (f) => h('strong', {}, RD0(f.neta)), num: true }, { t: 'Meta', v: (f) => RD0(f.meta), num: true },
+  { t: 'Pendiente', v: (f) => RD0(f.pendiente), num: true }, { t: 'Cumplimiento', v: (f) => pctTxt(f.cumplimiento), num: true },
+  { t: 'Calificación', v: (f) => chipCalif(f.calificacion), filtro: true, f: (f) => f.calificacion ?? 'Sin meta' },
+  { t: `Vs. ${r.anterior ? nombreMesRep(r.anterior) : 'mes anterior'}`, v: (f) => chipVar(f) },
+];
+function sinPublicar(titulo, sub) { return vista(titulo, sub, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay resultados publicados'), 'Aparecen cuando la administración publica el reporte del mes.')); }
+
+V.desPanel = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const r = await api('GET', `/api/desempeno/resultados?${new URLSearchParams({ ...(q.periodo ? { periodo: q.periodo } : {}), ...(q.modo ? { modo: q.modo } : {}) })}`);
+  if (!r.periodo) return sinPublicar('Dashboard general', 'Ventas por territorio contra su meta.');
+  return vista('Dashboard general', `${nombreMesRep(r.periodo)}, versión ${r.publicado?.version ?? '—'}. Los ${r.territorios.length} territorios; la gerencia y la administración ven el total de todas las zonas.${yo.role === 'supervisor' || yo.role === 'finanzas' ? ' Tu rol solo consulta.' : ''}`,
+    h('div', { class: 'form-fila' }, selPeriodo(r, 'desPanel', { modo: r.modo })), selModo(r, 'desPanel'), kpisDes(r),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Cumplimiento por territorio'), h('p', { class: 'vista-sub' }, 'Venta neta ÷ meta. La línea marca el 100 %.'), barrasCumplimiento(r.territorios)),
+    evolucion(r), h('h2', { style: 'margin-top:1.5rem' }, 'Territorios'),
+    tabla(colsDes(r), r.territorios, ['Sin territorios', ''], { porPagina: 20, buscar: 'Buscar territorio…', exportar: { nombre: `desempeno-${r.periodo}-${r.modo}`, titulo: `Desempeño ${nombreMesRep(r.periodo)} (${r.modoTexto})` } }));
+};
+V.miDesempeno = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const r = await api('GET', `/api/desempeno/resultados${q.periodo ? `?periodo=${q.periodo}` : ''}`);
+  if (!r.territorios.length) return vista('Mi resumen comercial', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
+  if (!r.periodo) return sinPublicar('Mi resumen comercial', `${yo.fullName}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`);
+  const tarjeta = (f) => h('article', { class: 'tarjeta dc-zona' }, h('p', { class: 'dc-zc' }, f.codigo), h('h3', {}, f.nombre),
+    h('dl', { class: 'dc-zd' }, h('dt', {}, 'Venta bruta'), h('dd', {}, RD0(f.bruta)), h('dt', {}, 'Deducciones'), h('dd', {}, RD0(f.deducciones)), h('dt', {}, 'Venta neta'), h('dd', {}, h('strong', {}, RD0(f.neta))), h('dt', {}, 'Meta'), h('dd', {}, RD0(f.meta)), h('dt', {}, 'Pendiente'), h('dd', {}, RD0(f.pendiente))),
+    h('div', { class: 'acciones', style: 'margin:0' }, chipCalif(f.calificacion), h('span', { class: 'chip' }, pctTxt(f.cumplimiento)), chipVar(f)));
+  return vista('Mi resumen comercial', `${yo.fullName}. ${nombreMesRep(r.periodo)}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`,
+    h('div', { class: 'form-fila' }, selPeriodo(r, 'miDesempeno')), selModo(r, 'miDesempeno'), kpisDes(r),
+    ...(r.territorios.length > 1 ? [h('h2', {}, 'Detalle por territorio'), h('div', { class: 'dc-zonas' }, r.territorios.map(tarjeta)), h('section', { class: 'tarjeta' }, h('h2', {}, 'Cumplimiento por territorio'), barrasCumplimiento(r.territorios))] : [h('div', { class: 'dc-zonas' }, r.territorios.map(tarjeta))]),
+    evolucion(r), h('p', {}, h('a', { href: `#desComparador?periodo=${r.periodo}` }, 'Comparar con otro mes →')));
+};
+V.desComparador = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const base = await api('GET', `/api/desempeno/resultados?${new URLSearchParams({ ...(q.periodo ? { periodo: q.periodo } : {}), ...(q.anterior ? { anterior: q.anterior } : {}), ...(q.modo ? { modo: q.modo } : {}) })}`);
+  if (!base.periodo) return sinPublicar('Comparación mensual', null);
+  const opts = base.periodos;
+  const sA = h('select', { id: 'dc-a' }, opts.filter((p) => p < base.periodo).map((p) => h('option', { value: p, selected: p === base.anterior }, nombreMesRep(p))));
+  const sB = h('select', { id: 'dc-b' }, opts.map((p) => h('option', { value: p, selected: p === base.periodo }, nombreMesRep(p))));
+  const ir = () => irA('desComparador', { periodo: sB.value, ...(sA.value ? { anterior: sA.value } : {}), ...(base.gestion ? { modo: base.modo } : {}) });
+  sA.addEventListener('change', ir); sB.addEventListener('change', ir);
+  const c = base.comparacion;
+  const filas = base.territorios;
+  const max = Math.max(1, ...filas.map((f) => Math.abs(f.variacion ?? 0)));
+  return vista('Comparación mensual', `${base.gestion ? 'Todos los territorios' : 'Solo tus territorios'}. Venta neta de un mes contra otro.`,
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dc-a' }, 'Mes anterior'), sA.options.length ? sA : h('p', { class: 'vista-sub' }, 'No hay un mes publicado antes de este.')), h('div', { class: 'field' }, h('label', { for: 'dc-b' }, 'Mes actual'), sB)),
+    base.gestion ? selModo(base, 'desComparador') : null,
+    ...(!c ? [h('div', { class: 'tarjeta vacio' }, h('strong', {}, `${nombreMesRep(base.anterior)} no está publicado`), 'Elige otro mes para comparar.')] : [
+      h('dl', { class: 'rejilla kpis' }, kpi('Aumentaron', `▲ ${c.suben}`, `de ${filas.length} territorios`), kpi('Disminuyeron', `▼ ${c.bajan}`, `de ${filas.length} territorios`), kpi('Sin variación', `= ${c.iguales}`, 'misma venta neta'),
+        kpi('Variación en dinero', RD0(c.variacion), `${RD0(c.anterior)} → ${RD0(c.actual)}`, { destacada: true }), kpi('Crecimiento general', pctTxt(c.variacionPct), c.variacionPct == null ? 'El mes anterior fue cero o negativo' : `sobre ${nombreMesRep(base.anterior)}`)),
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Variación por territorio'), h('p', { class: 'vista-sub' }, 'Azul con ▲: aumentó. Rojo con ▼: disminuyó. Gris: sin variación. N/A: el mes anterior fue cero o negativo.'),
+        h('div', { class: 'dc-diverge', role: 'list' }, filas.map((f) => h('div', { class: 'dc-dv', role: 'listitem' }, h('span', { class: 'dc-bn' }, h('strong', {}, f.codigo), ` ${f.nombre}`),
+          h('span', { class: 'dc-dneg' }, f.variacion < 0 ? h('span', { style: `width:${(Math.abs(f.variacion) / max) * 100}%` }) : null), h('span', { class: 'dc-dpos' }, f.variacion > 0 ? h('span', { style: `width:${(f.variacion / max) * 100}%` }) : null),
+          h('span', { class: `dc-dt ${f.tendencia ?? ''}` }, `${f.variacion > 0 ? '+' : ''}${RD0(f.variacion)}`))))),
+      tabla([{ t: 'Territorio', v: (f) => [h('span', { class: 'dt-cod' }, f.codigo), ' ', f.nombre] }, { t: `Neta ${nombreMesRep(base.anterior)}`, v: (f) => RD0(f.anterior), num: true }, { t: `Neta ${nombreMesRep(base.periodo)}`, v: (f) => RD0(f.neta), num: true },
+        { t: 'Diferencia', v: (f) => RD0(f.variacion), num: true }, { t: 'Variación', v: (f) => pctTxt(f.variacionPct), num: true }, { t: 'Indicador', v: (f) => chipVar(f), filtro: true, f: (f) => (f.tendencia === 'sube' ? 'Aumentó' : f.tendencia === 'baja' ? 'Disminuyó' : 'Sin variación') }],
+      filas, ['Sin territorios', ''], { porPagina: 20, exportar: { nombre: `comparacion-${base.anterior}-${base.periodo}`, titulo: `Comparación ${nombreMesRep(base.anterior)} vs. ${nombreMesRep(base.periodo)}` } })]));
+};
+V.desMetas = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const periodo = q.periodo || (() => { const [y, m] = hoy().slice(0, 7).split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; })();
+  const r = await api('GET', `/api/desempeno/metas?periodo=${periodo}`);
+  const mes = h('input', { type: 'month', id: 'dm-mes', value: periodo }); mes.addEventListener('change', () => mes.value && irA('desMetas', { periodo: mes.value }));
+  const gen = h('input', { id: 'dm-general', inputmode: 'decimal', value: r.general ?? '', disabled: !r.puedeEditar });
+  const inputs = r.items.map((x) => ({ x, base: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Meta base de ${x.codigo}`, value: x.metaBase ?? '', disabled: !r.puedeEditar }), aj: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Reajuste de ${x.codigo}`, value: x.reajuste || '', disabled: !r.puedeEditar }) }));
+  const total = h('strong', {}); const estado = h('span', {});
+  const val = (i) => Number(String(i.value).replace(/,/g, '')) || 0;
+  const recalcular = () => { const s = inputs.reduce((a, i) => a + val(i.base), 0); const g = val(gen); total.textContent = RD(s); const ok = g > 0 && Math.abs(s - g) < 0.01; estado.textContent = ok ? '✓ Cuadra con la meta general.' : g ? `! ${s > g ? 'Sobran' : 'Faltan'} ${RD(Math.abs(s - g))}.` : ''; estado.className = ok ? 'dm-ok' : 'dm-mal'; };
+  [gen, ...inputs.flatMap((i) => [i.base, i.aj])].forEach((i) => i.addEventListener('input', recalcular));
+  const motivo = h('input', { id: 'dm-motivo', autocomplete: 'off', placeholder: 'Ej.: meta oficial de la gerencia', disabled: !r.puedeEditar });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const b = h('button', { class: 'btn', type: 'submit' }, `Guardar metas de ${nombreMesRep(periodo)}`);
+  const form = h('form', { class: 'tarjeta', novalidate: true },
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dm-mes' }, 'Mes'), mes), h('div', { class: 'field' }, h('label', { for: 'dm-general' }, 'Meta general del mes (RD$)'), gen, h('p', { class: 'hint' }, r.generalFuente === 'oficial' ? 'Meta oficial indicada por la gerencia.' : r.objetivosArchivo ? `Los objetivos del archivo suman ${RD(r.objetivosArchivo)}; se usa esta meta.` : ''))),
+    r.puedeEditar && r.items.some((x) => x.propuesta != null) ? h('div', { class: 'acciones' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { const pr = r.items.map((x) => x.propuesta ?? 0); inputs.forEach((i, k) => { i.base.value = pr[k]; }); recalcular(); } }, 'Repartir en proporción a los objetivos del archivo')) : null,
+    h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, ...['Territorio', 'Objetivo del archivo', 'Meta base', 'Reajuste', 'Meta total'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, inputs.map((i) => h('tr', {}, h('td', {}, h('span', { class: 'dt-cod' }, i.x.codigo), ' ', i.x.nombre), h('td', { class: 'num' }, i.x.objetivoArchivo != null ? RD(i.x.objetivoArchivo) : '—'), h('td', {}, i.base), h('td', {}, i.aj), h('td', { class: 'num' }, i.x.meta != null ? RD(i.x.meta) : '—')))))),
+    h('p', { class: 'dm-suma' }, 'Suma de las metas base: ', total, ' ', estado),
+    h('p', { class: 'hint' }, 'La meta es la misma para el vendedor, el visitador y el promotor del territorio. Los reajustes se suman a la meta base y no entran en el cuadre con la meta general.'),
+    r.puedeEditar ? [h('div', { class: 'field' }, h('label', { for: 'dm-motivo' }, 'Motivo del cambio (queda en el historial)'), motivo), err, h('div', { class: 'acciones' }, b)] : h('p', { class: 'vista-sub' }, 'Tu rol solo consulta las metas.'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); err.textContent = '';
+    b.disabled = true;
+    try { await api('POST', '/api/desempeno/metas', { periodo, general: gen.value, motivo: motivo.value, metas: inputs.map((i) => ({ territorioId: i.x.territorioId, metaBase: i.base.value, reajuste: i.aj.value })) }); router(); }
+    catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; b.disabled = false; }
+  });
+  setTimeout(recalcular, 0);
+  return vista('Configuración de metas', 'Meta general del mes y la de cada territorio. Cada cambio queda en el historial con su motivo.', form);
+};
+
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
   const { items } = await api('GET', `/api/recetas?mes=${mes}`);
@@ -6958,12 +7098,14 @@ function menuPara(u) {
     const s = [];
     if (u.position === 'Promotora') {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
-      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['misTerritorios', 'Mis territorios'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
+      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
+      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
-      s.push(['Mi zona', [['misTerritorios', 'Mis territorios'], ['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
+      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
+      s.push(['Mi zona', [['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
     return s;
@@ -6972,7 +7114,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Desempeño comercial', [['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
+    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],
