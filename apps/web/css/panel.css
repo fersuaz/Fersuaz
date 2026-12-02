@@ -1739,3 +1739,47 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .dr-val.aviso { background: #FBEDE8; color: #8E2F1C; }
 .dr-val.mal { background: var(--alerta, #C0462C); color: #fff; }
 .dr-ico { font-weight: 700; min-width: 1rem; }
+
+/* ---------- Desempeño comercial: resultados ---------- */
+.dc-modo { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin: .25rem 0 1rem; font-weight: 600; color: var(--marino); }
+.dc-calif.dc-A, .dc-calif.dc-B { background: var(--marino); color: #fff; }
+.dc-calif.dc-C { background: #D6E6F2; color: var(--marino); }
+.dc-calif.dc-D { background: #F7E1DB; color: #8E2F1C; }
+.dc-calif.dc-I { background: var(--alerta, #C0462C); color: #fff; }
+.dc-var.sube { background: #D6E6F2; color: var(--marino); }
+.dc-var.baja { background: #F7E1DB; color: #8E2F1C; }
+.dc-var.igual { background: #EEF1F4; color: var(--texto-2); }
+.dc-barras { display: grid; gap: .45rem; }
+.dc-barra { display: grid; grid-template-columns: minmax(10rem, 15rem) 1fr 5rem; gap: .7rem; align-items: center; font-size: .9rem; }
+.dc-bn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-bn strong { color: var(--marino); }
+.dc-bt { position: relative; height: 16px; background: var(--panel); border-radius: 4px; }
+.dc-bv { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; }
+.dc-bv.ok { background: var(--marino); } .dc-bv.medio { background: var(--celeste); } .dc-bv.bajo { background: var(--alerta, #C0462C); }
+.dc-b100 { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--tinta); }
+.dc-bp { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dc-evol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .8rem; align-items: end; height: 220px; margin-top: .5rem; }
+.dc-ev { display: grid; grid-template-rows: auto 1fr auto; height: 100%; text-align: center; font-size: .8rem; }
+.dc-evc { position: relative; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--linea); }
+.dc-evb { width: 60%; max-width: 46px; background: var(--celeste); border-radius: 4px 4px 0 0; }
+.dc-evb.actual { background: var(--marino); }
+.dc-evm { position: absolute; left: 8%; right: 8%; border-top: 2px dashed var(--alerta, #C0462C); }
+.dc-evv { font-variant-numeric: tabular-nums; color: var(--tinta); }
+.dc-evl { color: var(--texto-2); padding-top: .2rem; text-transform: capitalize; }
+.dc-ley { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; }
+.dc-ley.neta { background: var(--marino); } .dc-ley.meta { height: 0; border-top: 2px dashed var(--alerta, #C0462C); width: 16px; vertical-align: 3px; }
+.dc-zonas { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.dc-zona h3 { margin: 0 0 .5rem; color: var(--marino); }
+.dc-zc { margin: 0; color: var(--celeste-texto); font-weight: 600; font-size: .85rem; }
+.dc-zd { display: grid; grid-template-columns: 1fr auto; gap: .2rem .8rem; margin: 0 0 .7rem; font-size: .92rem; }
+.dc-zd dt { color: var(--texto-2); } .dc-zd dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dc-diverge { display: grid; gap: .4rem; }
+.dc-dv { display: grid; grid-template-columns: minmax(10rem, 15rem) 1fr 1fr 8rem; align-items: center; font-size: .9rem; }
+.dc-dneg { display: flex; justify-content: flex-end; height: 16px; border-right: 2px solid var(--tinta); }
+.dc-dneg span { background: var(--alerta, #C0462C); border-radius: 4px 0 0 4px; }
+.dc-dpos { display: flex; height: 16px; } .dc-dpos span { background: var(--marino); border-radius: 0 4px 4px 0; }
+.dc-dt { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dc-dt.sube { color: var(--marino); } .dc-dt.baja { color: #8E2F1C; } .dc-dt.igual { color: var(--texto-2); }
+.dm-num { width: 9rem; min-height: 40px; padding: .4rem .6rem; border: 1.5px solid var(--linea); border-radius: 10px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
+.dm-suma { margin: .8rem 0 .3rem; } .dm-ok { color: var(--marino); font-weight: 600; } .dm-mal { color: #8E2F1C; font-weight: 600; }
+@media (max-width: 640px) { .dc-barra, .dc-dv { grid-template-columns: 1fr; } .dc-dneg, .dc-dpos { display: none; } }

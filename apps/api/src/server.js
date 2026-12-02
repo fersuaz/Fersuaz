@@ -25,6 +25,7 @@ import { hoyRD } from './periodos.js';
 import { createInventarioZona } from './inventario-zona.js';
 import { createDesempenoTerritorios } from './desempeno-territorios.js';
 import { createDesempenoReportes, nombrePeriodo } from './desempeno-reportes.js';
+import { createDesempenoResultados } from './desempeno-resultados.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
@@ -198,6 +199,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     const ids = new Set((await data.list('territorioEquipo', { activo: true })).filter((m) => m.desde <= dia && (!m.hasta || m.hasta >= dia)).map((m) => m.representanteId));
     for (const id of ids) avisar(() => n.notificar(id, { tipo: 'desempeno', titulo: 'Resultados de ventas publicados', texto: `Ya están los resultados de ${nombrePeriodo(r.periodo)} de tus territorios.`, enlace: '#misTerritorios' }));
   } });
+  const desRes = createDesempenoResultados({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
   const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -589,6 +591,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/desempeno\/reportes\/([\w-]+)\/publicar$/, async ({ me, p }) => ({ item: await desRep.publicar(me, p[1]) }));
   ruta('POST', /^\/api\/desempeno\/reportes\/([\w-]+)\/descartar$/, async ({ me, p }) => ({ item: await desRep.descartar(me, p[1]) }));
   ruta('GET', /^\/api\/desempeno\/reportes\/([\w-]+)\/original$/, async ({ me, p }) => ({ raw: await desRep.original(me, p[1]) }));
+  // Desempeño Comercial: metas por período y resultados (filtrados en el servidor por el equipo del que pide).
+  ruta('GET', '/api/desempeno/metas', async ({ me, q }) => desRes.verMetas(me, { periodo: q.get('periodo') }));
+  ruta('POST', '/api/desempeno/metas', async ({ me, body }) => desRes.guardarMetas(me, body ?? {}));
+  ruta('GET', '/api/desempeno/resultados', async ({ me, q }) => desRes.resultados(me, { periodo: q.get('periodo') || undefined, anterior: q.get('anterior') || undefined, modo: q.get('modo') || undefined }));
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('POST', '/api/inventario/conteo', async ({ me, body }) => [201, await invZona.contar(me, body ?? {})]);
