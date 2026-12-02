@@ -164,7 +164,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
   const { server, call, t, tioDex, otro } = await setup();
   try {
     const op = { provincia: 'Santiago', municipio: 'Santiago de los Caballeros', centro: 'Hospital Cabral y Báez' };
-    assert.equal((await call('POST', '/api/operativos', op, t.visitador)).status, 403);
+    assert.equal((await call('POST', '/api/operativos', op, t.dep)).status, 403, 'un dependiente no registra operativos');
     const o = (await call('POST', '/api/operativos', op, t.promo)).body.item;
     assert.equal(o.fecha, '2026-11-20');
     const o2 = (await call('POST', '/api/operativos', op, t.promo2)).body.item;
@@ -192,7 +192,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     // el mismo teléfono se reconoce: nombre autocompletado y sin duplicar el contacto
     const bp = (await call('GET', '/api/pacientes?telefono=1 (809) 555 0101', null, t.promo2)).body.paciente;
     assert.equal(bp.nombre, 'Paciente Ejemplo Uno'); assert.equal(bp.recetas, 1); assert.equal(bp.telefono, '809-555-0101');
-    assert.equal((await call('GET', '/api/pacientes?telefono=8095550101', null, t.vendedor)).status, 403);
+    assert.equal((await call('GET', '/api/pacientes?telefono=8095550101', null, t.dep)).status, 403);
 
     // inventario: 25 unidades en la zona
     assert.equal((await call('POST', '/api/catalogo/farmacias', { nombre: 'Farmacia Carol', provincia: 'Santiago', municipio: 'Santiago de los Caballeros' }, t.promo)).status, 403);
@@ -247,6 +247,15 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     assert.deepEqual(rep2.filas.find((x) => x.clave === 'Tio-Dex'), { clave: 'Tio-Dex', recetas: 2, unidades: 19 });
     assert.equal((await call('GET', '/api/reportes/recetas?mes=2026-11&agrupar=especialidad', null, t.gerente)).body.filas[0].clave, 'Neumología');
     assert.equal((await call('GET', '/api/reportes/recetas?mes=2026-11&agrupar=medicamento', null, t.promo)).status, 403);
+    // Visitador, vendedor y PVC también cargan recetas, ligadas a sus propios operativos
+    const ov = (await call('POST', '/api/operativos', { provincia: 'Espaillat', municipio: 'Moca', centro: 'Hospital Ejemplo' }, t.visitador)).body.item;
+    assert.ok(ov.id);
+    assert.equal((await call('POST', '/api/recetas', { operativoId: o.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 2 }], paciente: { telefono: '809-555-0199', nombre: 'Paciente Ejemplo Dos' } }, t.visitador)).status, 422, 'no en el operativo de otra persona');
+    const rv = await call('POST', '/api/recetas', { operativoId: ov.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 2 }], paciente: { telefono: '809-555-0199', nombre: 'Paciente Ejemplo Dos' } }, t.visitador);
+    assert.equal(rv.status, 201, JSON.stringify(rv.body));
+    const mias = (await call('GET', '/api/recetas', null, t.visitador)).body.items;
+    assert.deepEqual([mias.length, mias[0].cargadoPorRol], [1, 'Visitador'], 'cada uno ve solo las suyas');
+    assert.equal((await call('POST', '/api/operativos', op, t.vendedor)).status, 201);
   } finally { server.close(); }
 });
 

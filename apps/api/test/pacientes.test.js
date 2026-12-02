@@ -29,7 +29,8 @@ test('paciente por nombre: sugerencias de su zona con teléfono oculto; elegirlo
     assert.equal((await nueva(tok.p1, 'Espaillat', 'Moca', { telefono: '8095550101', nombre: 'María Ejemplo Pérez' })).status, 201);
     assert.equal((await nueva(tok.p2, 'La Vega', 'Jarabacoa', { telefono: '8295550202', nombre: 'María Ejemplo Gómez' })).status, 201);
 
-    assert.equal((await call('GET', '/api/pacientes?nombre=mar', null, tok.ven)).status, 403);
+    // El vendedor también carga recetas, pero solo ve pacientes de su zona o registrados por él: aquí, ninguno
+    assert.deepEqual((await call('GET', '/api/pacientes?nombre=maria eje', null, tok.ven)).body.pacientes, []);
     const s1 = (await call('GET', '/api/pacientes?nombre=maria eje', null, tok.p1)).body.pacientes;
     assert.deepEqual(s1.map((x) => [x.nombre, x.telefono, x.recetas]), [['María Ejemplo Pérez', '···-···-0101', 1]], 'solo los de su zona y con teléfono oculto');
     assert.equal((await call('GET', '/api/pacientes?nombre=ma', null, tok.p1)).body.pacientes.length, 0, 'desde 3 letras');
