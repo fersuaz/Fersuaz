@@ -23,6 +23,7 @@ import { createVehiculos, createVehiculosAgregados } from './vehiculos.js';
 import { createVentas } from './ventas.js';
 import { hoyRD } from './periodos.js';
 import { createInventarioZona } from './inventario-zona.js';
+import { createDesempenoTerritorios } from './desempeno-territorios.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
@@ -189,6 +190,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m),
     correoMedico: async (medico, m) => { const email = await banco.correoMedico(medico.id); return email ? n.correoA(email, medico.nombre, m) : { enviado: false }; } });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  const desTerr = createDesempenoTerritorios({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
@@ -566,6 +568,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/pacientes', async ({ me, q }) => (q.get('nombre') != null ? c.promotoras.buscarPacientesPorNombre(me, q.get('nombre')) : c.promotoras.buscarPaciente(me, q.get('telefono'))));
   ruta('POST', '/api/recetas', async ({ me, body }) => [201, await c.promotoras.crearReceta(me, body)], { limite: MAX_BODY_ADJUNTO });
   ruta('POST', '/api/inventario', async ({ me, body }) => [201, { item: await c.promotoras.registrarInventario(me, body) }]);
+  // Desempeño Comercial: territorios del reporte de ventas y su equipo. El servidor filtra por el equipo del que pide.
+  ruta('GET', '/api/desempeno/territorios', async ({ me }) => desTerr.listar(me));
+  ruta('POST', '/api/desempeno/territorios/iniciar', async ({ me }) => desTerr.iniciar(me));
+  ruta('GET', /^\/api\/desempeno\/territorios\/([\w-]+)$/, async ({ me, p }) => ({ item: await desTerr.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await desTerr.cambiar(me, p[1], body ?? {}) }));
+  ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo$/, async ({ me, p, body }) => [201, { item: await desTerr.agregar(me, p[1], body ?? {}) }]);
+  ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo\/([\w-]+)\/quitar$/, async ({ me, p, body }) => ({ item: await desTerr.quitar(me, p[1], p[2], body ?? {}) }));
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('POST', '/api/inventario/conteo', async ({ me, body }) => [201, await invZona.contar(me, body ?? {})]);
