@@ -157,3 +157,14 @@
 .btn-paso:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 #submit[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .paso { animation: none; } .pasos-riel span { transition: none; } }
+
+/* Registro del médico: tipo de aporte */
+.aporte-tipo { border: 0; padding: 0; margin: 0 0 1.25rem; display: grid; gap: .6rem; }
+.aporte-tipo legend { font: 600 1rem var(--sans, 'Figtree', sans-serif); color: var(--marino, #003463); margin-bottom: .35rem; }
+.aporte-op { display: flex; gap: .7rem; align-items: flex-start; padding: .85rem 1rem; border: 1.5px solid #C7D6E3; border-radius: 14px; background: #fff; cursor: pointer; }
+.aporte-op:hover { border-color: #3085AC; }
+.aporte-op:has(input:checked) { border-color: #003463; background: #E9F0F6; }
+.aporte-op:has(input:focus-visible) { outline: 3px solid #246C8E; outline-offset: 2px; }
+.aporte-op input { margin-top: .2rem; width: 1.1rem; height: 1.1rem; accent-color: #003463; flex: none; }
+.aporte-op strong { display: block; color: #003463; }
+.aporte-op small { display: block; color: #52677A; font-size: .88rem; }

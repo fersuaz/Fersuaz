@@ -6,7 +6,7 @@ import { activarTelefono, activarCorreo, correoValido } from './campos.js';
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'fullName', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'lugares', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'fullName', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -162,6 +162,7 @@ function localValidate(d) {
   if (d.role === 'dependiente' && noEsta.checked && d.pharmacy.trim().length < 2) e.pharmacy = 'Escribe el nombre de la farmacia donde trabajas.';
   if (d.role === 'medico' && !d.especialidad) e.especialidad = 'Elige tu especialidad.';
   if (d.role === 'medico' && !d.lugares.length) e.lugares = 'Elige al menos una clínica u hospital donde trabajas.';
+  if (d.role === 'medico' && !d.aporteTipo) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
   if (d.password.length < 10) e.password = 'La contraseña necesita al menos 10 caracteres.';
   else if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(d.password) || !/\d/.test(d.password)) e.password = 'La contraseña debe combinar letras y números.';
   if (!d.acceptsPrivacy) e.acceptsPrivacy = 'Debes aceptar la política de privacidad para continuar.';
@@ -188,7 +189,7 @@ function leerDatos() {
     province: sp.value, municipio: sm.value, farmaciaId: noEsta.checked ? '' : (elegida ?? ''), password: fd.get('password') ?? '', acceptsPrivacy: form.acceptsPrivacy.checked,
   };
   if (data.role !== 'dependiente') { delete data.farmaciaId; delete data.municipio; data.province = ''; }
-  if (data.role === 'medico') { data.especialidad = mEsp.value; data.lugares = [...lugares.values()].map((l) => (l.establecimientoId ? { establecimientoId: l.establecimientoId } : l)); }
+  if (data.role === 'medico') { data.aporteTipo = fd.get('aporteTipo') ?? ''; data.especialidad = mEsp.value; data.lugares = [...lugares.values()].map((l) => (l.establecimientoId ? { establecimientoId: l.establecimientoId } : l)); }
   return data;
 }
 
@@ -232,7 +233,7 @@ form.addEventListener('submit', async (ev) => {
 const PASOS = [
   { id: 'funcion', titulo: 'Tu función', campos: ['role'] },
   { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'email', 'phone', 'position'] },
-  { id: 'lugar', titulo: 'Dónde trabajas', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy', 'especialidad', 'lugares'], solo: ['dependiente', 'medico'] },
+  { id: 'lugar', titulo: 'Dónde trabajas', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy', 'especialidad', 'lugares', 'aporteTipo'], solo: ['dependiente', 'medico'] },
   { id: 'acceso', titulo: 'Tu acceso', campos: ['password', 'acceptsPrivacy'] },
 ];
 let pasoActual = 0; let pasoMax = 0;

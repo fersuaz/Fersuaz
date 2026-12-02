@@ -26,13 +26,16 @@ test('médico: se registra con varios lugares, la gerencia lo aprueba y sus rece
 
     const base = { fullName: 'Ana Ejemplo', email: 'ana@x.do', phone: '8095550000', password: 'clave123456', role: 'medico', acceptsPrivacy: true, acceptsTerms: true };
     const mal = await call('POST', '/api/auth/register', base);
-    assert.equal(mal.status, 422); assert.ok(mal.body.fields.especialidad && mal.body.fields.lugares);
-    const reg = await call('POST', '/api/auth/register', { ...base, especialidad: 'Medicina general', lugares: [{ establecimientoId: hosp.id }, { nombre: 'Clínica Nueva Ejemplo', tipo: 'clinica', provincia: 'Santiago', municipio: 'Tamboril' }] });
+    assert.equal(mal.status, 422); assert.ok(mal.body.fields.especialidad && mal.body.fields.lugares && mal.body.fields.aporteTipo, 'el tipo de aporte es obligatorio');
+    const reg = await call('POST', '/api/auth/register', { ...base, aporteTipo: 'mensual', especialidad: 'Medicina general', lugares: [{ establecimientoId: hosp.id }, { nombre: 'Clínica Nueva Ejemplo', tipo: 'clinica', provincia: 'Santiago', municipio: 'Tamboril' }] });
     assert.equal(reg.status, 201, JSON.stringify(reg.body)); assert.equal(reg.body.user.status, 'pendiente_aprobacion');
     const nueva = (await data.list('establecimientos')).find((x) => x.nombre === 'Clínica Nueva Ejemplo');
     assert.equal(nueva.estado, 'pendiente', 'el lugar nuevo queda para revisar');
 
+    const pend = (await call('GET', '/api/auth/pending', null, tg)).body.pending.find((u) => u.id === reg.body.user.id);
+    assert.deepEqual([pend.medico.aporteSolicitado, pend.medico.especialidad, pend.medico.lugares.length], ['mensual', 'Medicina general', 2]);
     assert.equal((await call('POST', `/api/auth/requests/${reg.body.user.id}/aprobar`, {}, tg)).status, 200);
+    assert.equal((await data.list('medicos')).find((m) => m.usuarioId === reg.body.user.id).aporteConfirmado, 'mensual', 'sin cambios: se confirma lo que eligió');
     const tm = (await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'clave123456' })).body.token;
     const perfil = (await call('GET', '/api/medico/perfil', null, tm)).body.item;
     assert.deepEqual([perfil.nombre, perfil.especialidad, perfil.estado, perfil.lugares.length], ['Ana Ejemplo', 'Medicina general', 'validado', 2]);
@@ -62,5 +65,31 @@ test('médico: se registra con varios lugares, la gerencia lo aprueba y sus rece
     const comp = await call('POST', `/api/recetas/${sola.body.receta.id}/completar`, { items: [{ medicamentoId: med.id, unidades: 2 }] }, tg);
     assert.equal(comp.status, 200, JSON.stringify(comp.body)); assert.equal(comp.body.item.items[0].cajas, 2);
     assert.equal((await call('POST', `/api/recetas/${sola.body.receta.id}/aprobar`, {}, tg)).status, 200);
+  } finally { server.close(); }
+});
+
+test('médico: al aprobar, la gerencia puede cambiar el nombre, la especialidad y el tipo de aporte', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    await store.createUser({ fullName: 'Ger Ejemplo', email: 'g@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'gerencia' });
+    const tg = (await call('POST', '/api/auth/login', { email: 'g@x.do', password: 'clave123456' })).body.token;
+    const hosp = await data.insert('establecimientos', { nombre: 'Hospital Ejemplo', tipo: 'hospital', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'manual' });
+    const base = { fullName: 'Rosa Ejemplo', email: 'rosa@x.do', phone: '8095550001', password: 'clave123456', role: 'medico', acceptsPrivacy: true, acceptsTerms: true, especialidad: 'Medicina general', lugares: [{ establecimientoId: hosp.id }] };
+    assert.equal((await call('POST', '/api/auth/register', { ...base, aporteTipo: 'semanal' })).body.fields.aporteTipo !== undefined, true, 'solo anual, mensual o rango');
+    const reg = await call('POST', '/api/auth/register', { ...base, aporteTipo: 'anual' });
+    assert.equal(reg.status, 201);
+    const id = reg.body.user.id;
+    assert.equal((await call('POST', `/api/auth/requests/${id}/aprobar`, { aporteTipo: 'otro' }, tg)).status, 422);
+    assert.equal((await store.findUserById(id)).status, 'pendiente_aprobacion', 'un dato mal no aprueba la cuenta');
+    assert.equal((await call('POST', `/api/auth/requests/${id}/aprobar`, { aporteTipo: 'rango', especialidad: 'Pediatría', nombre: 'Rosa María Ejemplo' }, tg)).status, 200);
+    const m = (await data.list('medicos')).find((x) => x.usuarioId === id);
+    assert.deepEqual([m.aporteSolicitado, m.aporteConfirmado, m.especialidad, m.nombre, m.estado], ['anual', 'rango', 'Pediatría', 'Rosa María Ejemplo', 'validado']);
+    assert.equal((await store.findUserById(id)).fullName, 'Rosa María Ejemplo');
+    await new Promise((r) => setTimeout(r, 50));
+    const avisos = (await call('GET', '/api/notificaciones', null, tg)).body.items ?? [];
+    assert.ok(avisos.some((a) => a.titulo === 'Completa el aporte del médico' && a.enlace === `#aportes?tipo=rango&agregar=${m.id}`), JSON.stringify(avisos.map((a) => a.titulo)));
   } finally { server.close(); }
 });

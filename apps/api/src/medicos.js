@@ -15,6 +15,7 @@ export const ESPECIALIDADES = Object.freeze([
   'Urología', 'Nefrología', 'Ortopedia y traumatología', 'Reumatología', 'Alergología e inmunología', 'Infectología',
   'Geriatría', 'Cirugía general', 'Oncología', 'Hematología', 'Odontología', 'Fisiatría',
 ]);
+export const TIPOS_APORTE = Object.freeze(['anual', 'mensual', 'rango']);
 /** Palabra en el nombre de Google o del documento → especialidad. */
 const PISTAS = [
   [/pediatr/i, 'Pediatría'], [/ginec|obstet/i, 'Ginecología y obstetricia'], [/cardi[oó]/i, 'Cardiología'], [/neum[oó]|pulmon/i, 'Neumología'],
@@ -197,10 +198,12 @@ export function createMedicos({ data, audit, lector, users }) {
       }
     }
     if (!lugares.length && !Object.keys(e).some((k) => k.startsWith('lugares.'))) e.lugares = 'Elige al menos un lugar donde trabajas.';
-    return Object.keys(e).length ? { errores: e } : { datos: { especialidad, lugares } };
+    const aporte = String(input.aporteTipo ?? '').trim().toLowerCase();
+    if (!TIPOS_APORTE.includes(aporte)) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
+    return Object.keys(e).length ? { errores: e } : { datos: { especialidad, lugares, aporteSolicitado: aporte } };
   }
   /** Al registrarse: crea los lugares nuevos (pendientes) y su ficha de médico ligada a la cuenta, o la liga a una que ya existía. */
-  async function crearDesdeRegistro(user, { especialidad, lugares }) {
+  async function crearDesdeRegistro(user, { especialidad, lugares, aporteSolicitado = null }) {
     const finales = [];
     for (const l of lugares) {
       if (!l.nuevo) { finales.push(l); continue; }
@@ -210,14 +213,31 @@ export function createMedicos({ data, audit, lector, users }) {
     const clave = sinTilde(limpiarNombre(user.fullName).nombre);
     const munis = new Set(finales.map((l) => l.municipio));
     const existente = (await data.list('medicos')).find((m) => !m.usuarioId && m.estado !== 'inactivo' && sinTilde(limpiarNombre(m.nombre).nombre) === clave && munis.has(m.municipio));
-    const base = { especialidad, lugares: finales, usuarioId: user.id, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
+    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
     const m = existente ? await data.update('medicos', existente.id, base) : await data.insert('medicos', { nombre: limpiarNombre(user.fullName).nombre, ...base, estado: 'pendiente', fuente: 'registro', creadoPor: user.id });
-    await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length } });
+    await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length, aporteSolicitado } });
     return m;
   }
-  async function alDecidirCuenta(user, aprobado) {
+  /** Lo que la gerencia revisa al aprobar a un médico: nombre, especialidad y tipo de aporte. Se valida antes de decidir. */
+  function validarDecision(input = {}) {
+    const e = {}; const out = {};
+    if (input.nombre != null && input.nombre !== '') { const n = normalizeName(input.nombre); if (n.length < 5 || n.length > 120) e.nombre = 'Escribe el nombre completo del médico.'; else out.nombre = n; }
+    if (input.especialidad != null && input.especialidad !== '') {
+      const x = ESPECIALIDADES.find((y) => y.toLowerCase() === String(input.especialidad).trim().toLowerCase());
+      if (!x || x === POR_CONFIRMAR) e.especialidad = 'Elige la especialidad.'; else out.especialidad = x;
+    }
+    if (input.aporteTipo != null && input.aporteTipo !== '') { const t = String(input.aporteTipo).toLowerCase(); if (!TIPOS_APORTE.includes(t)) e.aporteTipo = 'Elige anual, mensual o por rango.'; else out.aporteConfirmado = t; }
+    return Object.keys(e).length ? { errores: e } : { datos: out };
+  }
+  async function alDecidirCuenta(user, aprobado, cambios = {}) {
     const m = (await data.list('medicos')).find((x) => x.usuarioId === user.id);
-    if (m && aprobado && m.estado === 'pendiente') await data.update('medicos', m.id, { estado: 'validado' });
+    if (!m || !aprobado) return m ?? null;
+    const patch = { ...(m.estado === 'pendiente' ? { estado: 'validado' } : {}), aporteConfirmado: cambios.aporteConfirmado ?? m.aporteSolicitado ?? null };
+    if (cambios.especialidad) patch.especialidad = cambios.especialidad;
+    if (cambios.nombre) patch.nombre = limpiarNombre(cambios.nombre).nombre;
+    const out = await data.update('medicos', m.id, patch);
+    await audit({ actorId: cambios.actorId ?? null, action: 'medico_aporte_confirmado', entity: 'medico', entityId: m.id, before: { especialidad: m.especialidad, aporteSolicitado: m.aporteSolicitado ?? null }, after: { especialidad: out.especialidad, aporteConfirmado: out.aporteConfirmado } });
+    return out;
   }
   /** Ficha del médico de una cuenta. */
   async function deCuenta(userId) { return (await data.list('medicos')).find((x) => x.usuarioId === userId) ?? null; }
@@ -349,5 +369,5 @@ export function createMedicos({ data, audit, lector, users }) {
   }
 
   return { registrar, editar, listar, leerDocumento, confirmarDocumento, especialidades: () => ESPECIALIDADES, iaActiva: () => Boolean(lector?.activo),
-    lugaresParaRegistro, validarRegistro, crearDesdeRegistro, alDecidirCuenta, deCuenta, actualizarMiPerfil };
+    lugaresParaRegistro, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, actualizarMiPerfil };
 }

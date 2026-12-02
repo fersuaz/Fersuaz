@@ -78,7 +78,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   };
   // El servicio de médicos se crea más abajo; el registro lo usa al llamar (después de crearse).
   const auth = createAuthService(store, { preregistro: { buscar: t.buscarPreregistro, confirmar: t.confirmarPreregistro }, farmaciaPara: farmaciaActiva, farmaciaNueva,
-    registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok) => medicos.alDecidirCuenta(u, ok) } });
+    registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok, c) => medicos.alDecidirCuenta(u, ok, c) } });
   const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now });
   const hoteles = createHoteles({ data, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
   const fotosL = createFotosLugares({ data, lugares, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
@@ -259,7 +259,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (body?.foto && user.role === 'representante') await planRuta.fotoRegistro(user.id, body.foto);
     const roles = ['administrador', 'gerencia', 'supervisor'].filter((r) => canApprove(r, user.role));
     if (user.status !== 'activo') {
-      avisar(() => n.notificarRoles(roles, { tipo: 'solicitud', titulo: 'Nueva solicitud de cuenta', texto: `${user.fullName} pidió acceso como ${user.role}${user.position ? ` (${user.position})` : ''}.`, enlace: '#solicitudes' }));
+      avisar(() => n.notificarRoles(roles, { tipo: 'solicitud', titulo: user.role === 'medico' ? 'Nuevo médico por confirmar' : 'Nueva solicitud de cuenta', texto: `${user.fullName} pidió acceso como ${user.role}${user.position ? ` (${user.position})` : ''}${user.role === 'medico' && body?.aporteTipo ? `. Eligió el aporte ${({ anual: 'anual', mensual: 'mensual', rango: 'por rango' })[String(body.aporteTipo).toLowerCase()] ?? ''}` : ''}.`, enlace: '#solicitudes' }));
     } else if (user.role === 'dependiente') {
       avisar(() => n.notificarRoles(roles, { tipo: 'solicitud', titulo: 'Nueva dependiente', texto: `${user.fullName} se registró en ${user.pharmacy}${user.province ? `, ${user.province}` : ''}.`, enlace: '#solicitudes?sec=dependientes' }));
     }
@@ -384,11 +384,29 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/inicio', async ({ me, q }) => inicio.resumen(me, q.get('mes')));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/farmacia$/, async ({ me, p, body }) => ({ item: await inicio.ligarFarmacia(me, p[1], body?.farmaciaId, (e) => store.addAudit(e)) }));
-  ruta('GET', '/api/auth/pending', async ({ me }) => ({
-    pending: (await store.listUsersByStatus('pendiente_aprobacion')).map(publico).filter((u) => u.id !== me.id),
-  }));
-  ruta('POST', /^\/api\/auth\/requests\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p }) => {
-    const user = await auth.decide(me, p[1], p[2] === 'aprobar');
+  ruta('GET', '/api/auth/pending', async ({ me }) => {
+    const pend = (await store.listUsersByStatus('pendiente_aprobacion')).map(publico).filter((u) => u.id !== me.id);
+    // Médicos: su ficha (especialidad, lugares y el tipo de aporte que eligió) para revisarla antes de aprobar.
+    const fichas = pend.some((u) => u.role === 'medico') ? new Map((await data.list('medicos')).filter((m) => m.usuarioId).map((m) => [m.usuarioId, m])) : new Map();
+    return { pending: pend.map((u) => { const m = fichas.get(u.id); return m ? { ...u, medico: { id: m.id, especialidad: m.especialidad, lugares: (m.lugares ?? []).map((l) => ({ nombre: l.nombre, municipio: l.municipio, provincia: l.provincia })), aporteSolicitado: m.aporteSolicitado ?? null } } : u; }),
+      especialidades: fichas.size ? medicos.especialidades().filter((x) => x !== 'Por confirmar') : undefined };
+  });
+  ruta('POST', /^\/api\/auth\/requests\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => {
+    const aprobar = p[2] === 'aprobar';
+    let cambios = {};
+    if (aprobar && body && (body.aporteTipo || body.especialidad || body.nombre)) {
+      const r = medicos.validarDecision(body);
+      if (r.errores) throw new AuthError(422, 'Revisa los campos marcados.', r.errores);
+      cambios = r.datos;
+    }
+    const user = await auth.decide(me, p[1], aprobar, cambios);
+    if (aprobar && cambios.nombre && user.role === 'medico' && cambios.nombre !== user.fullName) await store.updateUser(user.id, { fullName: cambios.nombre });
+    if (aprobar && user.role === 'medico') {
+      const ficha = await medicos.deCuenta(user.id);
+      const tipo = ficha?.aporteConfirmado;
+      const NOM = { anual: 'anual', mensual: 'mensual', rango: 'por rango' };
+      if (tipo) avisar(() => n.notificarRoles(['administrador', 'gerencia'], { tipo: 'aporte', titulo: 'Completa el aporte del médico', texto: `${cambios.nombre ?? user.fullName}: aporte ${NOM[tipo]} confirmado. Falta poner fechas${tipo === 'mensual' ? ', monto' : ''}${tipo === 'rango' ? '' : ' y medicamentos'}.`, enlace: `#aportes?tipo=${tipo}&agregar=${ficha.id}` }));
+    }
     avisar(() => n.notificar(user.id, user.status === 'activo'
       ? { tipo: 'cuenta', titulo: 'Tu cuenta fue aprobada', texto: 'Ya puedes iniciar sesión en FERSUAZ.NET con tu correo y contraseña.' }
       : { tipo: 'cuenta', titulo: 'Tu solicitud no fue aprobada', texto: 'Si crees que es un error, comunícate con tu supervisor o la gerencia.' }));
