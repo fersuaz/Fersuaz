@@ -1685,3 +1685,12 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .pr-hero-rige { margin: .15rem 0 0; font-size: .9rem; color: var(--celeste-texto); font-weight: 500; }
 .pr-rep-rige { margin: 0; font-size: .85rem; color: var(--celeste-texto); }
 .pr-costo .pr-costo-det { color: var(--texto-2); }
+
+/* Filtros de las tablas de reporte */
+.tabla-filtro { min-height: 48px; padding: 0 2.2rem 0 .9rem; border: 1.5px solid var(--linea); border-radius: 12px; font: inherit; color: var(--tinta); background: #fff; max-width: 15rem; }
+.tabla-filtro:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; border-color: var(--celeste); }
+.tabla-limpiar { min-height: 44px; }
+.tabla-barra .tabla-estado { flex-basis: 100%; margin: 0; }
+@media (max-width: 640px) { .tabla-filtro-campo, .tabla-filtro { flex: 1 1 100%; max-width: none; width: 100%; } }
+.fa-desde { display: inline-flex; align-items: center; gap: .5rem; }
+.fa-desde input { padding: 0 .8rem; }
