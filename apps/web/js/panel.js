@@ -232,7 +232,14 @@ function barraExportar(cols, filasVisibles, { nombre, titulo }) {
     h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f] = datos(); descargarXlsx(archivo, titulo, e, f); aviso(`Exportado a Excel: ${fmtN.format(f.length)} registro(s).`); } }, 'Exportar a Excel'),
     h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f] = datos(); imprimirPdf(titulo, e, f); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Exportar a PDF'));
 }
-function tabla(cols, filas, vacio, { porPagina = 25, exportar = null } = {}) {
+// Columnas que se filtran solas por su título (con 2 a 30 valores distintos). `filtro: false` lo apaga; `filtro: true` lo fuerza;
+// `f(fila)` da el valor del filtro cuando la celda trae más que texto.
+const COL_FILTRO = /^(estado|provincia|municipio|posici[oó]n|rol|tipo|zona|especialidad|medicamento|banco|m[eé]todo|origen|fuente|categor[ií]a|nivel|forma|modalidad|aporte|cargado por|representante|promotora|dependiente|farmacia|m[eé]dico)$/i;
+/**
+ * Tabla de reporte: con más de `porPagina` filas (10 por defecto) o con filtros, muestra buscador, filtros por columna,
+ * paginación y el conteo; la exportación usa lo filtrado.
+ */
+function tabla(cols, filas, vacio, { porPagina = 10, exportar = null, buscar = null } = {}) {
   if (!filas.length) return h('div', { class: 'tarjeta vacio' }, h('strong', {}, vacio[0]), vacio[1]);
   // Una celda solo con botones o enlaces de acción se muestra como grupo alineado y espaciado.
   const esAccion = (x) => x instanceof Element && /\b(btn|btn-sec|btn-enlace)\b/.test(x.className);
@@ -242,7 +249,16 @@ function tabla(cols, filas, vacio, { porPagina = 25, exportar = null } = {}) {
   };
   const fila = (f) => h('tr', {}, cols.map((c) => { const v = c.v(f); const cel = celda(v); return h('td', { 'data-label': c.etiqueta ?? (typeof c.t === 'string' ? c.t : ''), class: [c.num ? 'num' : null, c.clase ?? null, cel.classList.contains('acciones-celda') ? 'td-acciones' : null].filter(Boolean).join(' ') || null }, cel); }));
   const cabeza = h('thead', {}, h('tr', {}, cols.map((c) => h('th', { scope: 'col', class: c.num ? 'num' : null }, c.t))));
-  if (filas.length <= porPagina) {
+  // Filtros por columna: valores distintos (2 a 30) y cortos.
+  const filtros = filas.length < 4 ? [] : cols.map((c, k) => {
+    if (c.filtro === false || c.num || !(c.filtro === true || (typeof c.t === 'string' && COL_FILTRO.test(c.t.trim())))) return null;
+    const val = (f) => String(c.f ? c.f(f) ?? '' : textoCelda(c.v(f))).replace(/\s+/g, ' ').trim();
+    const vals = filas.map(val);
+    const distintos = [...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+    if (distintos.length < 2 || distintos.length > 30 || distintos.some((x) => x.length > 60)) return null;
+    return { k, t: c.t, vals, distintos };
+  }).filter(Boolean);
+  if (filas.length <= porPagina && !filtros.length) {
     const t = h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' }, cabeza, h('tbody', {}, filas.map(fila))));
     return exportar ? h('div', { class: 'tabla-larga' }, h('div', { class: 'tabla-barra' }, h('span', { class: 'tabla-estado' }, `${fmtN.format(filas.length)} registro(s)`), barraExportar(cols, () => filas, exportar)), t) : t;
   }
@@ -250,15 +266,23 @@ function tabla(cols, filas, vacio, { porPagina = 25, exportar = null } = {}) {
   const cuerpo = h('tbody');
   const estadoTxt = h('p', { class: 'tabla-estado', 'aria-live': 'polite' });
   const pager = h('nav', { class: 'paginas', 'aria-label': 'Páginas de la tabla' });
-  const id = `buscar-${Math.random().toString(36).slice(2, 8)}`;
-  const buscador = h('input', { id, type: 'search', class: 'tabla-buscar', placeholder: 'Buscar por nombre, dirección, municipio…', autocomplete: 'off', enterkeyhint: 'search' });
+  const uid = Math.random().toString(36).slice(2, 8);
+  const nombresTexto = cols.filter((c) => !c.num && typeof c.t === 'string' && c.t.trim()).map((c) => c.t.toLowerCase()).slice(0, 3);
+  const buscador = h('input', { id: `buscar-${uid}`, type: 'search', class: 'tabla-buscar', placeholder: buscar ?? (nombresTexto.length ? `Buscar por ${nombresTexto.join(', ')}…` : 'Buscar…'), autocomplete: 'off', enterkeyhint: 'search' });
+  const selects = filtros.map((fl, n) => {
+    const id = `filtro-${uid}-${n}`;
+    const sel = h('select', { id, class: 'tabla-filtro' }, h('option', { value: '' }, `${fl.t}: cualquiera`), ...fl.distintos.map((x) => h('option', { value: x }, x)));
+    sel.addEventListener('change', aplicar);
+    return { fl, sel, el: h('span', { class: 'tabla-filtro-campo' }, h('label', { for: id, class: 'sr-only' }, `Filtrar por ${String(fl.t).toLowerCase()}`), sel) };
+  });
+  const limpiar = h('button', { type: 'button', class: 'btn-enlace tabla-limpiar', hidden: true, onclick: () => { buscador.value = ''; selects.forEach((x) => { x.sel.value = ''; }); aplicar(); buscador.focus(); } }, 'Quitar filtros');
   const caja = h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' }, cabeza, cuerpo));
   const boton = (texto, n, extra = {}) => h('button', { type: 'button', class: `pag${n === pagina ? ' actual' : ''}`, disabled: n < 1 || n > total() || undefined, 'aria-current': n === pagina ? 'page' : null, onclick: () => ir(n), ...extra }, texto);
   const total = () => Math.max(1, Math.ceil(lista.length / porPagina));
   function pintar() {
     const ini = (pagina - 1) * porPagina;
     const vis = lista.slice(ini, ini + porPagina);
-    cuerpo.replaceChildren(...(vis.length ? vis.map(fila) : [h('tr', {}, h('td', { colspan: cols.length, class: 'tabla-sin' }, 'Ningún resultado con esa búsqueda.'))]));
+    cuerpo.replaceChildren(...(vis.length ? vis.map(fila) : [h('tr', {}, h('td', { colspan: cols.length, class: 'tabla-sin' }, 'Ningún resultado con esa búsqueda o esos filtros.'))]));
     estadoTxt.textContent = lista.length ? `Mostrando ${fmtN.format(ini + 1)} a ${fmtN.format(ini + vis.length)} de ${fmtN.format(lista.length)}${lista.length !== filas.length ? ` (de ${fmtN.format(filas.length)} en total)` : ''}` : `0 de ${fmtN.format(filas.length)}`;
     const t = total(); const nums = new Set([1, t, pagina - 1, pagina, pagina + 1].filter((n) => n >= 1 && n <= t));
     const ordenados = [...nums].sort((a, b) => a - b); const botones = [];
@@ -267,19 +291,19 @@ function tabla(cols, filas, vacio, { porPagina = 25, exportar = null } = {}) {
     pager.hidden = t <= 1;
   }
   function ir(n) { pagina = Math.min(Math.max(1, n), total()); pintar(); caja.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+  function aplicar() {
+    const q = sinTilde(buscador.value).trim().split(/\s+/).filter(Boolean);
+    if (q.length && !indice) indice = filas.map((f) => textoFila(f, cols));
+    const activos = selects.filter((x) => x.sel.value);
+    lista = filas.filter((_, i) => q.every((w) => indice[i].includes(w)) && activos.every((x) => x.fl.vals[i] === x.sel.value));
+    limpiar.hidden = !q.length && !activos.length;
+    pagina = 1; pintar();
+  }
   let espera;
-  buscador.addEventListener('input', () => {
-    clearTimeout(espera);
-    espera = setTimeout(() => {
-      const q = sinTilde(buscador.value).trim().split(/\s+/).filter(Boolean);
-      if (q.length && !indice) indice = filas.map((f) => textoFila(f, cols));
-      lista = q.length ? filas.filter((_, i) => q.every((w) => indice[i].includes(w))) : filas;
-      pagina = 1; pintar();
-    }, 150);
-  });
+  buscador.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
   pintar();
   return h('div', { class: 'tabla-larga' },
-    h('div', { class: 'tabla-barra' }, h('label', { for: id, class: 'sr-only' }, 'Buscar en la tabla'), buscador, estadoTxt, exportar ? barraExportar(cols, () => lista, exportar) : null), caja, pager);
+    h('div', { class: 'tabla-barra' }, h('label', { for: buscador.id, class: 'sr-only' }, 'Buscar en la tabla'), buscador, ...selects.map((x) => x.el), limpiar, estadoTxt, exportar ? barraExportar(cols, () => lista, exportar) : null), caja, pager);
 }
 const vista = (titulo, sub, ...contenido) => [h('h1', {}, titulo), sub ? h('p', { class: 'vista-sub' }, sub) : null, ...contenido];
 /** Marca bloques como una sección; `vistaS` las muestra con un control segmentado (una a la vez). */
@@ -6066,13 +6090,48 @@ V.finPagos = async () => {
 V.finActividad = async () => {
   const todos = ['administrador', 'gerencia'].includes(yo.role) && param('de') === 'todos';
   const { items } = await api('GET', `/api/finanzas/actividad${todos ? '?todos=1' : ''}`);
-  const porDia = new Map();
-  for (const a of items) { const k = new Date(a.at).toLocaleDateString('es-DO', { timeZone: 'America/Santo_Domingo', weekday: 'long', day: 'numeric', month: 'long' }); if (!porDia.has(k)) porDia.set(k, []); porDia.get(k).push(a); }
+  const diaDe = (a) => new Date(a.at).toLocaleDateString('es-DO', { timeZone: 'America/Santo_Domingo', weekday: 'long', day: 'numeric', month: 'long' });
   const selector = ['administrador', 'gerencia'].includes(yo.role) ? segmentos('De quién', [['mia', 'Mi actividad'], ['todos', 'Todo finanzas']], todos ? 'todos' : 'mia', (id) => irA('finActividad', id === 'todos' ? { de: 'todos' } : {})) : null;
-  return vista(todos ? 'Actividad de finanzas' : 'Mi actividad', 'Cada acción queda registrada con la fecha y la hora: pagos, cuentas de banco registradas o cambiadas y cada vez que se abre una cuenta para pagar. No se puede borrar.',
-    selector,
-    items.length ? h('div', { class: 'fz-dias' }, ...[...porDia].map(([dia, xs]) => h('section', { class: 'tarjeta fz-dia' }, h('h2', {}, dia),
-      h('ol', { class: 'fz-linea' }, ...xs.map((a) => h('li', {}, h('time', { datetime: a.at }, new Date(a.at).toLocaleTimeString('es-DO', { timeZone: 'America/Santo_Domingo', hour: 'numeric', minute: '2-digit' })), h('span', {}, `${todos ? `${a.actor}: ` : ''}${accionFin(a)}${a.sobre ? `: ${a.sobre}` : ''}`), h('small', {}, detalleAccion(a)))))))) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay actividad'), 'Cada pago y cada cambio de cuenta aparecerá aquí.'));
+  const sub = 'Cada acción queda registrada con la fecha y la hora: pagos, cuentas de banco registradas o cambiadas y cada vez que se abre una cuenta para pagar. No se puede borrar.';
+  if (!items.length) return vista(todos ? 'Actividad de finanzas' : 'Mi actividad', sub, selector, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay actividad'), 'Cada pago y cada cambio de cuenta aparecerá aquí.'));
+  // Buscador, filtros (acción, persona, desde) y páginas de 10 acciones, agrupadas por día.
+  const idx = items.map((a) => sinTilde(`${a.actor ?? ''} ${accionFin(a)} ${a.sobre ?? ''} ${detalleAccion(a) ?? ''}`));
+  const uid = Math.random().toString(36).slice(2, 7);
+  const buscador = h('input', { id: `fa-${uid}`, type: 'search', class: 'tabla-buscar', placeholder: 'Buscar por médico, farmacia, monto…', autocomplete: 'off' });
+  const opciones = (t, vals) => [h('option', { value: '' }, `${t}: cualquiera`), ...[...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')).map((x) => h('option', { value: x }, x))];
+  const selAccion = h('select', { id: `fa-${uid}-a`, class: 'tabla-filtro' }, ...opciones('Acción', items.map(accionFin)));
+  const selPersona = todos ? h('select', { id: `fa-${uid}-p`, class: 'tabla-filtro' }, ...opciones('Persona', items.map((a) => a.actor))) : null;
+  const desde = h('input', { id: `fa-${uid}-d`, type: 'date', class: 'tabla-filtro', 'aria-label': 'Desde la fecha' });
+  const estado = h('p', { class: 'tabla-estado', 'aria-live': 'polite' }); const cont = h('div', { class: 'fz-dias' }); const pager = h('nav', { class: 'paginas', 'aria-label': 'Páginas' });
+  let vis = items.map((_, i) => i); let pagina = 1; const POR = 10;
+  const total = () => Math.max(1, Math.ceil(vis.length / POR));
+  const boton = (t, n) => h('button', { type: 'button', class: `pag${n === pagina ? ' actual' : ''}`, disabled: n < 1 || n > total() || undefined, 'aria-current': n === pagina ? 'page' : null, onclick: () => { pagina = n; pintar(); } }, t);
+  function pintar() {
+    const ini = (pagina - 1) * POR; const pag = vis.slice(ini, ini + POR).map((i) => items[i]);
+    const porDia = new Map(); for (const a of pag) { const k = diaDe(a); if (!porDia.has(k)) porDia.set(k, []); porDia.get(k).push(a); }
+    cont.replaceChildren(...(pag.length ? [...porDia].map(([dia, xs]) => h('section', { class: 'tarjeta fz-dia' }, h('h2', {}, dia),
+      h('ol', { class: 'fz-linea' }, ...xs.map((a) => h('li', {}, h('time', { datetime: a.at }, new Date(a.at).toLocaleTimeString('es-DO', { timeZone: 'America/Santo_Domingo', hour: 'numeric', minute: '2-digit' })), h('span', {}, `${todos ? `${a.actor}: ` : ''}${accionFin(a)}${a.sobre ? `: ${a.sobre}` : ''}`), h('small', {}, detalleAccion(a)))))))
+      : [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Ningún resultado'), 'Prueba con otra búsqueda o quita los filtros.')]));
+    estado.textContent = vis.length ? `Mostrando ${fmtN.format(ini + 1)} a ${fmtN.format(ini + pag.length)} de ${fmtN.format(vis.length)} acción(es)` : `0 de ${fmtN.format(items.length)}`;
+    const t = total();
+    pager.replaceChildren(boton('Anterior', pagina - 1), ...Array.from({ length: t }, (_, k) => boton(fmtN.format(k + 1), k + 1)).slice(Math.max(0, pagina - 3), pagina + 2), boton('Siguiente', pagina + 1));
+    pager.hidden = t <= 1;
+  }
+  const fechaRD = (a) => new Date(a.at).toLocaleDateString('en-CA', { timeZone: 'America/Santo_Domingo' });
+  function aplicar() {
+    const q = sinTilde(buscador.value).trim().split(/\s+/).filter(Boolean);
+    vis = items.map((_, i) => i).filter((i) => q.every((w) => idx[i].includes(w)) && (!selAccion.value || accionFin(items[i]) === selAccion.value)
+      && (!selPersona?.value || items[i].actor === selPersona.value) && (!desde.value || fechaRD(items[i]) >= desde.value));
+    pagina = 1; pintar();
+  }
+  let espera; buscador.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
+  [selAccion, selPersona, desde].forEach((x) => x?.addEventListener('change', aplicar));
+  pintar();
+  return vista(todos ? 'Actividad de finanzas' : 'Mi actividad', sub, selector,
+    h('div', { class: 'tabla-barra' }, h('label', { for: buscador.id, class: 'sr-only' }, 'Buscar en la actividad'), buscador,
+      h('label', { for: selAccion.id, class: 'sr-only' }, 'Filtrar por acción'), selAccion, selPersona ? h('label', { for: selPersona.id, class: 'sr-only' }, 'Filtrar por persona') : null, selPersona,
+      h('span', { class: 'tabla-filtro-campo fa-desde' }, h('label', { for: desde.id }, 'Desde'), desde), estado),
+    cont, pager);
 };
 
 V.inicio = async () => {
@@ -6463,6 +6522,49 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
   return [hero, acciones, barra, tabs, cont];
 }
 
+
+/**
+ * Lista de tarjetas con buscador, filtros y páginas de 10. `filtros`: [[título, valor(item), multiple?]]; con multiple el
+ * valor es una lista (p. ej. provincias) y el item pasa si alguno coincide.
+ */
+function listaFiltrable(items, render, { clase = '', buscar = 'Buscar…', texto = (x) => JSON.stringify(x), filtros = [], porPagina = 10 } = {}) {
+  const uid = Math.random().toString(36).slice(2, 8);
+  const idx = items.map((x) => sinTilde(texto(x)));
+  const buscador = h('input', { id: `lf-${uid}`, type: 'search', class: 'tabla-buscar', placeholder: buscar, autocomplete: 'off', enterkeyhint: 'search' });
+  const sels = filtros.map(([t, fn, multiple], n) => {
+    const vals = items.map((x) => { const v = fn(x); return multiple ? (v ?? []) : [v]; });
+    const distintos = [...new Set(vals.flat().filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'es'));
+    if (distintos.length < 2) return null;
+    const sel = h('select', { id: `lf-${uid}-${n}`, class: 'tabla-filtro' }, h('option', { value: '' }, `${t}: cualquiera`), ...distintos.map((x) => h('option', { value: x }, x)));
+    sel.addEventListener('change', aplicar);
+    return { sel, vals, el: h('span', { class: 'tabla-filtro-campo' }, h('label', { for: sel.id, class: 'sr-only' }, `Filtrar por ${t.toLowerCase()}`), sel) };
+  }).filter(Boolean);
+  const lista = h('ul', { class: clase });
+  const estado = h('p', { class: 'tabla-estado', 'aria-live': 'polite' });
+  const pager = h('nav', { class: 'paginas', 'aria-label': 'Páginas' });
+  const limpiar = h('button', { type: 'button', class: 'btn-enlace tabla-limpiar', hidden: true, onclick: () => { buscador.value = ''; sels.forEach((x) => { x.sel.value = ''; }); aplicar(); } }, 'Quitar filtros');
+  let vis = items.map((_, i) => i); let pagina = 1;
+  const total = () => Math.max(1, Math.ceil(vis.length / porPagina));
+  const boton = (t, n) => h('button', { type: 'button', class: `pag${n === pagina ? ' actual' : ''}`, disabled: n < 1 || n > total() || undefined, 'aria-current': n === pagina ? 'page' : null, onclick: () => { pagina = n; pintar(); } }, t);
+  function pintar() {
+    const ini = (pagina - 1) * porPagina; const pag = vis.slice(ini, ini + porPagina);
+    lista.replaceChildren(...(pag.length ? pag.map((i) => render(items[i])) : [h('li', { class: 'tarjeta vacio' }, h('strong', {}, 'Ningún resultado'), 'Prueba con otra búsqueda o quita los filtros.')]));
+    estado.textContent = vis.length ? `Mostrando ${fmtN.format(ini + 1)} a ${fmtN.format(ini + pag.length)} de ${fmtN.format(vis.length)}${vis.length !== items.length ? ` (de ${fmtN.format(items.length)} en total)` : ''}` : `0 de ${fmtN.format(items.length)}`;
+    const t = total();
+    pager.replaceChildren(boton('Anterior', pagina - 1), ...Array.from({ length: t }, (_, k) => boton(fmtN.format(k + 1), k + 1)).slice(Math.max(0, pagina - 3), pagina + 2), boton('Siguiente', pagina + 1));
+    pager.hidden = t <= 1;
+  }
+  function aplicar() {
+    const q = sinTilde(buscador.value).trim().split(/\s+/).filter(Boolean);
+    const act = sels.filter((x) => x.sel.value);
+    vis = items.map((_, i) => i).filter((i) => q.every((w) => idx[i].includes(w)) && act.every((x) => x.vals[i].map(String).includes(x.sel.value)));
+    limpiar.hidden = !q.length && !act.length; pagina = 1; pintar();
+  }
+  let espera; buscador.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
+  pintar();
+  const conBarra = items.length > porPagina || sels.length;
+  return h('div', {}, conBarra ? h('div', { class: 'tabla-barra' }, h('label', { for: buscador.id, class: 'sr-only' }, 'Buscar'), buscador, ...sels.map((x) => x.el), limpiar, estado) : null, lista, pager);
+}
 V.planRuta = async () => {
   const mes = mesDe(); const esAdmin = yo.role === 'administrador';
   const [{ items }, { items: feriados }] = await Promise.all([api('GET', `/api/planes-ruta?mes=${mes}`), api('GET', '/api/planes-ruta/feriados')]);
@@ -6483,7 +6585,9 @@ V.planRuta = async () => {
   const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
     h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' La ruta se importa una vez y se repite cada mes; la puedes cambiar cuando quieras.' : ''}`),
     esAdmin ? h('p', { class: 'hint pr-falta-rep' }, 'Aquí salen los representantes con cuenta activa. ¿Falta alguno? ', h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante')) : null,
-    items.length ? h('ul', { class: 'pr-reps' }, items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
+    items.length ? listaFiltrable(items, tarjeta, { clase: 'pr-reps', buscar: 'Buscar por nombre, zona o provincia…', texto: (x) => [x.nombre, x.zona, x.posicion, ...x.provincias].join(' '),
+      filtros: [['Posición', (x) => x.posicion ?? 'Sin posición'], ['Estado', (x) => (x.plan ? (x.plan.estado === 'aprobado' ? 'Aprobado' : 'Borrador') : 'Sin plan')], ['Provincia', (x) => x.provincias, true]] })
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
   const fila = (x) => ({ ...x, t: x.plan?.totales ?? {} });
   const cols = [{ t: 'Representante', v: (x) => x.nombre }, { t: 'Zona', v: (x) => x.zona ?? '' }, { t: 'Provincias', clase: 'pr-col-prov', v: (x) => x.provincias.join(', ') }, { t: 'Estado', v: (x) => chipPlan(x.plan?.estado) },
     { t: 'Días', num: true, v: (x) => (x.plan ? fmtN.format(x.plan.dias) : '') }, { t: 'Km', num: true, v: (x) => (x.t.km != null ? fmtN.format(Math.round(x.t.km)) : '') },
