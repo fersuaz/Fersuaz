@@ -134,7 +134,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
       recetas = (await data.list('recetas')).filter((r) => r.promotoraId === actor.id && recetaAprobada(r) && String(r.fecha).startsWith(p)).length;
     }
     return { ...base, periodo: p, anterior: ant, anteriorPublicado: Boolean(pubB),
-      publicado: pubA ? { version: pubA.reporte.version, fecha: pubA.reporte.publicadoAt } : null,
+      publicado: pubA ? { version: pubA.reporte.version, fecha: pubA.reporte.publicadoAt, alDia: pubA.reporte.resumen?.fecha?.dia ?? null, cierre: pubA.reporte.resumen?.fecha?.fuente === 'cierre' } : null,
       territorios: filas, consolidado, evolucion, comparacion: pubB ? resumenComparacion(filas) : null, recetasAprobadas: recetas };
   }
 

@@ -1783,3 +1783,6 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .dm-num { width: 9rem; min-height: 40px; padding: .4rem .6rem; border: 1.5px solid var(--linea); border-radius: 10px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
 .dm-suma { margin: .8rem 0 .3rem; } .dm-ok { color: var(--marino); font-weight: 600; } .dm-mal { color: #8E2F1C; font-weight: 600; }
 @media (max-width: 640px) { .dc-barra, .dc-dv { grid-template-columns: 1fr; } .dc-dneg, .dc-dpos { display: none; } }
+.dr-mes { margin: .25rem 0 .75rem; }
+.dr-mes > summary { cursor: pointer; color: var(--celeste-texto); font-weight: 600; padding: .3rem 0; }
+.dr-mes > summary:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 2px; border-radius: 6px; }

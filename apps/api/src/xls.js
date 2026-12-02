@@ -41,6 +41,24 @@ function leerCFB(buf) {
   return (nombre) => { const e = entradas.find((x) => x.tipo === 2 && x.nombre.toLowerCase() === nombre.toLowerCase()); return e ? leer(e) : null; };
 }
 
+/** Fecha en que se generó el archivo (propiedades del documento), si la trae. FILETIME → ISO. */
+export function fechaCreacionXls(buf) {
+  try {
+    const si = leerCFB(buf)('\u0005SummaryInformation');
+    if (!si || si.length < 48) return null;
+    const off = si.readUInt32LE(44);
+    const n = si.readUInt32LE(off + 4);
+    let mejor = null;
+    for (let i = 0; i < n; i++) {
+      const id = si.readUInt32LE(off + 8 + i * 8); const o = off + si.readUInt32LE(off + 12 + i * 8);
+      if (si.readUInt32LE(o) !== 0x40) continue; // VT_FILETIME
+      const ft = si.readBigUInt64LE(o + 4); if (!ft) continue;
+      const ms = Number(ft / 10000n) - 11644473600000;
+      if (id === 0x0c || id === 0x0d) { const d = new Date(ms); if (d.getUTCFullYear() > 2000 && (!mejor || id === 0x0c)) mejor = d.toISOString(); }
+    }
+    return mejor;
+  } catch { return null; }
+}
 /** Número RK de BIFF (entero o doble comprimido). */
 function rk(v) {
   const div100 = v & 1; let n;

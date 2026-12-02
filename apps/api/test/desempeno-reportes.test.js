@@ -7,7 +7,7 @@ import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
 import { leerXls } from '../src/xls.js';
-import { interpretarReporte, validarReporte, tipoArchivo, numero } from '../src/desempeno-reportes.js';
+import { interpretarReporte, validarReporte, tipoArchivo, numero, fechaEnTexto, periodoDeNombre, fechaDelReporte } from '../src/desempeno-reportes.js';
 
 /** Arma un .xls (BIFF8 dentro de un contenedor OLE) con las filas dadas: textos con SST, números con NUMBER. */
 function crearXls(filas, relleno = 5000) {
@@ -58,6 +58,27 @@ test('xls: lee el formato antiguo (contenedor OLE + BIFF8) con textos y números
   assert.deepEqual([numero('1,234.50'), numero('-6,422.00'), numero('70.29%'), numero('I'), numero(5)], [1234.5, -6422, 70.29, null, 5]);
 });
 
+test('fecha del reporte: mes y año del contenido o del nombre; día escrito o cierre del mes', () => {
+  assert.equal(fechaEnTexto('Fecha de corte: 15/11/2026'), '2026-11-15');
+  assert.equal(fechaEnTexto('Ventas al 15 de noviembre del 2026'), '2026-11-15');
+  assert.equal(fechaEnTexto('2026-10-31'), '2026-10-31');
+  assert.equal(fechaEnTexto('31/02/2026'), null, 'fecha imposible');
+  assert.equal(fechaEnTexto('Año: 2026, Mes: Noviembre'), null);
+  assert.equal(periodoDeNombre('Logros_de_Ventas_-_Territorios_-_Cierre_de_Noviembre_2026.xls'), '2026-11');
+  assert.equal(periodoDeNombre('Territorios-Octubre_2026.pdf'), '2026-10');
+  assert.equal(periodoDeNombre('reporte.xls'), null);
+  assert.deepEqual(fechaDelReporte('2026-11', null), { dia: '2026-11-30', fuente: 'cierre' });
+  assert.deepEqual(fechaDelReporte('2028-02', null), { dia: '2028-02-29', fuente: 'cierre' }, 'año bisiesto');
+  assert.deepEqual(fechaDelReporte('2026-11', '2026-11-15'), { dia: '2026-11-15', fuente: 'archivo' });
+  assert.deepEqual(fechaDelReporte('2026-11', '2026-10-15'), { dia: '2026-11-30', fuente: 'cierre' }, 'una fecha de otro mes no cuenta');
+  // Reportes diarios del mes en curso: sin día en el archivo, cuenta el día en que se sube
+  assert.deepEqual(fechaDelReporte('2026-12', null, { hoy: '2026-12-02' }), { dia: '2026-12-02', fuente: 'carga' });
+  assert.deepEqual(fechaDelReporte('2026-12', null, { elegida: '2026-12-01', hoy: '2026-12-02' }), { dia: '2026-12-01', fuente: 'elegida' });
+  assert.deepEqual(fechaDelReporte('2026-12', '2026-12-09', { hoy: '2026-12-02' }), { dia: '2026-12-02', fuente: 'carga' }, 'una fecha futura no cuenta');
+  const r = interpretarReporte([['Año: 2026, Mes: Noviembre'], ['Fecha de corte: 20/11/2026'], ENC, ['T1 - EJEMPLO', 10, 0, 0, 0, 0, 10, 20]].map((celdas, i) => ({ num: i + 1, celdas })));
+  assert.deepEqual([r.periodo, r.fecha], ['2026-11', '2026-11-20']);
+});
+
 test('reporte: valores en orden (aunque falte la calificación), validaciones que bloquean y avisos', () => {
   const r = interpretarReporte(filasEjemplo().map((celdas, i) => ({ num: i + 1, celdas })));
   assert.equal(r.periodo, '2026-11'); assert.equal(r.encabezado, true);
@@ -97,7 +118,15 @@ test('API: cargar, revisar, publicar y versiones; solo la gestión ve los report
     assert.equal((await call('POST', `/api/desempeno/reportes/${malMes.id}/publicar`, null, tok.adm)).status, 409, 'con errores no se publica');
     assert.equal((await call('POST', `/api/desempeno/reportes/${malMes.id}/descartar`, null, tok.adm)).body.item.estado, 'descartado');
 
-    const v1 = (await call('POST', '/api/desempeno/reportes', { periodo: '2026-11', archivo: archivo(xls) }, tok.adm)).body.item;
+    const v1 = (await call('POST', '/api/desempeno/reportes', { archivo: archivo(xls) }, tok.adm)).body.item; // sin elegir el mes: lo lee del archivo
+    assert.equal(v1.periodo, '2026-11'); assert.equal(v1.resumen.periodoFuente, 'archivo'); assert.deepEqual(v1.resumen.fecha, { dia: '2026-11-30', fuente: 'cierre' });
+    const sinMes = crearXls(filasEjemplo().filter((f) => !String(f[0] ?? '').startsWith('Año')));
+    const porNombre = (await call('POST', '/api/desempeno/reportes', { archivo: archivo(sinMes, 'Cierre_de_Diciembre_2026.xls') }, tok.adm)).body.item;
+    assert.deepEqual([porNombre.periodo, porNombre.resumen.periodoFuente, porNombre.resumen.fecha], ['2026-12', 'nombre', { dia: '2026-12-02', fuente: 'carga' }], 'reporte diario: día de la carga');
+    assert.equal((await call('POST', '/api/desempeno/reportes', { archivo: archivo(sinMes, 'Cierre_de_Diciembre_2026.xls'), fecha: '2026-12-25' }, tok.adm)).status, 422, 'una fecha futura no se acepta');
+    assert.equal((await call('POST', '/api/desempeno/reportes', { archivo: archivo(sinMes, 'Cierre_de_Diciembre_2026.xls') }, tok.adm)).status, 409, 'el mismo archivo otra vez');
+    await call('POST', `/api/desempeno/reportes/${porNombre.id}/descartar`, null, tok.adm);
+    assert.equal((await call('POST', '/api/desempeno/reportes', { archivo: archivo(crearXls(filasEjemplo().filter((f) => !String(f[0] ?? '').startsWith('Año'))), 'reporte.xls') }, tok.adm)).status, 422, 'sin mes en el archivo ni en el nombre: hay que elegirlo');
     assert.equal(v1.estado, 'borrador'); assert.equal(v1.version, 1); assert.equal(v1.puedePublicar, true);
     assert.equal(v1.archivoClave, undefined, 'la clave del archivo no sale');
     const l1 = v1.lineas.find((l) => l.codigo === 'T1');
@@ -121,10 +150,18 @@ test('API: cargar, revisar, publicar y versiones; solo la gestión ve los report
     const v2 = (await call('POST', '/api/desempeno/reportes', { periodo: '2026-11', archivo: archivo(crearXls(filas2), 'corregido.xls') }, tok.adm)).body.item;
     assert.equal(v2.resumen.validaciones.errores.length, 0, JSON.stringify(v2.resumen.validaciones));
     await call('POST', `/api/desempeno/reportes/${v2.id}/publicar`, null, tok.adm);
+    // Reporte con fecha anterior al publicado (30 de noviembre): no se puede volver atrás
+    const filas3 = filasEjemplo(); filas3[4][2] = 900; filas3[4][7] = 700; filas3[6][2] = 900; filas3[6][7] = 400;
+    const viejo = (await call('POST', '/api/desempeno/reportes', { archivo: archivo(crearXls(filas3), 'al-15.xls'), fecha: '2026-11-15' }, tok.adm)).body.item;
+    assert.deepEqual(viejo.resumen.fecha, { dia: '2026-11-15', fuente: 'elegida' });
+    const atras = await call('POST', `/api/desempeno/reportes/${viejo.id}/publicar`, null, tok.adm);
+    assert.equal(atras.status, 409); assert.match(atras.body.error, /no se puede volver atrás/);
+    await call('POST', `/api/desempeno/reportes/${viejo.id}/descartar`, null, tok.adm);
+    assert.equal((await call('POST', '/api/desempeno/reportes', { archivo: archivo(crearXls(filas3), 'x.xls'), fecha: '2026-11-31' }, tok.adm)).status, 422, 'fecha fuera del mes');
     const hist = (await call('GET', '/api/desempeno/reportes', null, tok.sup)).body.items;
-    assert.deepEqual(hist.map((r) => [r.periodo, r.version, r.estado]), [['2026-11', 2, 'publicado'], ['2026-11', 1, 'reemplazado'], ['2026-10', 1, 'descartado']]);
+    assert.deepEqual(hist.map((r) => [r.periodo, r.version, r.estado]), [['2026-12', 1, 'descartado'], ['2026-11', 3, 'descartado'], ['2026-11', 2, 'publicado'], ['2026-11', 1, 'reemplazado'], ['2026-10', 1, 'descartado']]);
     assert.equal((await call('POST', `/api/desempeno/reportes/${v1.id}/publicar`, null, tok.adm)).status, 409, 'una versión reemplazada no vuelve a publicarse');
     const aud = await store.listAudit({ actions: ['reporte_ventas_cargado', 'reporte_ventas_publicado', 'reporte_ventas_descartado'] });
-    assert.equal(aud.length, 6);
+    assert.equal(aud.length, 10);
   } finally { server.close(); }
 });
