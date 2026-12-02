@@ -2439,6 +2439,75 @@ async function recetaMedico() {
 }
 const ESTADO_RECETA = { pendiente: 'Pendiente', aprobada: 'Aprobada', rechazada: 'Rechazada' };
 
+/** Inventario de mi zona: stock que bajan los vouchers, lo recetado en la zona y lo que falta por vender, por farmacia.
+ *  El vendedor lo revisa antes de llegar a cada cliente. Lo cuentan la promotora, el visitador, el vendedor y el PVC. */
+V.invZona = async () => {
+  const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
+  const [r, ms] = await Promise.all([api('GET', `/api/inventario/zona?mes=${mes}`), medicamentos()]);
+  const gestion = !['representante'].includes(yo.role);
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  const n = (x) => x == null ? '—' : fmtN.format(x);
+  const fs = r.farmacias;
+  const conAlerta = fs.filter((f) => f.items.some((i) => i.alerta === 'alerta'));
+  const porAct = fs.filter((f) => f.porActualizar);
+  const falta = r.alertas.reduce((s, a) => s + a.falta, 0);
+  const contar = async (f) => {
+    const filas = ms.filter((m) => m.activo !== false).map((m) => {
+      const it = f.items.find((i) => i.medicamentoId === m.id);
+      const inp = h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', class: 'inv-num', 'aria-label': `Unidades de ${m.nombre}` });
+      return { m, inp, el: h('tr', {}, h('td', {}, m.nombre, it?.stock != null ? sub(`Esperado por vouchers: ${n(it.stock)}`) : null), h('td', {}, inp)) };
+    });
+    const err = h('p', { class: 'error', role: 'alert' });
+    const dlg = dialogoPR(`Contar inventario: ${f.nombre}`, [h('p', { class: 'vista-sub' }, 'Escribe las unidades que hay hoy en el anaquel. Deja en blanco lo que no contaste.'),
+      h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, h('th', {}, 'Medicamento'), h('th', {}, 'Unidades hoy'))), h('tbody', {}, ...filas.map((x) => x.el))), err], { ok: 'Guardar conteo', ancho: true });
+    dlg.d.querySelector('form').addEventListener('submit', async (e) => {
+      if (e.submitter?.value !== 'ok') return;
+      e.preventDefault();
+      const items = filas.filter((x) => x.inp.value !== '').map((x) => ({ medicamentoId: x.m.id, unidades: Number(x.inp.value) }));
+      if (!items.length) { err.textContent = 'Escribe las unidades de al menos un medicamento.'; return; }
+      try { await api('POST', '/api/inventario/conteo', { farmaciaId: f.id, items }); dlg.d.close('ok'); router(); }
+      catch (x) { err.textContent = x.message; }
+    });
+    filas[0]?.inp.focus();
+  };
+  const tarjeta = (f) => h('li', { class: `tarjeta inv-f${f.items.some((i) => i.alerta === 'alerta') ? ' inv-alerta' : ''}` },
+    h('div', { class: 'inv-cab' },
+      h('div', {}, h('h3', {}, f.nombre), sub([f.sector, f.municipio, f.provincia].filter(Boolean).join(', '))),
+      h('div', { class: 'inv-estado' },
+        f.porActualizar ? h('span', { class: 'chip pendiente' }, f.ultimoConteo ? `Por actualizar: ${f.diasSinContar} días sin contar` : 'Por actualizar: nunca contada')
+          : h('span', { class: 'chip ok' }, `✓ Contada ${fecha(f.ultimoConteo)}`),
+        h('button', { class: 'btn btn-peq', type: 'button', onclick: () => contar(f) }, 'Contar inventario'))),
+    f.items.length ? h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' },
+      h('thead', {}, h('tr', {}, ...['Medicamento', 'Último conteo', 'Colocado en el mes', 'Rotó con voucher', 'Stock hoy', 'Recetado en la zona', 'Falta por vender'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, ...f.items.map((i) => h('tr', {},
+        h('td', {}, i.medicamento),
+        h('td', {}, i.conteo ? [n(i.conteo.unidades), sub(fecha(i.conteo.fecha)), sub(`${i.conteo.porNombre}${i.conteo.porPosicion ? `, ${i.conteo.porPosicion}` : ''}`)] : h('span', { style: 'color:var(--texto-2)' }, 'Sin conteo')),
+        h('td', {}, n(i.colocadoMes)),
+        h('td', {}, n(i.vendidoMes)),
+        h('td', {}, n(i.stock), i.sinVoucher ? sub(`${n(i.sinVoucher)} vendidas sin voucher`) : null),
+        h('td', {}, n(i.recetadoZona)),
+        h('td', {}, i.alerta === 'alerta' ? h('span', { class: 'chip alerta' }, `⚠ Faltan ${n(i.faltaPorVender)}`) : i.stock == null ? h('span', { class: 'chip pendiente' }, 'Falta contar') : h('span', { class: 'chip ok' }, '✓ Al día'))))))) 
+      : h('p', { class: 'vista-sub' }, 'Todavía no hay conteo, recetas ni vouchers de esta farmacia. Cuenta el inventario en tu próxima visita.'));
+  const alertas = r.alertas.filter((a) => a.estado === 'alerta');
+  return vista('Inventario de mi zona', gestion ? 'Inventario de todas las farmacias, cruzado con recetas y vouchers.' : 'Antes de llegar a cada farmacia, mira qué tiene, qué rotó con voucher y qué falta por vender según lo recetado en la zona.',
+    filtroMes(mes, 'invZona'),
+    h('dl', { class: 'rejilla kpis' }, kpi('Farmacias', n(fs.length)), kpi('Con alerta', n(conAlerta.length), 'recetas sin convertir en ventas'), kpi('Unidades por vender', n(falta), 'según lo recetado'), kpi('Por actualizar', n(porAct.length), `${r.diasPorActualizar} días o más sin contar`)),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Alertas de la zona'),
+      h('p', { class: 'vista-sub' }, 'Los vouchers bajan el stock. Lo recetado dice cuánto debió venderse: si se recetó más de lo vendido y aún hay stock, esas unidades faltan por vender.'),
+      tabla([
+        { t: 'Medicamento', v: (a) => a.medicamento },
+        { t: 'Municipio', v: (a) => [a.municipio, sub(a.provincia)] },
+        { t: 'Recetado', v: (a) => n(a.recetado) },
+        { t: 'Vendido con voucher', v: (a) => n(a.vendido) },
+        { t: 'Stock hoy', v: (a) => n(a.stock) },
+        { t: 'Falta por vender', v: (a) => h('span', { class: 'chip alerta' }, `⚠ ${n(a.falta)}`) },
+        { t: 'Sin voucher', v: (a) => a.sinVoucher ? n(a.sinVoucher) : '—' },
+      ], alertas, ['Sin alertas este mes', 'Lo recetado en la zona ya se convirtió en ventas, o no hay stock pendiente.'])),
+    fs.length ? listaFiltrable(fs, tarjeta, { clase: 'inv-lista', buscar: 'Buscar farmacia o medicamento…', texto: (f) => [f.nombre, f.municipio, f.sector, ...f.items.map((i) => i.medicamento)].join(' '),
+      filtros: [['Municipio', (f) => f.municipio], ['Estado', (f) => f.items.some((i) => i.alerta === 'alerta') ? 'Con alerta' : f.porActualizar ? 'Por actualizar' : 'Al día']] })
+      : h('div', { class: 'tarjeta vacio' }, h('h2', {}, 'No hay farmacias en tu zona'), h('p', {}, gestion ? 'Agrega farmacias en Catálogo.' : 'Pide a tu supervisor que configure tu zona o agregue las farmacias.')));
+};
+
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
   const { items } = await api('GET', `/api/recetas?mes=${mes}`);
@@ -6684,12 +6753,12 @@ function menuPara(u) {
     const s = [];
     if (u.position === 'Promotora') {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
-      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
+      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
-      s.push(['Mi zona', [['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
+      s.push(['Mi zona', [['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ...(['Vendedor', 'PVC'].includes(u.position) ? [['pedidos', 'Pedidos de farmacias']] : [])]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
     return s;
@@ -6698,7 +6767,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario']]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     ['Tienda', [['pedidos', 'Pedidos'], ...(['administrador', 'gerencia'].includes(u.role) ? [['tienda', 'Productos en tienda']] : [])]],
     ...(u.role !== 'finanzas' ? [['', [['solicitudes', 'Cuentas y accesos']], 'pie']] : []),

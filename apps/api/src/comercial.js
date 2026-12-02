@@ -12,7 +12,7 @@ import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
 import { provinciaOficial, municipioOficial, dentroDeZona } from './territorio.js';
 
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
-const esActivo = (u) => u && u.status === STATUS.ACTIVO;
+export const esActivo = (u) => u && u.status === STATUS.ACTIVO;
 export const esPromotora = (u) => esActivo(u) && u.role === 'representante' && u.position === 'Promotora';
 /** Representantes que registran operativos y cargan recetas ligadas a sus propios operativos. */
 export const POSICIONES_RECETA = Object.freeze(['Promotora', 'Visitador', 'Vendedor', 'PVC']);

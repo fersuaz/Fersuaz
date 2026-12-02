@@ -1694,3 +1694,16 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 @media (max-width: 640px) { .tabla-filtro-campo, .tabla-filtro { flex: 1 1 100%; max-width: none; width: 100%; } }
 .fa-desde { display: inline-flex; align-items: center; gap: .5rem; }
 .fa-desde input { padding: 0 .8rem; }
+
+/* ---------- Inventario de mi zona ---------- */
+.inv-f { display: grid; gap: .85rem; margin-bottom: 1rem; }
+.inv-f.inv-alerta { border-left: 4px solid var(--alerta, #C0462C); }
+.inv-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.inv-cab h3 { margin: 0; }
+.inv-estado { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.inv-lista { list-style: none; margin: 0; padding: 0; }
+.inv-f .tabla th, .inv-f .tabla td { padding: .6rem .7rem; }
+.inv-f .tabla { font-size: .92rem; }
+.inv-f .tabla th { white-space: normal; }
+.inv-num { font: inherit; width: 8rem; min-height: 42px; padding: .5rem .7rem; border: 1px solid var(--linea); border-radius: 8px; background: #fff; color: var(--tinta); }
+.inv-num:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 1px; }
