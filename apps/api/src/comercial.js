@@ -14,6 +14,9 @@ import { provinciaOficial, municipioOficial, dentroDeZona } from './territorio.j
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
 const esActivo = (u) => u && u.status === STATUS.ACTIVO;
 export const esPromotora = (u) => esActivo(u) && u.role === 'representante' && u.position === 'Promotora';
+/** Representantes que registran operativos y cargan recetas ligadas a sus propios operativos. */
+export const POSICIONES_RECETA = Object.freeze(['Promotora', 'Visitador', 'Vendedor', 'PVC']);
+export const cargaRecetas = (u) => esActivo(u) && u.role === 'representante' && POSICIONES_RECETA.includes(u.position);
 export const esMedico = (u) => esActivo(u) && u.role === 'medico';
 /** Solo las recetas aprobadas cuentan en metas, reportes y alertas. Las de antes de la revisión quedaron aprobadas. */
 export const recetaAprobada = (r) => (r.estado ?? 'aprobada') === 'aprobada';
@@ -278,7 +281,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     async listarFarmacias(where = {}) { return data.list('farmacias', where); },
 
     async crearMedico(actor, input) {
-      permitir(tieneRol(actor, GESTION) || esPromotora(actor));
+      permitir(tieneRol(actor, GESTION) || cargaRecetas(actor));
       const e = {};
       const nombre = texto(e, 'nombre', input.nombre, { etiqueta: 'El nombre', min: 3 });
       const especialidad = texto(e, 'especialidad', input.especialidad, { etiqueta: 'La especialidad' });
@@ -397,7 +400,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
   async function pacientesVisibles(actor, recetas) {
     // El médico ve los pacientes que registró él o los de sus propias recetas.
     if (esMedico(actor)) { const suyos = new Set(recetas.filter((r) => r.cargadoPor === actor.id).map((r) => r.pacienteId)); return (p) => p.creadoPor === actor.id || suyos.has(p.id); }
-    if (!esPromotora(actor)) return () => true;
+    if (!cargaRecetas(actor)) return () => true;
     const zona = (await data.list('zonas', { representanteId: actor.id }))[0] ?? null;
     const enZona = new Set(recetas.filter((r) => r.promotoraId === actor.id || (zona && dentroDeZona(zona, r.provincia, r.municipio))).map((r) => r.pacienteId));
     return (p) => p.creadoPor === actor.id || enZona.has(p.id);
@@ -638,7 +641,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
   // ------------------------------------------------------------ promotoras
   const promotoras = {
     async crearOperativo(actor, input) {
-      permitir(esPromotora(actor), 'Solo las promotoras registran operativos.');
+      permitir(cargaRecetas(actor), 'Solo los representantes (promotoras, visitadores, vendedores y PVC) registran operativos.');
       const e = {};
       const fecha = input.fecha ?? hoy();
       if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha del operativo.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
@@ -653,7 +656,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       return o;
     },
     async listarOperativos(actor, { fecha } = {}) {
-      if (esPromotora(actor)) return data.list('operativos', { promotoraId: actor.id, ...(fecha ? { fecha } : {}) });
+      if (cargaRecetas(actor)) return data.list('operativos', { promotoraId: actor.id, ...(fecha ? { fecha } : {}) });
       permitir(tieneRol(actor, GESTION));
       return data.list('operativos', fecha ? { fecha } : {});
     },
@@ -663,8 +666,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
      * es obligatorio para la promotora y opcional para el médico. Todas quedan pendientes de revisión.
      */
     async crearReceta(actor, input) {
-      const promotora = esPromotora(actor); const medicoCuenta = esMedico(actor);
-      permitir(promotora || medicoCuenta, 'Solo las promotoras y los médicos registran recetas.');
+      // "promotora": cualquier representante que carga recetas en sus propios operativos (promotora, visitador, vendedor o PVC).
+      const promotora = cargaRecetas(actor); const medicoCuenta = esMedico(actor);
+      permitir(promotora || medicoCuenta, 'Solo los representantes y los médicos registran recetas.');
       const e = {};
       let op = null; let lugar = null; let fecha = null; let med = null;
       if (promotora) {
@@ -777,7 +781,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     },
     /** Al escribir el teléfono completo, la promotora ve si el paciente ya existe y su nombre se completa solo. */
     async buscarPaciente(actor, telefono) {
-      permitir(esPromotora(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']));
+      permitir(cargaRecetas(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']));
       const tel = telefonoRD(telefono);
       if (!tel) return { paciente: null };
       const p = (await data.list('pacientes', { telefono: tel }))[0];
@@ -790,7 +794,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
      * los que ella registró o los que tienen recetas en su zona; el teléfono va oculto salvo los 4 últimos.
      */
     async buscarPacientesPorNombre(actor, nombre) {
-      permitir(esPromotora(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']));
+      permitir(cargaRecetas(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']));
       const sin = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
       const q = sin(nombre);
       if (q.length < 3) return { pacientes: [] };
@@ -810,7 +814,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     },
     async listarRecetas(actor, { mes, estado } = {}) {
       let rs;
-      if (esPromotora(actor) || esMedico(actor)) rs = (await data.list('recetas')).filter((r) => (r.cargadoPor ?? r.promotoraId) === actor.id);
+      if (cargaRecetas(actor) || esMedico(actor)) rs = (await data.list('recetas')).filter((r) => (r.cargadoPor ?? r.promotoraId) === actor.id);
       else { permitir(tieneRol(actor, GESTION)); rs = await data.list('recetas'); }
       if (mes) rs = rs.filter((r) => r.fecha.startsWith(mes));
       if (estado) rs = rs.filter((r) => (r.estado ?? 'aprobada') === estado);
@@ -819,7 +823,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const medicos = Object.fromEntries((await data.list('medicos')).map((m) => [m.id, m]));
       const pacientes = Object.fromEntries((await data.list('pacientes')).map((p) => [p.id, p]));
       // El teléfono completo lo ven la promotora, la administración y la gerencia; la supervisión, oculto.
-      const completo = esPromotora(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']);
+      const completo = cargaRecetas(actor) || esMedico(actor) || tieneRol(actor, ['administrador', 'gerencia']);
       return rs.map((r) => {
         const p = pacientes[r.pacienteId];
         const quien = nombres[r.cargadoPor ?? r.promotoraId];
@@ -876,9 +880,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       });
     },
     async misAlertas(actor, mes) {
-      permitir(esPromotora(actor) || tieneRol(actor, GESTION));
+      permitir(cargaRecetas(actor) || tieneRol(actor, GESTION));
       const m = mes ?? hoy().slice(0, 7);
-      const rs = (await data.list('recetas', esPromotora(actor) ? { promotoraId: actor.id } : {})).filter((r) => r.fecha.startsWith(m));
+      const rs = (await data.list('recetas', cargaRecetas(actor) ? { promotoraId: actor.id } : {})).filter((r) => r.fecha.startsWith(m));
       const zonas = new Map();
       for (const r of rs) {
         const k = `${r.provincia.toLowerCase()}|${r.municipio.toLowerCase()}`;
@@ -922,7 +926,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
 
   /** Antes de enviar: cuáles de estas fotos ya están cargadas (exactas o muy parecidas). */
   async function verificarFotos(actor, { tipo, fotos } = {}) {
-    if (tipo === 'receta') permitir(esPromotora(actor) || esMedico(actor), 'Solo las promotoras y los médicos cargan recetas.');
+    if (tipo === 'receta') permitir(cargaRecetas(actor) || esMedico(actor), 'Solo los representantes y los médicos cargan recetas.');
     else if (tipo === 'voucher') permitir(esDependiente(actor) || cargaPorDependiente(actor), 'No tienes permiso para cargar vouchers.');
     else invalido({ tipo: 'Tipo no válido.' });
     if (!Array.isArray(fotos) || fotos.length > 1000) invalido({ fotos: 'Envía hasta 1,000 fotos por vez.' });
