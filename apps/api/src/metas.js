@@ -25,6 +25,23 @@ export const METRICAS_POSICION = Object.freeze({
   Promotora: ['recetas', 'medicamentosPorReceta', 'volumen', 'pacientes'],
 });
 
+/** Metas de recetas: las tienen siempre las promotoras. Para visitador, vendedor y PVC se activan por posición o
+ *  por representante (apagadas si nadie las activa). La del representante manda sobre la de su posición. */
+export const METRICAS_RECETAS = Object.freeze(['recetas', 'medicamentosPorReceta', 'volumen', 'pacientes']);
+export function recetasActivas(config, rep) {
+  if (rep.position === 'Promotora') return true;
+  if (!METRICAS_POSICION[rep.position]) return false;
+  const r = config.recetas?.porRep?.[rep.id];
+  if (r != null) return r === true;
+  return config.recetas?.porPosicion?.[rep.position] === true;
+}
+/** Métricas que se miden a un representante: las de su posición más las de recetas si están activas. */
+export function metricasDe(config, rep) {
+  const base = METRICAS_POSICION[rep.position] ?? [];
+  return recetasActivas(config, rep) ? [...new Set([...base, ...METRICAS_RECETAS])] : base;
+}
+/** Métricas que se pueden fijar a una posición (aunque las de recetas estén apagadas). */
+const fijables = (posicion) => METRICAS_POSICION[posicion] ? [...new Set([...METRICAS_POSICION[posicion], ...METRICAS_RECETAS])] : [];
 /** Valores del mes de un representante, a partir de sus jornadas (visitas hechas) y sus recetas. */
 /** Meta de visitas del mes: veces por lugar × lugares de la zona. Unidad de cálculo con prueba. */
 export function metaVisitas(vecesPorLugar, lugares) {
@@ -55,7 +72,7 @@ export function valoresDelMes({ jornadas = [], recetas = [], precios = new Map()
 }
 /** Meta efectiva por métrica: la del representante, si tiene; si no, la de su posición. */
 export function metaEfectiva(config, rep) {
-  const claves = METRICAS_POSICION[rep.position] ?? [];
+  const claves = metricasDe(config, rep);
   const pos = config.porPosicion?.[rep.position] ?? {}; const pr = config.porRep?.[rep.id] ?? {};
   return Object.fromEntries(claves.map((k) => [k, pr[k] != null ? { meta: pr[k], fuente: 'representante' } : pos[k] != null ? { meta: pos[k], fuente: 'posicion' } : { meta: null, fuente: null }]));
 }
@@ -74,7 +91,7 @@ export function createMetas({ data, users, audit, hoy }) {
   }
   function limpiarValores(posicion, input = {}) {
     const e = {}; const out = {};
-    for (const k of METRICAS_POSICION[posicion] ?? []) {
+    for (const k of fijables(posicion)) {
       const v = input[k];
       if (v === '' || v == null) continue;
       const n = Number(String(v).replace(/,/g, ''));
@@ -88,7 +105,10 @@ export function createMetas({ data, users, audit, hoy }) {
 
   async function verConfig(actor) {
     permitir(activo(actor) && [...GESTION, 'supervisor'].includes(actor.role));
-    return { metricas: METRICAS, porPosicionMetricas: METRICAS_POSICION, ...(await leer()).valor };
+    const valor = (await leer()).valor;
+    const reps = (await users.listUsers()).filter((u) => u.role === 'representante' && u.status === 'activo' && METRICAS_POSICION[u.position]);
+    return { metricas: METRICAS, porPosicionMetricas: Object.fromEntries(Object.keys(METRICAS_POSICION).map((p) => [p, fijables(p)])), metricasBase: METRICAS_POSICION, metricasRecetas: METRICAS_RECETAS,
+      recetasActivas: Object.fromEntries(reps.map((u) => [u.id, recetasActivas(valor, u)])), ...valor };
   }
   async function guardarPosicion(actor, { posicion, valores } = {}) {
     permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia fijan metas.');
@@ -110,6 +130,32 @@ export function createMetas({ data, users, audit, hoy }) {
     else { const limpio = limpiarValores(rep.position, valores); if (Object.keys(limpio).length) porRep[rep.id] = limpio; else delete porRep[rep.id]; }
     await escribir(actor, { ...valor, porRep }, antes, { representanteId: rep.id, valores: porRep[rep.id] ?? null });
     return porRep[rep.id] ?? null;
+  }
+
+  /** Encender o apagar las metas de recetas: de una posición (con "aplicar a todos" se quitan los ajustes de cada uno)
+   *  o de un representante (activo null = seguir a su posición). Las promotoras las tienen siempre. */
+  async function activarRecetas(actor, { posicion, representanteId, activo: on, aplicarATodos = false } = {}) {
+    permitir(activo(actor) && GESTION.includes(actor.role), 'Solo la administración o la gerencia fijan metas.');
+    if (on !== true && on !== false && on !== null) invalido({ activo: 'Indica si se activan o no.' });
+    const { valor } = await leer();
+    const rec = { porPosicion: { ...(valor.recetas?.porPosicion ?? {}) }, porRep: { ...(valor.recetas?.porRep ?? {}) } };
+    const usuarios = await users.listUsers();
+    let detalle;
+    if (representanteId) {
+      const rep = usuarios.find((u) => u.id === String(representanteId));
+      if (!rep || rep.role !== 'representante') throw new HttpError(404, 'El representante no existe.');
+      if (rep.position === 'Promotora') invalido({ activo: 'Las promotoras siempre tienen metas de recetas.' });
+      if (!METRICAS_POSICION[rep.position]) invalido({ activo: `La posición ${rep.position ?? ''} no tiene metas.` });
+      if (on === null) delete rec.porRep[rep.id]; else rec.porRep[rep.id] = on;
+      detalle = { representanteId: rep.id, activo: on };
+    } else {
+      if (!METRICAS_POSICION[posicion] || posicion === 'Promotora') invalido({ posicion: 'Elige visitador, vendedor o PVC.' });
+      if (on === null) delete rec.porPosicion[posicion]; else rec.porPosicion[posicion] = on;
+      if (aplicarATodos) for (const u of usuarios) if (u.position === posicion) delete rec.porRep[u.id];
+      detalle = { posicion, activo: on, aplicarATodos: Boolean(aplicarATodos) };
+    }
+    await escribir(actor, { ...valor, recetas: rec }, valor.recetas ?? null, { recetas: detalle });
+    return rec;
   }
 
   const diasDe = (mes) => { const [y, m] = mes.split('-').map(Number); const total = new Date(Date.UTC(y, m, 0)).getUTCDate(); const h = hoy(); const trans = h.slice(0, 7) === mes ? Number(h.slice(8)) : h.slice(0, 7) > mes ? total : 0; return { total, transcurridos: trans }; };
@@ -223,5 +269,5 @@ export function createMetas({ data, users, audit, hoy }) {
     return { mes, dias, items };
   }
 
-  return { verConfig, guardarPosicion, guardarRepresentante, avance, equipos, guardarMetaEquipo };
+  return { verConfig, guardarPosicion, guardarRepresentante, activarRecetas, avance, equipos, guardarMetaEquipo };
 }

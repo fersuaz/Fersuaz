@@ -2156,6 +2156,26 @@ async function seccionEquipos(mes) {
     r.sinEquipo.length ? h('div', { class: 'aviso' }, `Sin equipo: ${r.sinEquipo.map((u) => `${u.nombre} (${u.posicion}${u.conZona ? '' : ', sin zona'})`).join(', ')}.`) : null);
 }
 
+/** Encender las metas de recetas de una posición (visitador, vendedor, PVC). Apagadas si nadie las activa. */
+function interruptorRecetas(pos, cfg, ids = []) {
+  const on = cfg.recetas?.porPosicion?.[pos] === true;
+  const ajustes = ids.filter((id) => cfg.recetas?.porRep?.[id] != null).length;
+  const guardar = (activo, aplicarATodos = false) => api('POST', '/api/metas/recetas', { posicion: pos, activo, aplicarATodos }).then(() => router(), (e) => aviso(e.message, 'error'));
+  const id = `rec-${pos}`;
+  const chk = h('input', { type: 'checkbox', id, checked: on, onchange: (e) => guardar(e.target.checked) });
+  return h('div', { class: 'metas-rec' },
+    h('label', { for: id, class: 'metas-rec-l' }, chk, h('span', {}, h('strong', {}, 'Metas de recetas'), h('small', {}, on ? `Activas para ${pos === 'PVC' ? 'los PVC' : `los ${pos.toLowerCase()}es`}, salvo quien tenga su propio ajuste.` : 'Apagadas. Actívalas para medir recetas a esta posición.'))),
+    ajustes ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Aplicar a todos', `Todos los de ${pos} quedarán con las metas de recetas ${on ? 'activas' : 'apagadas'}, aunque alguno tenga su propio ajuste.`, { okTexto: 'Aplicar a todos' })) guardar(on, true); } }, `Aplicar a todos (${ajustes} con ajuste propio)`) : null);
+}
+/** Ajuste de un representante: seguir a su posición, activas o apagadas. */
+function recetasRep(r, cfg) {
+  const propio = cfg.recetas?.porRep?.[r.id];
+  const valor = propio === true ? 'si' : propio === false ? 'no' : '';
+  const pos = cfg.recetas?.porPosicion?.[r.posicion] === true;
+  const c = campo('recetasRep', 'Metas de recetas', { options: [{ value: '', label: `Seguir a su posición (${pos ? 'activas' : 'apagadas'})` }, { value: 'si', label: 'Activas para esta persona' }, { value: 'no', label: 'Apagadas para esta persona' }], value: valor });
+  c.querySelector('select').addEventListener('change', (e) => api('POST', '/api/metas/recetas', { representanteId: r.id, activo: e.target.value === '' ? null : e.target.value === 'si' }).then(() => router(), (x) => aviso(x.message, 'error')));
+  return h('div', { style: 'max-width:28rem' }, c);
+}
 V.metas = async () => {
   const mes = mesDe();
   const esRep = yo.role === 'representante';
@@ -2174,7 +2194,7 @@ V.metas = async () => {
   const grupos = ['Vendedor', 'PVC', 'Visitador', 'Promotora'].map((pos) => [pos, av.items.filter((x) => x.representante.posicion === pos)]).filter(([, xs]) => xs.length);
   bloques.push(S('avance', 'Avance del mes', ...(grupos.length ? grupos.map(([pos, xs]) => h('div', { class: 'tarjeta', style: 'margin-bottom:1rem' }, h('h2', {}, pos === 'Promotora' ? 'Promotoras' : `${pos}es`.replace('PVCes', 'PVC')),
     tabla([{ t: 'Representante', v: (x) => [x.representante.nombre, x.promedio != null ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Promedio ${x.promedio}%`) : null] },
-      ...xs[0].metricas.map((m, i) => ({ t: m.nombre, v: (x) => barraMeta(x.metricas[i], av.dias) }))], xs, ['', ''], { exportar: { nombre: `metas-${pos.toLowerCase()}-${mes}`, titulo: `Metas ${pos} ${mes}` } }))) : [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos con metas'), 'Vendedores, PVC, visitadores y promotoras aparecen aquí.')]), nota ? h('p', { class: 'hint' }, nota) : null));
+      ...[...new Map(xs.flatMap((x) => x.metricas).map((m) => [m.clave, m.nombre])).entries()].map(([k, t]) => ({ t, v: (x) => { const m = x.metricas.find((y) => y.clave === k); return m ? barraMeta(m, av.dias) : h('span', { style: 'color:var(--texto-2)' }, 'Sin meta de recetas'); } }))], xs, ['', ''], { exportar: { nombre: `metas-${pos.toLowerCase()}-${mes}`, titulo: `Metas ${pos} ${mes}` } }))) : [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos con metas'), 'Vendedores, PVC, visitadores y promotoras aparecen aquí.')]), nota ? h('p', { class: 'hint' }, nota) : null));
   if (ES_GER()) {
     const formPos = (pos) => {
       const ks = cfg.porPosicionMetricas[pos];
@@ -2183,9 +2203,11 @@ V.metas = async () => {
         h('div', { class: 'form-fila' }, ks.map((k) => campo(k, cfg.metricas[k].etiquetaMeta ?? `${cfg.metricas[k].nombre}${cfg.metricas[k].unidad === 'RD$' ? ' (RD$)' : ''} por mes`, { type: 'number', min: 0, step: cfg.metricas[k].decimal ? 0.1 : 1, inputmode: cfg.metricas[k].decimal ? 'decimal' : 'numeric', value: cfg.porPosicion?.[pos]?.[k] ?? '' }))),
         h('div', { class: 'acciones' }, b));
       f.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(f, b, () => api('POST', '/api/metas/posicion', { posicion: pos, valores: Object.fromEntries(ks.map((k) => [k, f[k].value])) }))) router(); });
+      if (pos !== 'Promotora') f.querySelector('h2').after(interruptorRecetas(pos, cfg, av.items.filter((x) => x.representante.posicion === pos).map((x) => x.representante.id)));
+      else f.querySelector('h2').after(h('p', { class: 'hint' }, 'Las promotoras siempre tienen metas de recetas.'));
       return f;
     };
-    bloques.push(S('posicion', 'Metas por posición', h('p', { class: 'hint' }, 'Aplican a todos los de esa posición, cada mes. Las visitas se fijan como veces al mes por lugar: la meta del mes es veces × lugares de su zona (por ejemplo, 2 veces × 100 farmacias = 200 visitas). Vendedor: farmacias. Visitador y PVC (visitador y vendedor a la vez): farmacias y centros de salud. Promotora: recetas, medicamentos por receta, volumen (unidades × precio del catálogo) y pacientes.'), ['Vendedor', 'PVC', 'Visitador', 'Promotora'].map(formPos)));
+    bloques.push(S('posicion', 'Metas por posición', h('p', { class: 'hint' }, 'Aplican a todos los de esa posición, cada mes. Las visitas se fijan como veces al mes por lugar: la meta del mes es veces × lugares de su zona (por ejemplo, 2 veces × 100 farmacias = 200 visitas). Vendedor: farmacias. Visitador y PVC (visitador y vendedor a la vez): farmacias y centros de salud. Recetas (recetas, medicamentos por receta, volumen a precio del catálogo y pacientes): siempre en promotoras; en las demás posiciones, solo si se activan. Cuentan solo las recetas aprobadas.'), ['Vendedor', 'PVC', 'Visitador', 'Promotora'].map(formPos)));
     const reps = av.items.map((x) => x.representante);
     const rep = param('rep') || '';
     const sel = campo('rep', 'Representante', { options: reps.map((r) => ({ value: r.id, label: `${r.nombre} (${r.posicion})` })), value: rep, placeholder: 'Elige el representante' });
@@ -2195,7 +2217,7 @@ V.metas = async () => {
     if (r) {
       const ks = cfg.porPosicionMetricas[r.posicion]; const propias = cfg.porRep?.[r.id] ?? {};
       const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar metas propias');
-      fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, r.nombre),
+      fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, r.nombre), r.posicion !== 'Promotora' ? recetasRep(r, cfg) : null,
         h('p', { class: 'hint' }, 'Deja en blanco lo que debe seguir la meta de su posición (aparece como sugerencia).'),
         h('div', { class: 'form-fila' }, ks.map((k) => campo(k, cfg.metricas[k].etiquetaMeta ?? cfg.metricas[k].nombre, { type: 'number', min: 0, step: cfg.metricas[k].decimal ? 0.1 : 1, value: propias[k] ?? '', placeholder: cfg.porPosicion?.[r.posicion]?.[k] != null ? `Posición: ${fmtN.format(cfg.porPosicion[r.posicion][k])}` : 'Sin meta' }))),
         h('div', { class: 'acciones' }, b, Object.keys(propias).length ? h('button', { class: 'btn-sec', type: 'button', onclick: async () => { if (await confirmar('Quitar metas propias', `${r.nombre} volverá a la meta de ${r.posicion}.`, { okTexto: 'Quitar metas propias' })) { await api('POST', `/api/metas/representante/${r.id}`, { quitar: true }).catch((e) => alert(e.message)); router(); } } }, 'Usar las de su posición') : null));
