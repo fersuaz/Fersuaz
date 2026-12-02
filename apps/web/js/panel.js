@@ -1426,12 +1426,12 @@ function cicloVisual(c) {
 }
 
 /** Crear o editar la participación de un médico en una modalidad. */
-async function editarParticipacion(tipo, p = null) {
+async function editarParticipacion(tipo, p = null, medicoId = null) {
   const [cat, meds, cfg] = await Promise.all([catalogoMedicos(), medicamentos(), api('GET', `/api/aportes/config/${tipo}`)]);
   const cats = cfg.vigente?.config.categorias ?? [];
   if (tipo !== 'rango' && !cats.length) { aviso(`Primero configura el ${APORTE_NOMBRE[tipo].toLowerCase()} (pestaña Configuración).`, 'error'); return false; }
   const selMed = h('select', { id: 'ap-medico', disabled: Boolean(p) }, h('option', { value: '' }, 'Elige el médico'), ...cat.items.map((m) => h('option', { value: m.id }, `${m.nombre}${m.especialidad ? `, ${m.especialidad}` : ''}${m.municipio ? ` (${m.municipio})` : ''}`)));
-  selMed.value = p?.medicoId ?? '';
+  selMed.value = p?.medicoId ?? medicoId ?? '';
   const fecha = (id, etq, v, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq, h('span', { class: 'hint' }, ` ${ayuda}`)), h('input', { id, type: 'date', value: v ?? '' }));
   const lineas = h('div', { class: 'ap-meds' });
   const activos = meds.filter((m) => m.activo !== false);
@@ -1723,6 +1723,13 @@ V.aportes = async () => {
   const [lista, cfg, meds] = await Promise.all([api('GET', `/api/aportes?tipo=${tipo}`), api('GET', `/api/aportes/config/${tipo}`), medicamentos()]);
   const recargar = () => router();
   const ps = lista.items;
+  // Desde el aviso "Completa el aporte del médico": abre el formulario con el médico ya elegido (una sola vez).
+  if (q.agregar && puedeGestionAportes()) {
+    const ya = ps.find((p) => p.medicoId === q.agregar);
+    history.replaceState(null, '', `#aportes?tipo=${tipo}`);
+    if (!ya) setTimeout(async () => { if (await editarParticipacion(tipo, null, q.agregar)) recargar(); }, 0);
+    else setTimeout(() => aviso(`${ya.medico} ya tiene el ${APORTE_NOMBRE[tipo].toLowerCase()}.`), 0);
+  }
   const suma = (k) => ps.reduce((s, p) => s + (p.totales[k] || 0), 0);
   const listos = ps.flatMap((p) => p.porPagar.filter((x) => x.listo).map((x) => ({ p, x })));
   const cifras = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
@@ -2982,8 +2989,34 @@ V.inventario = async () => {
   return vistaS('inventario', ['ventas', 'conteo', 'cargadas'], 'Inventario en farmacias', 'Lo vendido a cada farmacia y sus conteos. Las alertas comparan las recetas de la zona con el inventario de cada farmacia.',
     S('ventas', 'Cargar ventas', fv), S('conteo', 'Conteo manual', f), S('cargadas', `Ventas del mes (${fmtN.format(cargadas.length)})`, tablaCargadas));
 };
+const APORTE_TIPO = { anual: 'Anual', mensual: 'Mensual', rango: 'Por rango' };
+/** Revisar al médico antes de aprobar: nombre, especialidad y el tipo de aporte que eligió (se puede cambiar). */
+async function revisarMedico(u, especialidades = []) {
+  const m = u.medico;
+  const nombre = h('input', { id: 'rm-nombre', value: u.fullName, autocomplete: 'off' });
+  const esp = h('select', { id: 'rm-esp' }, ...especialidades.map((x) => h('option', { value: x, selected: x === m.especialidad }, x)));
+  const ops = Object.entries(APORTE_TIPO).map(([v, t]) => h('label', { class: 'opcion-tarjeta' }, h('input', { type: 'radio', name: 'rm-aporte', value: v, checked: v === m.aporteSolicitado }),
+    h('span', {}, h('strong', {}, t), v === m.aporteSolicitado ? h('small', {}, 'Lo eligió el médico') : null)));
+  const err = h('p', { class: 'error', role: 'alert' });
+  const dlg = dialogoPR(`Revisar médico: ${u.fullName}`, [
+    h('p', { class: 'hint' }, `${u.email}${u.phone ? `, ${u.phone}` : ''}. Revisa sus datos y confirma o cambia el tipo de aporte.`),
+    h('div', { class: 'field' }, h('label', { for: 'rm-nombre' }, 'Nombre del médico'), nombre),
+    h('div', { class: 'field' }, h('label', { for: 'rm-esp' }, 'Especialidad'), esp),
+    m.lugares.length ? h('div', { class: 'field' }, h('span', { class: 'etq' }, 'Dónde trabaja'), h('ul', { class: 'rm-lugares' }, m.lugares.map((l) => h('li', {}, `${l.nombre}, ${l.municipio}, ${l.provincia}`)))) : null,
+    h('fieldset', { class: 'rm-aporte' }, h('legend', {}, 'Tipo de aporte'), m.aporteSolicitado ? null : h('p', { class: 'hint' }, 'Se registró antes de esta opción: elige el tipo.'), h('div', { class: 'rm-ops' }, ops)),
+    h('p', { class: 'hint' }, 'Al aprobar te llega un aviso para completar el aporte (fechas, monto y medicamentos) en Aportes a médicos.'), err,
+  ], { ok: 'Aprobar médico', ancho: true });
+  dlg.d.querySelector('form').addEventListener('submit', async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    const tipo = dlg.d.querySelector('input[name=rm-aporte]:checked')?.value;
+    if (!tipo) { err.textContent = 'Elige el tipo de aporte.'; return; }
+    try { await api('POST', `/api/auth/requests/${u.id}/aprobar`, { nombre: nombre.value, especialidad: esp.value, aporteTipo: tipo }); cache.catMed = null; dlg.d.close('ok'); router(); }
+    catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
+  });
+}
 V.solicitudes = async () => {
-  const { pending } = await api('GET', '/api/auth/pending');
+  const { pending, especialidades = [] } = await api('GET', '/api/auth/pending');
   const decidir = async (u, ok) => {
     if (!(await confirmar(ok ? 'Aprobar cuenta' : 'Rechazar cuenta', `${ok ? 'Aprobar' : 'Rechazar'} la solicitud de ${u.fullName} como ${ROLES[u.role]}.`, { okTexto: ok ? 'Aprobar cuenta' : 'Rechazar cuenta' }))) return;
     try { await api('POST', `/api/auth/requests/${u.id}/${ok ? 'aprobar' : 'rechazar'}`); } catch (e) { alert(e.message); }
@@ -3056,9 +3089,11 @@ V.solicitudes = async () => {
   return vistaS('solicitudes', ['pendientes', 'dependientes'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
-    { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` }, { t: 'Farmacia', v: (u) => u.pharmacy ? `${u.pharmacy}, ${u.province}` : '' },
+    { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` },
+    { t: 'Detalle', v: (u) => u.medico ? [u.medico.especialidad, h('small', { style: 'display:block;color:var(--texto-2)' }, u.medico.lugares.map((l) => l.nombre).join(', ')),
+      u.medico.aporteSolicitado ? h('span', { class: 'chip pendiente', style: 'margin-top:.3rem' }, `Aporte ${APORTE_TIPO[u.medico.aporteSolicitado].toLowerCase()}`) : h('span', { class: 'chip', style: 'margin-top:.3rem' }, 'Sin tipo de aporte')] : u.pharmacy ? `${u.pharmacy}, ${u.province}` : '' },
     { t: 'Fecha', v: (u) => fecha(u.createdAt) },
-    { t: '', v: (u) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', onclick: () => decidir(u, true) }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: () => decidir(u, false) }, 'Rechazar')) },
+    { t: '', v: (u) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', onclick: () => (u.medico ? revisarMedico(u, especialidades) : decidir(u, true)) }, u.medico ? 'Revisar y aprobar' : 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: () => decidir(u, false) }, 'Rechazar')) },
   ], pending, ['No hay solicitudes pendientes', 'Las nuevas cuentas aparecerán aquí.'])));
 };
 V.pronto = async () => vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));

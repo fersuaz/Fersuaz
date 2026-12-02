@@ -72,7 +72,7 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       return { ok: true };
     },
 
-    async decide(approver, userId, approve) {
+    async decide(approver, userId, approve, cambiosMedico = {}) {
       const target = await store.findUserById(userId);
       if (!target) throw new AuthError(404, 'La solicitud no existe.');
       if (target.status !== STATUS.PENDIENTE) throw new AuthError(409, 'Esta solicitud ya fue decidida.');
@@ -82,7 +82,7 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       if (approver.id === target.id) throw new AuthError(403, 'No puedes aprobar tu propia cuenta.');
       const status = approve ? STATUS.ACTIVO : STATUS.RECHAZADO;
       const updated = await store.updateUser(userId, { status, approvedBy: approver.id });
-      if (target.role === 'medico') await registroMedico?.alDecidir(target, approve);
+      if (target.role === 'medico') await registroMedico?.alDecidir(target, approve, { ...cambiosMedico, actorId: approver.id });
       await store.addAudit({
         actorId: approver.id, action: approve ? 'registro_aprobado' : 'registro_rechazado',
         entity: 'user', entityId: userId, before: { status: target.status }, after: { status },
