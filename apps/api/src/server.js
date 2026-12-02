@@ -435,6 +435,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));
   ruta('GET', '/api/metas', async ({ me }) => ({ item: await metas.verConfig(me) }));
   ruta('POST', '/api/metas/posicion', async ({ me, body }) => ({ item: await metas.guardarPosicion(me, body ?? {}) }));
+  ruta('POST', '/api/metas/recetas', async ({ me, body }) => ({ item: await metas.activarRecetas(me, body ?? {}) }));
   ruta('POST', /^\/api\/metas\/representante\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await metas.guardarRepresentante(me, p[1], body ?? {}) }));
   ruta('GET', '/api/metas/equipos', async ({ me, q }) => metas.equipos(me, { mes: q.get('mes') || undefined }));
   ruta('POST', /^\/api\/metas\/equipo\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await metas.guardarMetaEquipo(me, p[1], body ?? {}) }));

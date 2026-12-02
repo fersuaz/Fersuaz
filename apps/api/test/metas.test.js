@@ -6,7 +6,7 @@ import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { createApp } from '../src/server.js';
 import { hashPassword } from '../src/security.js';
-import { valoresDelMes, metaEfectiva, metaVisitas, lugaresCubiertos, METRICAS_POSICION } from '../src/metas.js';
+import { valoresDelMes, metaEfectiva, metaVisitas, lugaresCubiertos, METRICAS_POSICION, recetasActivas, metricasDe } from '../src/metas.js';
 
 test('valores del mes: solo visitas hechas; recetas, promedio, volumen y pacientes', () => {
   const jornadas = [
@@ -78,5 +78,50 @@ test('metas: la gerencia fija por posición y por representante; las visitas cue
     assert.equal(mio.items.length, 1, 'el representante ve solo lo suyo'); assert.equal(mio.dias.transcurridos, 20);
     await call('POST', `/api/metas/representante/${ids.vis2}`, { quitar: true }, tok.ger);
     assert.equal((await call('GET', '/api/metas', null, tok.ger)).body.item.porRep[ids.vis2], undefined);
+  } finally { server.close(); }
+});
+
+test('metas de recetas: siempre en promotoras; en visitador, vendedor y PVC apagadas hasta que se activan', () => {
+  const vis = { id: 'v1', position: 'Visitador' }; const ven = { id: 'v2', position: 'Vendedor' }; const pro = { id: 'p1', position: 'Promotora' };
+  assert.equal(recetasActivas({}, vis), false, 'apagadas por defecto');
+  assert.equal(recetasActivas({}, pro), true);
+  const cfg = { recetas: { porPosicion: { Visitador: true }, porRep: { v1: false, v2: true } }, porPosicion: { Visitador: { visitasFarmacias: 2, recetas: 40 } } };
+  assert.equal(recetasActivas(cfg, vis), false, 'el representante manda sobre su posición');
+  assert.equal(recetasActivas(cfg, { id: 'v3', position: 'Visitador' }), true, 'sigue a su posición');
+  assert.equal(recetasActivas(cfg, ven), true);
+  assert.deepEqual(metricasDe(cfg, vis), ['visitasFarmacias', 'visitasCentros', 'visitasMedicos']);
+  assert.deepEqual(metaEfectiva(cfg, { id: 'v3', position: 'Visitador' }).recetas, { meta: 40, fuente: 'posicion' });
+  assert.equal(metaEfectiva(cfg, vis).recetas, undefined);
+});
+
+test('API: activar metas de recetas por posición, aplicar a todos y por representante; cuentan solo las aprobadas', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-11-20T16:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const tok = {}; const ids = {};
+    for (const [k, props] of Object.entries({ ger: { role: 'gerencia' }, sup: { role: 'supervisor' }, vis: { role: 'representante', position: 'Visitador' }, vis2: { role: 'representante', position: 'Visitador' }, pro: { role: 'representante', position: 'Promotora' } })) {
+      ids[k] = (await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), ...props })).id;
+      tok[k] = (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token;
+    }
+    const recetasDe = async (k) => (await call('GET', '/api/metas/avance?mes=2026-11', null, tok[k])).body.items[0].metricas.find((m) => m.clave === 'recetas');
+    assert.equal(await recetasDe('vis'), undefined, 'apagadas por defecto');
+    assert.equal((await call('POST', '/api/metas/recetas', { posicion: 'Visitador', activo: true }, tok.sup)).status, 403);
+    assert.equal((await call('POST', '/api/metas/recetas', { posicion: 'Promotora', activo: false }, tok.ger)).status, 422, 'las promotoras siempre');
+    assert.equal((await call('POST', '/api/metas/posicion', { posicion: 'Visitador', valores: { recetas: 30 } }, tok.ger)).status, 200);
+    await call('POST', '/api/metas/recetas', { representanteId: ids.vis2, activo: false }, tok.ger);
+    await call('POST', '/api/metas/recetas', { posicion: 'Visitador', activo: true }, tok.ger);
+    await data.insert('recetas', { promotoraId: ids.vis, cargadoPor: ids.vis, fecha: '2026-11-10', estado: 'aprobada', items: [{ medicamentoId: 'm', unidades: 1 }] });
+    await data.insert('recetas', { promotoraId: ids.vis, cargadoPor: ids.vis, fecha: '2026-11-11', estado: 'pendiente', items: [{ medicamentoId: 'm', unidades: 1 }] });
+    const r = await recetasDe('vis');
+    assert.deepEqual([r.meta, r.valor, r.porcentaje], [30, 1, 3], 'solo la aprobada cuenta');
+    assert.equal(await recetasDe('vis2'), undefined, 'apagada para él aunque su posición la tenga');
+    const cfg = (await call('GET', '/api/metas', null, tok.ger)).body.item;
+    assert.deepEqual([cfg.recetasActivas[ids.vis], cfg.recetasActivas[ids.vis2], cfg.recetasActivas[ids.pro]], [true, false, true]);
+    // Aplicar a todos: quita el ajuste de vis2
+    await call('POST', '/api/metas/recetas', { posicion: 'Visitador', activo: true, aplicarATodos: true }, tok.ger);
+    assert.equal((await recetasDe('vis2')).meta, 30);
+    assert.ok((await recetasDe('pro')), 'la promotora sigue con su meta de recetas');
   } finally { server.close(); }
 });

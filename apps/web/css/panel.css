@@ -1707,3 +1707,9 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .inv-f .tabla th { white-space: normal; }
 .inv-num { font: inherit; width: 8rem; min-height: 42px; padding: .5rem .7rem; border: 1px solid var(--linea); border-radius: 8px; background: #fff; color: var(--tinta); }
 .inv-num:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 1px; }
+
+/* ---------- Metas de recetas (interruptor) ---------- */
+.metas-rec { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding: .75rem 1rem; margin: .25rem 0 1rem; background: var(--panel); border-radius: 12px; }
+.metas-rec-l { display: flex; gap: .7rem; align-items: flex-start; cursor: pointer; }
+.metas-rec-l input { width: 1.2rem; height: 1.2rem; margin-top: .15rem; accent-color: var(--marino); }
+.metas-rec-l small { display: block; color: var(--texto-2); }
