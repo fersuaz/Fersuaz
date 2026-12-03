@@ -30,7 +30,19 @@ test('leer el Excel de rutas: zona, mes, año por los días de la semana, tandas
   // Un sector conocido (aprendido o del catálogo) se ubica solo
   const r2 = leerPlanRuta(FILAS, { sectores: new Map([['palenque', { provincia: 'San Cristóbal', municipio: 'San Cristóbal' }]]) });
   assert.deepEqual([r2.dias[0].pm.municipio, r2.dias[0].pm.lugar], ['San Cristóbal', 'Palenque']);
-  assert.throws(() => leerPlanRuta([['hola']], {}), /mes/);
+  assert.throws(() => leerPlanRuta([['hola']], {}), /días/);
+});
+
+test('cronograma sin mes en el título ni números de día: se lee por semanas y rige desde el mes elegido', () => {
+  const filas = [['Ejemplo Vendedor - La Vega'], ['DIA', 'RUTA/ITINERARIO'], ['SEMANA 1'], ['LUNES', 'San Cristóbal / Baní'], ['MARTES', 'Baní'],
+    ['SEMANA 2'], ['LUNES', 'Barahona'], ['VIERNES 11', 'Azua']];
+  const r = leerPlanRuta(filas, { mesDefecto: '2026-12' });
+  assert.equal(r.mes, '2026-12');
+  assert.deepEqual(r.dias.map((d) => [d.semana, d.dow, d.fecha]), [[1, 1, '2026-11-30'], [1, 2, '2026-12-01'], [2, 1, '2026-12-07'], [2, 5, '2026-12-11']]);
+  assert.deepEqual([r.dias[0].am.municipio, r.dias[0].pm.municipio], ['San Cristóbal', 'Baní']);
+  // Columnas en otro orden: se buscan por el encabezado
+  const r2 = leerPlanRuta([['', 'DIA', 'RUTA/ITINERARIO'], ['', 'SEMANA 1'], ['x', 'JUEVES', 'Baní']], { mesDefecto: '2026-12' });
+  assert.deepEqual([r2.dias[0].dow, r2.dias[0].am.municipio], [4, 'Baní']);
 });
 
 test('plantilla en cualquier mes: ciclo sin días repetidos, semanas que faltan y feriados', () => {

@@ -89,50 +89,79 @@ function fechasDe(rows, mes, y) {
  * Encuentra el título "ZONA - MES", las semanas ("SEMANA N") y cada día (nombre en la columna A, ruta en la B,
  * número del día en la fila siguiente). "A / B" = mañana en A, tarde en B; una sola = todo el día.
  */
-export function leerPlanRuta(filas, { anio, sectores } = {}) {
-  const rows = filas.map((f) => (Array.isArray(f) ? f : f?.celdas ?? []).flatMap((c) => String(c ?? '').split('\t')).map((c) => c.trim()));
+export function leerPlanRuta(filas, { anio, sectores, mesDefecto = null } = {}) {
+  const crudas = filas.map((f) => (Array.isArray(f) ? f : f?.celdas ?? []).flatMap((c) => String(c ?? '').split('\t')).map((c) => c.trim()));
+  // Columnas: las que dicen DIA y RUTA/ITINERARIO en el encabezado; si no hay encabezado, A y B.
+  let colDia = 0; let colRuta = 1;
+  for (const r of crudas.slice(0, 15)) {
+    const d = r.findIndex((c) => /^dias?$/.test(sin(c))); const ru = r.findIndex((c) => /ruta|itinerario/.test(sin(c)));
+    if (d >= 0 && ru >= 0) { colDia = d; colRuta = ru; break; }
+  }
+  const rows = crudas.map((r) => [r[colDia] ?? '', r[colRuta] ?? '', ...r]);
   let zona = null; let mes = null; const avisos = [];
-  for (const r of rows.slice(0, 8)) {
+  for (const r of crudas.slice(0, 8)) {
     const t = r.find((c) => / - /.test(c) && MESES.some((m) => sin(c).includes(m)));
     if (t) { const [z, mm] = t.split(/\s+-\s+/); zona = limpiarParte(z).texto; mes = MESES.findIndex((m) => sin(mm).includes(m)) + 1; break; }
   }
-  if (!mes) throw new HttpError(422, 'No encontré el mes en el archivo. La fila del título debe decir, por ejemplo, "EL SUR - OCTUBRE".');
-  // El año: el que se pida o, si no, aquel en que los días de la semana coinciden con las fechas del archivo.
+  // El archivo es el cronograma del representante (una plantilla por semanas): el mes del título es opcional.
+  const porDefecto = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mesDefecto ?? '')) ? mesDefecto : hoyRD(new Date()).slice(0, 7);
+  const sinMes = !mes;
+  if (sinMes) mes = Number(porDefecto.slice(5, 7));
+  const diaDe = (c) => { const m = sin(c).match(/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo)(?: (\d{1,2}))?$/); return m ? { dow: DIAS[m[1]], n: m[2] ? Number(m[2]) : null } : null; };
+  const conNumero = rows.some((r, i) => { const d = diaDe(r[0]); return d && (d.n != null || /^\d{1,2}$/.test(rows[i + 1]?.[0] ?? '')); });
+  // El año: el que se pida, el del mes elegido o aquel en que los días de la semana coinciden con las fechas del archivo.
   const hoyY = Number(hoyRD(new Date()).slice(0, 4));
-  const candidatos = anio ? [Number(anio)] : [hoyY, hoyY - 1, hoyY + 1, hoyY - 2];
+  const candidatos = anio ? [Number(anio)] : sinMes || !conNumero ? [Number(porDefecto.slice(0, 4))] : [hoyY, hoyY - 1, hoyY + 1, hoyY - 2];
   let mejor = null;
   for (const y of candidatos) { const r = fechasDe(rows, mes, y); if (!mejor || r.coinciden > mejor.coinciden) mejor = { ...r, y }; }
   const y = mejor.y;
+  const inicioCiclo = new Date(`${cicloDe(iso(y, mes, 1).slice(0, 7)).inicio}T00:00:00Z`);
   const dias = []; let semana = 0; let pendiente = null; let ultimo = null; let antesDelUno = true;
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const s = r.map(sin).join(' ').match(/semana (\d+)/);
-    if (s) { semana = Number(s[1]); continue; }
-    const dia = DIAS[sin(r[0])];
-    if (dia != null) { pendiente = { dow: dia, ruta: r[1] ?? '' }; continue; }
-    if (pendiente && /^\d{1,2}$/.test(r[0] ?? '')) {
-      const n = Number(r[0]); const ruta = [pendiente.ruta, r[1] ?? ''].filter(Boolean).join(' ').trim();
+  const agregar = (dow, rutaTxt, n) => {
+    let fecha;
+    if (n != null) {
       // Primera semana con días altos (29, 30): son del mes anterior. Si el número baja después, pasó al mes siguiente.
       let mm = mes; let yy = y;
       if (antesDelUno && n > 20) { mm = mes - 1; if (!mm) { mm = 12; yy -= 1; } }
       else if (ultimo && n < ultimo.n) { mm = mes + 1; if (mm > 12) { mm = 1; yy += 1; } }
       if (n <= 20) antesDelUno = false;
-      const fecha = iso(yy, mm, n);
-      if (diaSemana(fecha) !== pendiente.dow) avisos.push(`Algunos días del archivo no caen en su día de la semana en ${y}: revisa el año o usa la ruta para otro mes.`);
-      const partes = ruta.split('/').map(limpiarParte).filter((p) => p.texto);
-      if (!partes.length) avisos.push(`${fecha}: sin ruta.`);
-      const [a, b] = [partes[0], partes[1] ?? partes[0]];
-      const tanda = (p) => (p ? { ...ubicar(p.texto, sectores), texto: p.texto, nota: p.nota } : null);
-      dias.push({ fecha, semana: semana || 1, dow: pendiente.dow, am: tanda(a), pm: tanda(b), extra: partes.slice(2).map(tanda) });
-      if (!antesDelUno) ultimo = { n, mm }; pendiente = null;
+      fecha = iso(yy, mm, n);
+      if (diaSemana(fecha) !== dow) avisos.push(`Algunos días del archivo no caen en su día de la semana en ${y}: revisa el año o usa la ruta para otro mes.`);
+      if (!antesDelUno) ultimo = { n, mm };
+    } else {
+      // Sin número de día: la fecha sale de la semana y el día (semana 1 = la primera semana de trabajo del mes).
+      fecha = new Date(inicioCiclo.getTime() + (((semana || 1) - 1) * 7 + ((dow || 7) - 1)) * 86400000).toISOString().slice(0, 10);
+    }
+    const partes = String(rutaTxt ?? '').split('/').map(limpiarParte).filter((p) => p.texto);
+    if (!partes.length) avisos.push(`${fecha}: sin ruta.`);
+    const [a, b] = [partes[0], partes[1] ?? partes[0]];
+    const tanda = (p) => (p ? { ...ubicar(p.texto, sectores), texto: p.texto, nota: p.nota } : null);
+    dias.push({ fecha, semana: semana || 1, dow, am: tanda(a), pm: tanda(b), extra: partes.slice(2).map(tanda) });
+  };
+  const soltar = () => { if (pendiente) agregar(pendiente.dow, pendiente.ruta, null); pendiente = null; };
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const s = r.slice(2).map(sin).join(' ').match(/semana (\d+)/);
+    if (s) { soltar(); semana = Number(s[1]); continue; }
+    const d = diaDe(r[0]);
+    if (d) {
+      soltar();
+      if (d.n != null) agregar(d.dow, r[1], d.n);
+      else pendiente = { dow: d.dow, ruta: r[1] ?? '' };
+      continue;
+    }
+    if (pendiente && /^\d{1,2}$/.test(r[0] ?? '')) {
+      const ruta = [pendiente.ruta, r[1] ?? ''].filter(Boolean).join(' ').trim();
+      const p0 = pendiente; pendiente = null; agregar(p0.dow, ruta, Number(r[0]));
     }
   }
+  soltar();
   if (!dias.length) throw new HttpError(422, 'No encontré días en el archivo. Cada día va con su nombre (LUNES…) y la ruta, y el número del día en la fila de abajo.');
   const mesPlan = iso(y, mes, 1).slice(0, 7);
   const faltan = new Map();
   for (const d of dias) for (const t of [d.am, d.pm, ...d.extra]) if (t && !t.municipio) faltan.set(t.texto, (faltan.get(t.texto) ?? 0) + 1);
   for (const [t, n] of faltan) avisos.push(`"${t}" (${n} tanda(s)) no es un municipio de la lista oficial: elige a qué municipio pertenece una vez y el sistema lo recordará.`);
-  const anioDetectado = !anio && mejor.coinciden === mejor.total ? y : null;
+  const anioDetectado = !anio && !sinMes && conNumero && mejor.coinciden === mejor.total ? y : null;
   return { zona, mes: mesPlan, dias, avisos: [...new Set(avisos)], anio: y, anioDetectado, coinciden: mejor.coinciden, total: mejor.total };
 }
 
@@ -461,7 +490,7 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
       try { rows = leerFilas(Buffer.from(String(archivo.base64), 'base64'), String(archivo.nombre ?? '')); } catch (e) { invalido({ archivo: e.message }, e.message); }
     }
     if (!Array.isArray(rows)) invalido({ archivo: 'Elige el archivo del plan.' });
-    const leido = leerPlanRuta(rows, { anio, sectores: await sectores() });
+    const leido = leerPlanRuta(rows, { anio, sectores: await sectores(), mesDefecto: mesOk(paraMes) ? paraMes : null });
     // El archivo es la plantilla: rige desde el mes elegido (o el del archivo) y se repite cada mes.
     const desde = mesOk(paraMes) ? paraMes : leido.mes;
     const dias = aPlantilla(leido.dias);

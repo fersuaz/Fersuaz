@@ -7133,10 +7133,10 @@ async function importarPlan(rep, mes, alGuardar) {
   const leer = h('button', { class: 'btn', type: 'button' }, 'Leer archivo');
   const salida = h('div', { class: 'pr-import-salida', 'aria-live': 'polite' });
   const dl = dialogoPR(`Importar la ruta de ${rep.nombre}`, [
-    h('p', { class: 'hint' }, 'El archivo lleva las columnas DIA y RUTA/ITINERARIO, con las semanas marcadas "SEMANA 1", "SEMANA 2"… "San Cristóbal / Baní" quiere decir mañana en San Cristóbal y tarde en Baní.'),
+    h('p', { class: 'hint' }, 'Es el cronograma del representante: columnas DIA y RUTA/ITINERARIO, con las semanas marcadas "SEMANA 1", "SEMANA 2"… No necesita mes ni números de día. "San Cristóbal / Baní" quiere decir mañana en San Cristóbal y tarde en Baní.'),
     h('div', { class: 'field' }, h('span', { class: 'za-etq' }, 'Archivo de la ruta'), zonaArchivo(inp)),
     h('div', { class: 'field', style: 'max-width:16rem' }, h('label', { for: 'pr-para' }, 'Rige desde el mes'), mesInp),
-    h('p', { class: 'hint' }, 'Se carga una sola vez: desde ese mes se repite cada mes con sus fechas y feriados (semana 1 con semana 1, lunes con lunes). Puedes cambiarla cuando quieras.'),
+    h('p', { class: 'hint' }, 'Se carga una sola vez y rige desde ese mes: se repite cada mes con sus fechas y feriados (semana 1 con semana 1, lunes con lunes). Cuando cambie, carga el archivo actualizado y rige desde el mes que elijas; lo anterior queda en el historial.'),
     h('div', { class: 'acciones' }, leer), salida,
   ], { ok: null, cancelar: 'Cerrar', ancho: true });
   let leido = null;
