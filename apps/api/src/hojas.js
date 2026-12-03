@@ -37,8 +37,11 @@ const texto = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => (e[0] ===
 const unirT = (xml) => [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => texto(m[1])).join('');
 const colIdx = (ref) => { let n = 0; for (const c of ref.replace(/\d+/g, '')) n = n * 26 + (c.charCodeAt(0) - 64); return n - 1; };
 
+// Algunos programas guardan el Excel con prefijo en las etiquetas (<x:row>, <x:c>): se quitan para leerlo igual.
+const sinPrefijo = (xml) => (xml == null ? xml : xml.replace(/<(\/?)[A-Za-z][\w.-]*:(?=[A-Za-z])/g, '<$1'));
 function leerXlsx(buf) {
-  const leer = leerZip(buf);
+  const leerCrudo = leerZip(buf);
+  const leer = (ruta) => sinPrefijo(leerCrudo(ruta));
   const compartidos = [];
   const ss = leer('xl/sharedStrings.xml');
   if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) compartidos.push(unirT(m[1]));

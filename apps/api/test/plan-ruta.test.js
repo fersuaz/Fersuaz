@@ -45,6 +45,17 @@ test('cronograma sin mes en el título ni números de día: se lee por semanas y
   assert.deepEqual([r2.dias[0].dow, r2.dias[0].am.municipio], [4, 'Baní']);
 });
 
+test('Excel guardado con prefijos (<x:row>) y números de otro mes: se lee como plantilla del mes elegido', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { leerFilas } = await import('../src/hojas.js');
+  const filas = leerFilas(readFileSync(new URL('./fixtures/ruta-prefijo-ejemplo.xlsx', import.meta.url)), 'ruta.xlsx');
+  assert.ok(filas.length >= 7, 'se leen las filas');
+  const r = leerPlanRuta(filas, { mesDefecto: '2026-12' });
+  assert.deepEqual(r.dias.map((d) => [d.semana, d.dow, d.fecha]), [[1, 1, '2026-11-30'], [1, 2, '2026-12-01']], 'los números 14 y 15 de noviembre no mandan');
+  assert.deepEqual([r.dias[0].am.municipio, r.dias[0].pm.municipio, r.dias[0].extra[0].municipio], ['Villa Tapia', 'Salcedo', 'Tenares']);
+  assert.equal(r.avisos.filter((a) => /no caen/.test(a)).length, 0);
+});
+
 test('plantilla en cualquier mes: ciclo sin días repetidos, semanas que faltan y feriados', () => {
   const r = leerPlanRuta(FILAS, {});
   // Cada día pertenece a un solo mes: desde el lunes de su semana 1 hasta el día antes de la semana 1 siguiente
@@ -115,7 +126,7 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     assert.equal((await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, ger.t)).status, 403, 'solo el administrador');
     const vp = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11' }, adm.t);
     assert.equal(vp.status, 200, JSON.stringify(vp.body));
-    assert.deepEqual([vp.body.vistaPrevia, vp.body.archivo.mes, vp.body.plan.vigenteDesde, vp.body.plan.zona], [true, '2025-10', '2026-11', 'El Sur']);
+    assert.deepEqual([vp.body.vistaPrevia, vp.body.archivo.mes, vp.body.plan.vigenteDesde, vp.body.plan.zona], [true, '2026-11', '2026-11', 'El Sur']);
     assert.equal((await call('GET', '/api/planes-ruta?mes=2026-11', null, adm.t)).body.items[0].plan, null, 'la vista previa no guarda');
     const g = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo, paraMes: '2026-11', guardar: true }, adm.t);
     const plan = g.body.plan;

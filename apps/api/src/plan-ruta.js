@@ -55,7 +55,8 @@ function limpiarParte(t) {
  * Devuelve { provincia, municipio, lugar } o { provincia: null, municipio: null, lugar } si no se encontró.
  */
 export function ubicar(texto, sectores = new Map()) {
-  const k = sin(texto);
+  // Abreviaturas comunes: "V. Tapia" → Villa Tapia, "Sto. Dgo." → Santo Domingo, "S. F. de Macorís"…
+  const k = sin(texto).replace(/^v /, 'villa ').replace(/^sto /, 'santo ').replace(/ dgo$/, ' domingo').replace(/^s f /, 'san francisco ').replace(/^sn /, 'san ');
   if (!k) return null;
   const m = MUNI.get(k);
   if (m?.length === 1) return { ...m[0], lugar: null };
@@ -105,10 +106,12 @@ export function leerPlanRuta(filas, { anio, sectores, mesDefecto = null } = {}) 
   }
   // El archivo es el cronograma del representante (una plantilla por semanas): el mes del título es opcional.
   const porDefecto = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mesDefecto ?? '')) ? mesDefecto : hoyRD(new Date()).slice(0, 7);
-  const sinMes = !mes;
+  // Con el mes elegido ("rige desde"), el archivo es plantilla: el mes del título y los números de día no mandan.
+  const plantilla = Boolean(mesDefecto) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mesDefecto));
+  const sinMes = !mes || plantilla;
   if (sinMes) mes = Number(porDefecto.slice(5, 7));
   const diaDe = (c) => { const m = sin(c).match(/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo)(?: (\d{1,2}))?$/); return m ? { dow: DIAS[m[1]], n: m[2] ? Number(m[2]) : null } : null; };
-  const conNumero = rows.some((r, i) => { const d = diaDe(r[0]); return d && (d.n != null || /^\d{1,2}$/.test(rows[i + 1]?.[0] ?? '')); });
+  const conNumero = !plantilla && rows.some((r, i) => { const d = diaDe(r[0]); return d && (d.n != null || /^\d{1,2}$/.test(rows[i + 1]?.[0] ?? '')); });
   // El año: el que se pida, el del mes elegido o aquel en que los días de la semana coinciden con las fechas del archivo.
   const hoyY = Number(hoyRD(new Date()).slice(0, 4));
   const candidatos = anio ? [Number(anio)] : sinMes || !conNumero ? [Number(porDefecto.slice(0, 4))] : [hoyY, hoyY - 1, hoyY + 1, hoyY - 2];
@@ -146,11 +149,11 @@ export function leerPlanRuta(filas, { anio, sectores, mesDefecto = null } = {}) 
     const d = diaDe(r[0]);
     if (d) {
       soltar();
-      if (d.n != null) agregar(d.dow, r[1], d.n);
+      if (d.n != null && conNumero) agregar(d.dow, r[1], d.n);
       else pendiente = { dow: d.dow, ruta: r[1] ?? '' };
       continue;
     }
-    if (pendiente && /^\d{1,2}$/.test(r[0] ?? '')) {
+    if (pendiente && conNumero && /^\d{1,2}$/.test(r[0] ?? '')) {
       const ruta = [pendiente.ruta, r[1] ?? ''].filter(Boolean).join(' ').trim();
       const p0 = pendiente; pendiente = null; agregar(p0.dow, ruta, Number(r[0]));
     }
