@@ -40,9 +40,10 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       const pre = await preregistro?.buscar(data.email, data.role);
       const user = await store.createUser({
         ...rest, ...(pre ? { position: pre.posicion } : {}), ...(farmacia ? { farmaciaId: farmacia.id } : nueva ? { farmaciaId: nueva.id } : {}),
-        passwordHash: await hashPassword(password), status: pre || farmacia ? STATUS.ACTIVO : STATUS.PENDIENTE,
+        // Las dependientes entran de inmediato (con farmacia del catálogo o una nueva por validar): no esperan aprobación.
+        passwordHash: await hashPassword(password), status: pre || data.role === 'dependiente' ? STATUS.ACTIVO : STATUS.PENDIENTE,
       });
-      await store.addAudit({ action: pre ? 'registro_preaprobado' : farmacia ? 'registro_dependiente_farmacia' : 'registro_solicitado', entity: 'user', entityId: user.id, after: { role: user.role, ...(pre ? { position: user.position } : {}), ...(farmacia ? { farmaciaId: farmacia.id, farmacia: farmacia.nombre } : {}), ...(nueva ? { farmaciaId: nueva.id, farmaciaNueva: nueva.nombre } : {}) } });
+      await store.addAudit({ action: pre ? 'registro_preaprobado' : data.role === 'dependiente' ? 'registro_dependiente_farmacia' : 'registro_solicitado', entity: 'user', entityId: user.id, after: { role: user.role, ...(pre ? { position: user.position } : {}), ...(farmacia ? { farmaciaId: farmacia.id, farmacia: farmacia.nombre } : {}), ...(nueva ? { farmaciaId: nueva.id, farmaciaNueva: nueva.nombre } : {}) } });
       if (pre) await preregistro.confirmar(user, pre);
       if (medico) await registroMedico.crear(user, medico.datos);
       return publicUser(user);

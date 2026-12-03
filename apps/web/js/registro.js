@@ -214,9 +214,12 @@ form.addEventListener('submit', async (ev) => {
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
+      const correo = String(data.email ?? '');
       form.reset(); syncRoleFields(); showErrors(); pasoMax = 0; irA(0, false); resultados.replaceChildren(); elegida = null; manual.hidden = true; resultados.hidden = false;
       lugares.clear(); provs.clear(); muns.clear(); pintarElegidos(); mListo = false;
       setStatus('ok', body.message ?? 'Solicitud enviada. Te avisaremos cuando sea aprobada.');
+      // Cuenta creada: pasa a Iniciar sesión con su correo escrito y el mensaje (activa o por aprobar).
+      document.dispatchEvent(new CustomEvent('fz:registrado', { detail: { email: correo, message: body.message, activa: body.user?.status === 'activo' } }));
     } else {
       showErrors(body.fields); irAlPasoDe(body.fields ?? {});
       setStatus('error', body.error ?? 'No pudimos enviar tu solicitud. Revisa los datos e intenta de nuevo.');

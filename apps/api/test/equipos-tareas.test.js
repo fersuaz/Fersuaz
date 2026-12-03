@@ -16,7 +16,7 @@ test('registro: la dependiente siempre queda ligada a farmacia, provincia y muni
     const sinMun = await reg({ email: 'a@x.do', pharmacy: 'Farmacia Nueva Ejemplo', province: 'Espaillat' });
     assert.equal(sinMun.status, 422); assert.ok(sinMun.body.fields.municipio);
     const ok = await reg({ email: 'b@x.do', pharmacy: 'Farmacia Nueva Ejemplo', province: 'Espaillat', municipio: 'Moca' });
-    assert.equal(ok.status, 201, JSON.stringify(ok.body)); assert.equal(ok.body.user.status, 'pendiente_aprobacion');
+    assert.equal(ok.status, 201, JSON.stringify(ok.body)); assert.equal(ok.body.user.status, 'activo', 'la dependiente entra de inmediato; la farmacia nueva queda por validar');
     const f = (await data.list('farmacias'))[0];
     assert.deepEqual([f.nombre, f.provincia, f.municipio, f.estado], ['Farmacia Nueva Ejemplo', 'Espaillat', 'Moca', 'pendiente']);
     assert.equal(ok.body.user.farmaciaId, f.id);
