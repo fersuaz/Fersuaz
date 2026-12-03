@@ -11,6 +11,7 @@ import { normalizeName } from './validation.js';
 
 export const TIPOS_ESTABLECIMIENTO = {
   clinica: 'Clínica', hospital: 'Hospital', unap: 'UNAP', cpn: 'Centro de primer nivel', diagnostico: 'Centro diagnóstico', consultorio: 'Consultorio',
+  farmacia: 'Farmacia', // médicos que consultan o recetan desde una farmacia
 };
 const sinAcentos = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -345,7 +346,7 @@ export function createTerritorio({ data, users, audit, now = () => new Date() })
   // ------------------------------------------------------------ establecimientos
   function validarEst(input, e, { tipoLibre = false } = {}) {
     const tipo = tipoLibre ? 'farmacia' : tipoEstablecimiento(input.tipo);
-    if (!tipo) e.tipo = 'Elige el tipo: clínica, hospital, UNAP, centro de primer nivel, centro diagnóstico o consultorio.';
+    if (!tipo) e.tipo = 'Elige el tipo: clínica, hospital, UNAP, centro de primer nivel, centro diagnóstico, consultorio o farmacia.';
     const nombre = normalizeName(input.nombre);
     if (!nombre || nombre.length < 2) e.nombre = 'Escribe el nombre.';
     else if (nombre.length > 160) e.nombre = 'El nombre es demasiado largo.';

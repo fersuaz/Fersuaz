@@ -241,3 +241,32 @@ test('PostgreSQL: importar y precios del MICM dejan auditoría válida', { skip:
   assert.deepEqual(rows, [{ fuente: 'micm', n: 5 }]);
   await st.pool.end();
 });
+
+test('establecimiento tipo farmacia: lo agrega la gestión (validado) o un representante en su zona (pendiente)', async () => {
+  const { createServer } = await import('node:http');
+  const { createApp } = await import('../src/server.js');
+  const { MemoryStore } = await import('../src/store.js');
+  const { MemoryData } = await import('../src/data.js');
+  const { MemoryFiles } = await import('../src/files.js');
+  const { hashPassword } = await import('../src/security.js');
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const tok = {};
+    for (const [k, props] of Object.entries({ adm: { role: 'administrador' }, rep: { role: 'representante', position: 'Visitador' }, dep: { role: 'dependiente' } })) {
+      const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), ...props });
+      if (k === 'rep') await data.insert('zonas', { representanteId: u.id, provincias: ['San Cristóbal'], municipios: {}, excluidos: [] });
+      tok[k] = (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token;
+    }
+    const base = { tipo: 'farmacia', provincia: 'San Cristóbal', municipio: 'San Cristóbal' };
+    const a = await call('POST', '/api/territorio/establecimientos', { ...base, nombre: 'Farmacia Ejemplo Uno' }, tok.adm);
+    assert.equal(a.status, 201); assert.deepEqual([a.body.item.tipo, a.body.item.estado], ['farmacia', 'validado']);
+    const r = await call('POST', '/api/territorio/establecimientos', { ...base, nombre: 'Farmacia Ejemplo Dos' }, tok.rep);
+    assert.deepEqual([r.status, r.body.item.estado], [201, 'pendiente']);
+    assert.equal((await call('POST', '/api/territorio/establecimientos', { ...base, provincia: 'Azua', municipio: 'Azua de Compostela', nombre: 'Farmacia Lejos' }, tok.rep)).status, 403, 'fuera de su zona');
+    assert.equal((await call('POST', '/api/territorio/establecimientos', { ...base, nombre: 'Farmacia Ejemplo Uno' }, tok.rep)).status, 409, 'ya existe');
+    assert.equal((await call('POST', '/api/territorio/establecimientos', { ...base, nombre: 'Farmacia X' }, tok.dep)).status, 403);
+  } finally { server.close(); }
+});
