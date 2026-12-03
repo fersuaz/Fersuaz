@@ -1692,6 +1692,47 @@ function listasBasePortalAnterior(texto) {
   return { economicos: lista('ECONOMIC_PROFILES'), tabla: lista('TABLE_PROFILES') };
 }
 
+/**
+ * Corte "empezar desde cero" de los aportes mensual y por rango. Primero muestra qué deja de figurar como
+ * pendiente; al aplicar, los meses de antes quedan saldados en el historial (no se borra nada).
+ */
+function seccionCorteAportes(recargar) {
+  const res = h('div', { 'aria-live': 'polite' });
+  const mesIn = h('input', { type: 'month', id: 'corte-mes', value: mesActual(), max: mesActual() });
+  const chk = (id, txt) => h('label', { for: id }, h('input', { type: 'checkbox', id, checked: true }), ` ${txt}`);
+  const tipos = () => ['mensual', 'rango'].filter((t) => document.getElementById(`corte-${t}`)?.checked);
+  const ver = h('button', { class: 'btn btn-sec', type: 'button' }, 'Ver qué cambia');
+  ver.addEventListener('click', async () => {
+    res.replaceChildren(h('p', { class: 'hint' }, 'Calculando…')); ver.disabled = true;
+    try {
+      const r = (await api('POST', '/api/aportes/corte/estimar', { mes: mesIn.value, tipos: tipos() })).item;
+      const motivo = h('textarea', { id: 'corte-motivo', rows: 2, maxlength: 300, placeholder: 'Ejemplo: a estos médicos ya no se les debe; se empieza de cero.' });
+      const aplicar = h('button', { class: 'btn', type: 'button' }, 'Empezar desde cero');
+      aplicar.addEventListener('click', async () => {
+        if (motivo.value.trim().length < 5) { motivo.focus(); aviso('Escribe el motivo del corte.', 'error'); return; }
+        if (!(await confirmar('Empezar desde cero', `${fmtN.format(r.medicos)} médico(s) de ${r.tipos.map((t) => APORTE_NOMBRE[t].toLowerCase()).join(' y ')}. Lo de antes de ${nombreMesLargo(r.mes)} queda saldado: deja de figurar ${RD(r.totalQuita)} como pendiente o por pagar. Los meses y pagos no se borran; quedan en el historial.`))) return;
+        aplicar.disabled = true;
+        try { await api('POST', '/api/aportes/corte', { mes: r.mes, tipos: r.tipos, motivo: motivo.value, aplicar: true }); recargar(); }
+        catch (e) { aplicar.disabled = false; aviso(e.message, 'error'); }
+      });
+      res.replaceChildren(
+        h('p', {}, `${fmtN.format(r.medicos)} médico(s); ${fmtN.format(r.conSaldo)} con saldo que deja de figurar. Total: ${RD(r.totalQuita)}.`),
+        tabla([
+          { t: 'Médico', v: (x) => x.medico }, { t: 'Modalidad', v: (x) => APORTE_NOMBRE[x.tipo] },
+          { t: 'Figura hoy', num: true, filtro: false, v: (x) => RD(x.antes) }, { t: 'Después del corte', num: true, filtro: false, v: (x) => RD(x.despues) },
+          { t: 'Corte anterior', v: (x) => (x.corteActual ? nombreMesLargo(x.corteActual) : '') },
+        ], r.filas, ['No hay médicos en esas modalidades', 'Agrega médicos o elige otra modalidad.'], { porPagina: 15, buscar: true }),
+        h('div', { class: 'field' }, h('label', { for: 'corte-motivo' }, 'Motivo (queda en el historial)'), motivo),
+        h('div', { class: 'acciones' }, aplicar));
+    } catch (e) { res.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, e.message)); } finally { ver.disabled = false; }
+  });
+  return h('div', {},
+    h('p', { class: 'hint' }, 'Para los médicos de aporte mensual y por rango a los que ya no se les debe. Desde el mes que elijas el sistema cuenta de cero; lo de antes queda saldado en el historial. Lo anual no cambia.'),
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'corte-mes' }, 'Empezar desde'), mesIn),
+      h('fieldset', { class: 'field corte-tipos' }, h('legend', {}, 'Modalidades'), h('div', { class: 'corte-opciones' }, chk('corte-mensual', 'Mensual'), chk('corte-rango', 'Por rango')))),
+    h('div', { class: 'acciones' }, ver), res);
+}
+
 /** Importar el historial de aportes del portal anterior: archivo → vista previa → decisión → importar. */
 function seccionImportarAportes() {
   const caja = h('div', { class: 'ap-importar' });
@@ -1893,12 +1934,13 @@ V.aportes = async () => {
       ].filter(Boolean));
     } catch (e) { cierre.append(h('div', { class: 'aviso error' }, e.message)); }
   } else cierre.append(h('div', { class: 'aviso' }, 'Primero configura esta modalidad.'));
-  return vistaS('aportes', ['medicos', 'cerrar', 'config', 'importar'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (monto según cuántas recetas tuvo en el mes). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
+  return vistaS('aportes', ['medicos', 'cerrar', 'config', 'corte', 'importar'], 'Aportes a médicos', 'Tres modalidades independientes: anual (por metas y categorías), mensual (monto fijo) y rango (monto según cuántas recetas tuvo en el mes). Todo se calcula en el servidor con las recetas aprobadas; los meses cerrados y los pagos quedan en el historial.',
     h('div', { class: 'kpi-ver', style: 'margin-top:0' }, h('span', { class: 'kpi-etq' }, 'Modalidad'), segmentos('Modalidad de aporte', APORTE_TIPOS, tipo, (t) => irA('aportes', { tipo: t, sec: q.sec || 'medicos' }))),
     cifras,
     S('medicos', 'Médicos', puedeGestionAportes() ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarParticipacion(tipo)) recargar(); } }, 'Agregar médico')) : null, tablaMedicos),
     S('cerrar', 'Cerrar mes', h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'ap-mes' }, 'Mes'), mesIn)), cierre),
     S('config', 'Configuración', ...formConfigAporte(tipo, cfg, meds, recargar)),
+    ['administrador', 'gerencia'].includes(yo.role) ? S('corte', 'Empezar desde cero', seccionCorteAportes(recargar)) : null,
     yo.role === 'administrador' ? S('importar', 'Importar historial', seccionImportarAportes()) : null);
 };
 
@@ -2070,7 +2112,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción · ${RD(dd.monto)}`)))) : null))) : null;
   const nombreMed = new Map([...p.periodos.flatMap((x) => (x.resultado.meds ?? []).map((m) => [m.medicamentoId, m.medicamento])), ...(p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento])].filter(([, n]) => n));
   const periodos = tabla([
-    { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null] },
+    { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null, x.saldadoCorte ? sub('Saldado al empezar desde cero') : null] },
     { t: p.tipo === 'rango' ? 'Recetas válidas' : 'Medicamentos', v: (x) => (x.resultado.fueraDeModalidad ? 'En otra modalidad' : p.tipo === 'rango' ? textoRango(x.resultado)
       : (x.resultado.meds ?? []).filter((m) => m.cajas > 0 || m.pct > 0).map((m) => `${nombreMed.get(m.medicamentoId) ?? m.medicamento ?? 'Medicamento'} ${m.categoria ?? ''}: ${m.cajas != null ? `${fmtN.format(m.cajas)} caja(s), ` : ''}${fmtN.format(m.pct ?? 0)} % de prescripción${p.tipo === 'anual' && m.monto ? `, vale ${RD(m.monto)} en el ciclo` : ''}`).join('; ') || 'Sin actividad') },
     { t: 'Logro', v: (x) => (x.logrado ? h('span', { class: 'chip ok' }, 'Logrado') : h('span', { class: 'chip pendiente' }, 'Sin logro')) },

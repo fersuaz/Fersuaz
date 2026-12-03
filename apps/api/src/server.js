@@ -466,7 +466,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => ({ item: await aportes.detalle(me, p[1]) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
   ruta('GET', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p }) => banco.verMedico(me, p[1]));
-  ruta('POST', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p, body }) => ({ item: await banco.guardarMedico(me, p[1], body ?? {}) }));
+  ruta('POST', '/api/aportes/corte', async ({ me, body }) => ({ item: await aportes.corte(me, body ?? {}) }));
+  ruta('POST', '/api/aportes/corte/estimar', async ({ me, body }) => ({ item: await aportes.corte(me, { ...(body ?? {}), aplicar: false }) }));
+  ruta('POST', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p, body }) => {
+    const item = await banco.guardarMedico(me, p[1], body ?? {});
+    // Si la cuenta ya era de una ficha de la base existente, se une a ella (sin duplicar al médico).
+    const unida = await medicos.unirPorCuenta(me, p[1]);
+    return { item, unidaCon: unida ? { id: unida.id, nombre: unida.nombre } : null };
+  });
   ruta('GET', '/api/aportes/bancos', () => ({ bancos: Object.entries(BANCOS_MEDICO).map(([value, label]) => ({ value, label })), tipos: Object.entries(TIPOS_CUENTA).map(([value, label]) => ({ value, label })) }));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/modalidad$/, async ({ me, p, body }) => aportes.cambiarModalidad(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/mensaje$/, async ({ me, p, body }) => aportes.enviarMensaje(me, p[1], body ?? {}));

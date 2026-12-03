@@ -8,6 +8,7 @@ import { telefonoRD } from './comercial.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { leerHoja } from './hojas.js';
 import { emparejar } from './ventas.js';
+import { buscadorMedicos, claveMedico } from './aportes-importar.js';
 
 export const ESPECIALIDADES = Object.freeze([
   'Medicina general', 'Medicina familiar', 'Medicina interna', 'Pediatría', 'Ginecología y obstetricia', 'Cardiología', 'Neumología',
@@ -203,6 +204,54 @@ export function createMedicos({ data, audit, lector, users }) {
     return Object.keys(e).length ? { errores: e } : { datos: { especialidad, lugares, aporteSolicitado: aporte } };
   }
   /** Al registrarse: crea los lugares nuevos (pendientes) y su ficha de médico ligada a la cuenta, o la liga a una que ya existía. */
+  /**
+   * La ficha que ya existía para un médico que se registra (importada del portal anterior o creada por el equipo):
+   * mismo nombre (en cualquier orden, con o sin título) y sin cuenta en el portal. Si su municipio se conoce, debe
+   * coincidir con uno de los lugares que escribió; si hay dos posibles, no se une (lo resuelve la cuenta de banco).
+   */
+  function fichaPrevia(lista, nombre, munis) {
+    const libres = lista.filter((m) => !m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon);
+    const { x } = buscadorMedicos(libres)(nombre);
+    if (!x) return null;
+    const sinLugar = !x.municipio || x.municipio === POR_CONFIRMAR || x.municipio === 'Por confirmar';
+    return sinLugar || munis.has(x.municipio) ? x : null;
+  }
+
+  /**
+   * El médico registrado guarda su cuenta de banco. Si esa cuenta ya estaba en otra ficha sin cuenta en el portal
+   * (la base existente), es el mismo médico: su cuenta del portal pasa a la ficha original, que conserva sus aportes
+   * e historial, y la ficha nueva queda inactiva y unida a la original. No se borra nada.
+   */
+  async function unirPorCuenta(actor, medicoId) {
+    const nueva = await data.get('medicos', String(medicoId));
+    if (!nueva?.usuarioId || actor?.role !== 'medico' || nueva.usuarioId !== actor.id) return null;
+    const cuentas = await data.list('cuentasBanco');
+    const mia = cuentas.find((c) => c.medicoId === nueva.id);
+    if (!mia) return null;
+    const otra = cuentas.find((c) => c.medicoId && c.medicoId !== nueva.id && c.numero === mia.numero && c.banco === mia.banco);
+    if (!otra) return null;
+    const original = await data.get('medicos', otra.medicoId);
+    if (!original || original.usuarioId || original.fusionadoCon || original.estado === 'inactivo') return null;
+    // Si la ficha nueva ya tiene aportes propios, no se une sola: lo revisa la gerencia.
+    if ((await data.list('aporteParticipaciones', { medicoId: nueva.id })).length) return null;
+    // El nombre también debe parecerse: la cuenta sola no basta si es de otra persona (p. ej. un familiar).
+    const a = new Set(claveMedico(original.nombre).split(' ')); const b = claveMedico(nueva.nombre).split(' ').filter(Boolean);
+    if (b.filter((w) => a.has(w)).length < Math.min(2, b.length)) return null;
+    const lugares = nueva.lugares?.length ? nueva.lugares : original.lugares;
+    const patch = { usuarioId: nueva.usuarioId, lugares, especialidad: nueva.especialidad && nueva.especialidad !== POR_CONFIRMAR ? nueva.especialidad : original.especialidad,
+      aporteSolicitado: nueva.aporteSolicitado ?? original.aporteSolicitado ?? null,
+      ...(nueva.establecimientoId ? { establecimientoId: nueva.establecimientoId, centro: nueva.centro, provincia: nueva.provincia, municipio: nueva.municipio } : {}),
+      ...(nueva.tratamiento && !original.tratamiento ? { tratamiento: nueva.tratamiento } : {}) };
+    await data.update('medicos', nueva.id, { usuarioId: null, estado: 'inactivo', fusionadoCon: original.id });
+    const unida = await data.update('medicos', original.id, patch);
+    // La cuenta más reciente (la que acaba de escribir) queda en la ficha original; la otra se desliga sin borrarse.
+    await data.update('cuentasBanco', otra.id, { medicoId: null, actualizadoPor: actor.id });
+    await data.update('cuentasBanco', mia.id, { medicoId: original.id, actualizadoPor: actor.id });
+    for (const r of await data.list('recetas', { medicoId: nueva.id })) await data.update('recetas', r.id, { medicoId: original.id });
+    await audit({ actorId: actor.id, action: 'medico_unido_por_cuenta', entity: 'medico', entityId: original.id, before: { duplicado: nueva.id }, after: { usuarioId: nueva.usuarioId } });
+    return unida;
+  }
+
   async function crearDesdeRegistro(user, { especialidad, lugares, aporteSolicitado = null }) {
     const finales = [];
     for (const l of lugares) {
@@ -210,9 +259,8 @@ export function createMedicos({ data, audit, lector, users }) {
       const x = await data.insert('establecimientos', { nombre: l.nombre, tipo: l.tipo, provincia: l.provincia, municipio: l.municipio, estado: 'pendiente', fuente: 'manual', creadoPor: user.id });
       finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
     }
-    const clave = sinTilde(limpiarNombre(user.fullName).nombre);
     const munis = new Set(finales.map((l) => l.municipio));
-    const existente = (await data.list('medicos')).find((m) => !m.usuarioId && m.estado !== 'inactivo' && sinTilde(limpiarNombre(m.nombre).nombre) === clave && munis.has(m.municipio));
+    const existente = fichaPrevia(await data.list('medicos'), user.fullName, munis);
     const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
     const m = existente ? await data.update('medicos', existente.id, base) : await data.insert('medicos', { nombre: limpiarNombre(user.fullName).nombre, ...base, estado: 'pendiente', fuente: 'registro', creadoPor: user.id });
     await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length, aporteSolicitado } });
@@ -370,6 +418,6 @@ export function createMedicos({ data, audit, lector, users }) {
     return { resumen, errores };
   }
 
-  return { registrar, editar, listar, leerDocumento, confirmarDocumento, especialidades: () => ESPECIALIDADES, iaActiva: () => Boolean(lector?.activo),
+  return { registrar, unirPorCuenta, editar, listar, leerDocumento, confirmarDocumento, especialidades: () => ESPECIALIDADES, iaActiva: () => Boolean(lector?.activo),
     lugaresParaRegistro, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, actualizarMiPerfil };
 }
