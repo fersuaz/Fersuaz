@@ -9,8 +9,10 @@ export class MemoryStore {
   constructor() { this.users = new Map(); this.audit = []; }
 
   async findUserByEmail(email) {
-    for (const u of this.users.values()) if (u.email && u.email === email) return u;
-    return null;
+    // Sin importar mayúsculas ni espacios guardados de más; si hay dos, primero la activa.
+    const k = String(email ?? '').trim().toLowerCase();
+    const xs = [...this.users.values()].filter((u) => u.email && u.email.trim().toLowerCase() === k);
+    return xs.find((u) => u.status === 'activo') ?? xs[0] ?? null;
   }
   async findUserByUsername(username) {
     const k = String(username ?? '').toLowerCase();
@@ -34,8 +36,8 @@ export class MemoryStore {
   async listUsers() { return [...this.users.values()]; }
   async addAudit(entry) { this.audit.push({ at: new Date().toISOString(), ...entry }); }
   /** Auditoría de quien hizo algo (más reciente primero). */
-  async listAudit({ actorId = null, actions = null, limit = 300 } = {}) {
-    return this.audit.filter((a) => (!actorId || a.actorId === actorId) && (!actions || actions.includes(a.action))).slice(-limit).reverse()
+  async listAudit({ actorId = null, actions = null, entityId = null, limit = 300 } = {}) {
+    return this.audit.filter((a) => (!actorId || a.actorId === actorId) && (!actions || actions.includes(a.action)) && (!entityId || String(a.entityId) === String(entityId))).slice(-limit).reverse()
       .map((a) => ({ at: a.at, actorId: a.actorId ?? null, action: a.action, entity: a.entity, entityId: a.entityId ?? null, before: a.before ?? null, after: a.after ?? null }));
   }
 }
@@ -60,7 +62,8 @@ export class PostgresStore {
     };
   }
   async findUserByEmail(email) {
-    const { rows } = await this.pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    // Sin importar mayúsculas ni espacios guardados de más; si hay dos, primero la activa.
+    const { rows } = await this.pool.query("SELECT * FROM users WHERE lower(btrim(email)) = lower(btrim($1)) ORDER BY (status = 'activo') DESC, created_at LIMIT 1", [String(email ?? '')]);
     return this.#map(rows[0]);
   }
   async findUserByUsername(username) {
@@ -99,9 +102,10 @@ export class PostgresStore {
     const { rows } = await this.pool.query('SELECT * FROM users ORDER BY full_name');
     return rows.map((r) => this.#map(r));
   }
-  async listAudit({ actorId = null, actions = null, limit = 300 } = {}) {
+  async listAudit({ actorId = null, actions = null, entityId = null, limit = 300 } = {}) {
     const w = []; const v = [];
     if (actorId) { v.push(actorId); w.push(`actor_id = $${v.length}`); }
+    if (entityId) { v.push(String(entityId)); w.push(`entity_id = $${v.length}`); }
     if (actions?.length) { v.push(actions); w.push(`action = ANY($${v.length})`); }
     v.push(Math.min(Number(limit) || 300, 1000));
     const { rows } = await this.pool.query(`SELECT * FROM audit_logs ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${v.length}`, v);

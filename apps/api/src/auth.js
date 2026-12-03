@@ -53,9 +53,12 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       const id = String(email ?? '').trim().toLowerCase();
       const user = id.includes('@') ? await store.findUserByEmail(id) : await store.findUserByUsername?.(id);
       const valid = user && (await verifyPassword(String(password ?? ''), user.passwordHash));
-      if (!valid) throw new AuthError(401, 'Correo, usuario o contraseña incorrectos.');
-      if (user.status === STATUS.PENDIENTE) throw new AuthError(403, 'Tu cuenta espera aprobación de la gerencia.');
-      if (user.status !== STATUS.ACTIVO) throw new AuthError(403, 'Tu cuenta no está activa. Contacta al administrador.');
+      // Cada intento queda registrado (nunca la contraseña) para que la administración vea por qué alguien no entra.
+      const registrar = (accion, motivo) => store.addAudit({ actorId: user?.id ?? null, action: accion, entity: user ? 'user' : 'login', entityId: user?.id ?? id.slice(0, 120), after: motivo ? { motivo, login: id.slice(0, 120) } : { login: id.slice(0, 120) } }).catch(() => {});
+      if (!valid) { await registrar('ingreso_fallido', user ? 'clave' : 'no_existe'); throw new AuthError(401, 'Correo, usuario o contraseña incorrectos.'); }
+      if (user.status === STATUS.PENDIENTE) { await registrar('ingreso_fallido', 'pendiente'); throw new AuthError(403, 'Tu cuenta espera aprobación de la gerencia.'); }
+      if (user.status !== STATUS.ACTIVO) { await registrar('ingreso_fallido', 'inactiva'); throw new AuthError(403, 'Tu cuenta no está activa. Contacta al administrador.'); }
+      await registrar('ingreso');
       return publicUser(user);
     },
 

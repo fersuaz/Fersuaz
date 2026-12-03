@@ -66,7 +66,9 @@ test('flujo: registro → pendiente → aprobación → login', () => withServer
   const login = await call('POST', '/api/auth/login', { email: base.email, password: base.password });
   assert.equal(login.status, 200); assert.ok(login.body.token);
   assert.equal((await call('POST', '/api/auth/login', { email: base.email, password: 'malaClave123' })).status, 401);
-  assert.equal(store.audit.at(-1).action, 'registro_aprobado'); assert.equal(store.audit.at(-1).actorId, sup.id);
+  const aprob = store.audit.filter((a) => a.action === 'registro_aprobado').at(-1);
+  assert.equal(aprob.actorId, sup.id);
+  assert.deepEqual(store.audit.slice(-2).map((a) => [a.action, a.after?.motivo ?? null]), [['ingreso', null], ['ingreso_fallido', 'clave']], 'cada intento queda registrado');
   assert.ok(fin);
 }));
 

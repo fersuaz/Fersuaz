@@ -43,6 +43,7 @@ import { createSugerencias } from './sugerencias.js';
 import { signSession, verifySession } from './security.js';
 import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
 import { createBuscador } from './buscador.js';
+import { createAcceso } from './acceso.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -207,6 +208,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
   const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), lineasVenta: (items) => c.lineasVenta(items), lector: lectorIA, now: now ?? (() => new Date()) });
   const altas = createAltaRepresentantes({ store, t, v, data });
+  const acceso = createAcceso({ store, altas, data });
   const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
 
   // Registro automático desde Google Maps (recorre municipios y guarda lo que falte)
@@ -762,6 +764,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     hoteles: (me) => hoteles.listar(me, {}),
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
+  // Revisar por qué alguien no puede entrar, y restablecer su contraseña.
+  ruta('GET', '/api/usuarios/acceso', async ({ me, q }) => acceso.revisar(me, q.get('login') ?? ''));
+  ruta('POST', /^\/api\/usuarios\/([\w-]+)\/restablecer-clave$/, async ({ me, p }) => acceso.restablecer(me, p[1]));
   ruta('GET', '/api/buscar', async ({ me, q }) => buscador.buscar(me, q.get('q') ?? ''));
   ruta('GET', '/api/lugares/foto', async ({ q }) => { const img = await fotosL.imagen(q.get('n'), q.get('w')); return { raw: { ...img, cache: 'public, max-age=86400' } }; }, { auth: false });
   ruta('POST', '/api/lugares/fotos/traer', async ({ me, body }) => ({ item: await fotosL.traer(me, body ?? {}) }));
