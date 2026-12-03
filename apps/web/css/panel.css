@@ -1832,3 +1832,4 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .rf-dif.distinto { color: #8E2F1C; font-weight: 600; }
 .rf-meds .cv-linea select, .rf-meds .cv-linea input { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1.5px solid var(--linea); border-radius: 12px; font: inherit; background: #fff; color: var(--tinta); box-sizing: border-box; }
 .rf-meds .cv-linea select:focus-visible, .rf-meds .cv-linea input:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 1px; }
+.deps-filtro { margin: 0 0 1rem; }
