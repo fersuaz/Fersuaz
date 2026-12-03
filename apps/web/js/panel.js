@@ -2312,18 +2312,34 @@ V.metas = async () => {
     tabla([{ t: 'Representante', v: (x) => [x.representante.nombre, x.promedio != null ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Promedio ${x.promedio}%`) : null] },
       ...[...new Map(xs.flatMap((x) => x.metricas).map((m) => [m.clave, m.nombre])).entries()].map(([k, t]) => ({ t, v: (x) => { const m = x.metricas.find((y) => y.clave === k); return m ? barraMeta(m, av.dias) : h('span', { style: 'color:var(--texto-2)' }, 'Sin meta de recetas'); } }))], xs, ['', ''], { exportar: { nombre: `metas-${pos.toLowerCase()}-${mes}`, titulo: `Metas ${pos} ${mes}` } }))) : [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos con metas'), 'Vendedores, PVC, visitadores y promotoras aparecen aquí.')]), nota ? h('p', { class: 'hint' }, nota) : null));
   if (ES_GER()) {
+    // Una posición a la vez (control segmentado): visitas y recetas en grupos separados, con la unidad en cada campo.
+    const ETQ = { visitasFarmacias: ['Farmacias', 'veces al mes'], visitasCentros: ['Centros de salud', 'veces al mes'], visitasMedicos: ['Médicos de su cartera', 'veces al mes'],
+      recetas: ['Recetas', 'al mes'], medicamentosPorReceta: ['Medicamentos por receta', 'promedio'], volumen: ['Volumen recetado', 'RD$ al mes'], pacientes: ['Pacientes', 'al mes'] };
+    const campoMeta = (pos, k) => {
+      const m = cfg.metricas[k]; const [t, u] = ETQ[k] ?? [m.etiquetaMeta ?? m.nombre, m.unidad];
+      const id = `meta-${pos}-${k}`;
+      const inp = h('input', { id, name: k, type: 'number', min: 0, step: m.decimal ? 0.1 : 1, inputmode: m.decimal ? 'decimal' : 'numeric', value: cfg.porPosicion?.[pos]?.[k] ?? '', placeholder: 'Sin meta', 'aria-describedby': `${id}-u ${id}-e` });
+      return h('div', { class: 'field meta-campo' }, h('label', { for: id }, t), h('div', { class: 'meta-entrada' }, inp, h('span', { id: `${id}-u`, class: 'meta-unidad' }, u)), h('p', { class: 'error', id: `${id}-e`, dataset: { for: k } }));
+    };
     const formPos = (pos) => {
       const ks = cfg.porPosicionMetricas[pos];
-      const b = h('button', { class: 'btn-sec', type: 'submit' }, `Guardar metas de ${pos}`);
-      const f = h('form', { class: 'tarjeta', novalidate: true, style: 'margin-bottom:1rem' }, h('h2', {}, pos),
-        h('div', { class: 'form-fila' }, ks.map((k) => campo(k, cfg.metricas[k].etiquetaMeta ?? `${cfg.metricas[k].nombre}${cfg.metricas[k].unidad === 'RD$' ? ' (RD$)' : ''} por mes`, { type: 'number', min: 0, step: cfg.metricas[k].decimal ? 0.1 : 1, inputmode: cfg.metricas[k].decimal ? 'decimal' : 'numeric', value: cfg.porPosicion?.[pos]?.[k] ?? '' }))),
+      const vis = ks.filter((k) => k.startsWith('visitas')); const rec = ks.filter((k) => !k.startsWith('visitas'));
+      const b = h('button', { class: 'btn', type: 'submit' }, `Guardar metas de ${pos}`);
+      const ayudaVis = { Vendedor: 'Cuántas veces al mes visita cada farmacia de su zona.', PVC: 'Cuántas veces al mes visita cada lugar de su zona y cada médico de su cartera.', Visitador: 'Cuántas veces al mes visita cada lugar de su zona y cada médico de su cartera.' }[pos];
+      const grupo = (titulo, ayuda, extra, keys) => h('fieldset', { class: 'metas-grupo' }, h('legend', {}, titulo), ayuda ? h('p', { class: 'hint' }, ayuda) : null, extra, h('div', { class: 'metas-campos' }, keys.map((k) => campoMeta(pos, k))));
+      const interruptor = pos !== 'Promotora' ? interruptorRecetas(pos, cfg, av.items.filter((x) => x.representante.posicion === pos).map((x) => x.representante.id)) : null;
+      const f = h('form', { class: 'tarjeta metas-form', novalidate: true },
+        h('h2', {}, pos === 'Promotora' ? 'Promotoras' : `${pos}es`.replace('PVCes', 'PVC')),
+        vis.length ? grupo('Visitas', `${ayudaVis} La meta del mes es veces × lugares (2 veces × 100 farmacias = 200 visitas).`, null, vis) : null,
+        rec.length ? grupo('Recetas', pos === 'Promotora' ? 'Las promotoras siempre tienen metas de recetas. Cuentan solo las aprobadas.' : 'Cuentan solo las recetas aprobadas, y solo si están activas para esta posición.', interruptor, rec) : null,
         h('div', { class: 'acciones' }, b));
       f.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(f, b, () => api('POST', '/api/metas/posicion', { posicion: pos, valores: Object.fromEntries(ks.map((k) => [k, f[k].value])) }))) router(); });
-      if (pos !== 'Promotora') f.querySelector('h2').after(interruptorRecetas(pos, cfg, av.items.filter((x) => x.representante.posicion === pos).map((x) => x.representante.id)));
-      else f.querySelector('h2').after(h('p', { class: 'hint' }, 'Las promotoras siempre tienen metas de recetas.'));
       return f;
     };
-    bloques.push(S('posicion', 'Metas por posición', h('p', { class: 'hint' }, 'Aplican a todos los de esa posición, cada mes. Las visitas se fijan como veces al mes por lugar: la meta del mes es veces × lugares de su zona (por ejemplo, 2 veces × 100 farmacias = 200 visitas). Vendedor: farmacias. Visitador y PVC (visitador y vendedor a la vez): farmacias y centros de salud. Recetas (recetas, medicamentos por receta, volumen a precio del catálogo y pacientes): siempre en promotoras; en las demás posiciones, solo si se activan. Cuentan solo las recetas aprobadas.'), ['Vendedor', 'PVC', 'Visitador', 'Promotora'].map(formPos)));
+    const POSICIONES = ['Vendedor', 'PVC', 'Visitador', 'Promotora'];
+    const posSel = POSICIONES.includes(param('pos')) ? param('pos') : 'Vendedor';
+    bloques.push(S('posicion', 'Metas por posición', h('p', { class: 'hint' }, 'Aplican a todos los de esa posición, cada mes. Elige la posición para ver y cambiar sus metas.'),
+      h('div', { class: 'metas-pos-seg' }, segmentos('Posición', POSICIONES.map((p) => [p, p === 'Promotora' ? 'Promotoras' : `${p}es`.replace('PVCes', 'PVC')]), posSel, (p) => irA('metas', { mes, sec: 'posicion', pos: p }))), formPos(posSel)));
     const reps = av.items.map((x) => x.representante);
     const rep = param('rep') || '';
     const sel = campo('rep', 'Representante', { options: reps.map((r) => ({ value: r.id, label: `${r.nombre} (${r.posicion})` })), value: rep, placeholder: 'Elige el representante' });
