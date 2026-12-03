@@ -5,7 +5,7 @@
 // - Un representante solo recibe los territorios donde está ACTIVO en el equipo: el filtro va en la consulta.
 import { AuthError as HttpError } from './auth.js';
 import { DIVISION } from './datos/division-territorial.js';
-import { solapes } from './territorio.js';
+import { solapes, provinciaOficial, municipioOficial } from './territorio.js';
 
 export const EDITAN = Object.freeze(['administrador', 'gerencia']);
 export const CONSULTAN = Object.freeze(['administrador', 'gerencia', 'supervisor', 'finanzas']);
@@ -44,6 +44,50 @@ export function comoZona(lugares = []) {
   const provincias = []; const municipios = {};
   for (const l of lugares) { provincias.push(l.provincia); if (l.municipios?.length) municipios[l.provincia] = [...l.municipios]; }
   return { provincias, municipios };
+}
+// Lugares que el reporte nombra distinto a la división oficial (distritos municipales y nombres cortos).
+const LUGAR_ALIAS = {
+  rincon: ['La Vega', 'Jima Abajo'], jima: ['La Vega', 'Jima Abajo'], 'jima abajo': ['La Vega', 'Jima Abajo'], 'jima arriba': ['La Vega', 'Jima Abajo'], tireo: ['La Vega', 'Constanza'],
+};
+const sinTildeL = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** Un lugar del nombre del reporte: su provincia y municipio oficiales, o la provincia completa, o null si no se reconoce. */
+export function lugarOficial(nombre) {
+  const k = sinTildeL(nombre); if (!k) return null;
+  if (LUGAR_ALIAS[k]) return { provincia: LUGAR_ALIAS[k][0], municipio: LUGAR_ALIAS[k][1] };
+  // El nombre exacto de una provincia (Puerto Plata, Santo Domingo, La Vega) es la provincia completa.
+  const exacta = Object.keys(DIVISION).find((p) => sinTildeL(p) === k);
+  if (exacta) return { provincia: exacta, municipio: null };
+  const hallados = Object.keys(DIVISION).map((p) => [p, municipioOficial(p, nombre)]).filter(([, m]) => m);
+  if (hallados.length === 1) return { provincia: hallados[0][0], municipio: hallados[0][1] };
+  const prov = provinciaOficial(nombre);
+  if (prov) return { provincia: prov, municipio: null };
+  return null; // no existe o es ambiguo (el mismo nombre en dos provincias)
+}
+/**
+ * Lee el nombre del territorio en el reporte ("Cotuí, Rincón, Jima y Fantino") y devuelve sus lugares con la provincia
+ * de cada uno: [{ provincia, municipios }], más los nombres que no se reconocen.
+ */
+export function lugaresDeNombre(nombre) {
+  const partes = String(nombre ?? '').replace(/\([^)]*\)/g, ' ').split(/,|\s+y\s+|\s+e\s+|\//i).map((x) => x.trim()).filter(Boolean);
+  const por = new Map(); const sinReconocer = []; const nombres = [];
+  for (const x of partes) {
+    const l = lugarOficial(x);
+    if (!l) { sinReconocer.push(x); continue; }
+    nombres.push({ texto: x, ...l });
+    if (!por.has(l.provincia)) por.set(l.provincia, new Set());
+    if (l.municipio === null) por.set(l.provincia, null); // la provincia completa
+    else if (por.get(l.provincia)) por.get(l.provincia).add(l.municipio);
+  }
+  return { lugares: [...por].map(([provincia, ms]) => ({ provincia, municipios: ms ? [...ms] : [] })), nombres, sinReconocer };
+}
+/** Lugares que el nombre del reporte menciona y que el territorio no incluye. */
+export function faltanEnTerritorio(nombre, lugares = []) {
+  const z = comoZona(lugares);
+  return lugaresDeNombre(nombre).nombres.filter((n) => {
+    if (!z.provincias.includes(n.provincia)) return true;
+    const ms = z.municipios[n.provincia];
+    return n.municipio && ms?.length ? !ms.includes(n.municipio) : false;
+  });
 }
 /** ¿El miembro está vigente en la fecha? */
 export const vigente = (m, dia) => m.activo === true && m.desde <= dia && (!m.hasta || m.hasta >= dia);
@@ -108,6 +152,13 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
       .sort((a, b) => POSICIONES_EQUIPO.indexOf(a.posicion) - POSICIONES_EQUIPO.indexOf(b.posicion) || a.nombre.localeCompare(b.nombre, 'es'));
   }
 
+  /** Si la zona del representante cubre el territorio: 'si', 'no' (fuera de su zona) o 'sin_zona'. */
+  function zonaCubre(t, z) {
+    if (!z || !(z.provincias ?? []).length) return 'sin_zona';
+    const tz = comoZona(t.lugares);
+    if (!tz.provincias.length) return 'si';
+    return solapes(tz, z).length ? 'si' : 'no';
+  }
   async function listar(actor) {
     const vis = await visiblesPara(actor);
     const dia = hoy();
@@ -121,7 +172,7 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
       puedeEditar: edita(actor), base: TERRITORIOS_BASE.length, faltan: TERRITORIOS_BASE.filter((b) => !ts.some((t) => t.codigo === b.codigo)).length,
       items: ts.map((t) => {
         const miembros = equipo.filter((m) => m.territorioId === t.id && vigente(m, dia));
-        return { ...t, equipo: miembros.map((m) => ({ id: m.id, desde: m.desde, ...persona(porId.get(m.representanteId)) })),
+        return { ...t, equipo: miembros.map((m) => ({ id: m.id, desde: m.desde, ...persona(porId.get(m.representanteId)), enZona: zonaCubre(t, zonas.get(m.representanteId)) })),
           sugeridos: sugeridosPara(t, new Set(miembros.map((m) => m.representanteId)), activos, zonas) };
       }),
     };
@@ -138,7 +189,7 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     const zonas = new Map((await data.list('zonas')).map((z) => [z.representanteId, z]));
     const dia = hoy();
     const fila = (m) => ({ id: m.id, desde: m.desde, hasta: m.hasta ?? null, activo: m.activo, vigente: vigente(m, dia), motivo: m.motivo ?? null,
-      ...persona(porId.get(m.representanteId)), agregadoPor: porId.get(m.agregadoPor)?.fullName ?? null, quitadoPor: porId.get(m.quitadoPor)?.fullName ?? null, creado: m.createdAt });
+      ...persona(porId.get(m.representanteId)), enZona: zonaCubre(t, zonas.get(m.representanteId)), agregadoPor: porId.get(m.agregadoPor)?.fullName ?? null, quitadoPor: porId.get(m.quitadoPor)?.fullName ?? null, creado: m.createdAt });
     const actuales = equipo.filter((m) => m.activo);
     return { ...base, puedeEditar: edita(actor), equipo: actuales.map(fila), historial: equipo.map(fila).sort((a, b) => String(b.creado).localeCompare(String(a.creado))),
       sugeridos: sugeridosPara(t, new Set(actuales.map((m) => m.representanteId)), await reps(), zonas),

@@ -111,7 +111,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
       const l = pubA?.porTerritorio.get(t.id); const lb = pubB?.porTerritorio.get(t.id); const mt = metas.get(t.id);
       const meta = mt ? r2(mt.metaBase + (mt.reajuste ?? 0)) : null;
       const neta = l ? netaSegun(l, m) : 0;
-      return { territorioId: t.id, codigo: t.codigo, nombre: t.nombre, conVenta: Boolean(l),
+      return { territorioId: t.id, codigo: t.codigo, nombre: t.nombre, lugares: t.lugares ?? [], conVenta: Boolean(l),
         bruta: r2(l?.ventaBruta ?? 0), generico: r2(l?.generico ?? 0), populares: r2(l?.populares ?? 0), suministro: r2(l?.suministro ?? 0), notaCredito: r2(l?.notaCredito ?? 0),
         deducciones: l ? deduccionesSegun(l, m) : 0, ...indicadores({ neta, meta, anterior: pubB ? (lb ? netaSegun(lb, m) : 0) : null }),
         ...(gestion ? { netaVendedor: r2(l?.netaVendedor ?? 0), netaEtica: r2(l?.netaEtica ?? 0) } : {}) };

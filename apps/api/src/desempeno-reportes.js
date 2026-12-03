@@ -7,7 +7,7 @@ import { AuthError as HttpError } from './auth.js';
 import { leerXls, fechaCreacionXls } from './xls.js';
 import { leerFilas } from './hojas.js';
 import { lineasPdf } from './pdf-texto.js';
-import { EDITAN, CONSULTAN, ordenTerritorio } from './desempeno-territorios.js';
+import { EDITAN, CONSULTAN, ordenTerritorio, lugaresDeNombre, faltanEnTerritorio } from './desempeno-territorios.js';
 
 export const MAX_ARCHIVO = 10 * 1024 * 1024;
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -143,6 +143,18 @@ export function validarReporte({ periodo, lineas, total, encabezado }, { periodo
   if (lineas.length && !dup.length && !ajenos.length) ok.push(`${lineas.length} territorios reconocidos, sin repetir.`);
   const faltan = territorios.filter((t) => t.estado === 'activo' && !vistos.has(t.codigo)).map((t) => t.codigo);
   if (faltan.length) avisos.push(`No vienen en el archivo: ${faltan.join(', ')}. Se publicarán sin venta este mes.`);
+  // Provincias de los lugares que nombra el reporte (Cotuí y Fantino: Sánchez Ramírez; Rincón y Jima: La Vega).
+  for (const l of lineas) {
+    const t = porCodigo.get(l.codigo); if (!t) continue;
+    const txt = (x) => `${x.texto} (${x.provincia})`;
+    if (!(t.lugares ?? []).length) {
+      const { nombres } = lugaresDeNombre(l.nombre);
+      if (nombres.length) avisos.push(`${l.codigo} no tenía lugares: se le ponen los del reporte, ${nombres.map(txt).join(', ')}.`);
+    } else {
+      const f = faltanEnTerritorio(l.nombre, t.lugares);
+      if (f.length) avisos.push(`${l.codigo} ${t.nombre}: el reporte menciona ${f.map(txt).join(', ')}, que no está en los lugares del territorio. Agrégalo en Territorios y equipos.`);
+    }
+  }
   for (const l of lineas) {
     if (l.neta < 0) avisos.push(`${l.codigo} ${porCodigo.get(l.codigo)?.nombre ?? l.nombre}: venta neta negativa (${l.neta.toLocaleString('es-DO', { minimumFractionDigits: 2 })}).`);
     else if (l.bruta > 0 && l.neta === 0) avisos.push(`${l.codigo} ${porCodigo.get(l.codigo)?.nombre ?? l.nombre}: tiene venta bruta pero la venta neta ética queda en cero.`);
@@ -177,6 +189,16 @@ export function createDesempenoReportes({ data, files, audit, notificar = null, 
     const territorios = await data.list('territorios');
     const val = validarReporte(leido, { periodoElegido: periodo, territorios });
     const porCodigo = new Map(territorios.map((t) => [t.codigo, t]));
+    // Territorio sin lugares: se le ponen los del nombre del reporte, con su provincia.
+    for (const l of leido.lineas) {
+      const t = porCodigo.get(l.codigo);
+      if (!t || (t.lugares ?? []).length) continue;
+      const { lugares } = lugaresDeNombre(l.nombre);
+      if (!lugares.length) continue;
+      await data.update('territorios', t.id, { lugares });
+      t.lugares = lugares;
+      await audit({ actorId: actor.id, action: 'territorio_lugares_del_reporte', entity: 'territorio', entityId: t.id, before: { lugares: [] }, after: { lugares, nombre: l.nombre } });
+    }
     const clave = await files.put(buf, leido.tipo, actor.id);
     const nombre = String(archivo?.nombre ?? `reporte.${leido.ext}`).replace(/[^\w .()-]/g, '_').slice(0, 160);
     const version = previos.reduce((m, r) => Math.max(m, r.version), 0) + 1;

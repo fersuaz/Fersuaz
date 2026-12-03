@@ -91,3 +91,12 @@ test('API: equipos de territorio y permisos; un representante no puede ver terri
     assert.ok(aud.length >= 7, 'todo queda en la auditoría');
   } finally { server.close(); }
 });
+
+test('lugares del nombre del reporte: cada lugar con su provincia', async () => {
+  const { lugaresDeNombre, faltanEnTerritorio } = await import('../src/desempeno-territorios.js');
+  assert.deepEqual(lugaresDeNombre('Cotuí, Rincón, Jima y Fantino').lugares, [{ provincia: 'Sánchez Ramírez', municipios: ['Cotuí', 'Fantino'] }, { provincia: 'La Vega', municipios: ['Jima Abajo'] }]);
+  assert.deepEqual(lugaresDeNombre('Moca, Villa Tapia, Salcedo y Tenares').lugares.map((l) => l.provincia), ['Espaillat', 'Hermanas Mirabal']);
+  assert.deepEqual(lugaresDeNombre('Santo Domingo').lugares, [{ provincia: 'Santo Domingo', municipios: [] }], 'el nombre de una provincia es la provincia completa');
+  assert.deepEqual(lugaresDeNombre('El Sur').sinReconocer, ['El Sur']);
+  assert.deepEqual(faltanEnTerritorio('Cotuí, Rincón, Jima y Fantino', [{ provincia: 'Sánchez Ramírez', municipios: ['Cotuí', 'Fantino'] }]).map((x) => x.texto), ['Rincón', 'Jima']);
+});
