@@ -494,6 +494,10 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     }
     if (!Array.isArray(rows)) invalido({ archivo: 'Elige el archivo del plan.' });
     const leido = leerPlanRuta(rows, { anio, sectores: await sectores(), mesDefecto: mesOk(paraMes) ? paraMes : null });
+    // El título "NOMBRE DEL REPRESENTANTE - MES" no es una zona: no se guarda como tal.
+    const palabras = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const zw = palabras(leido.zona); const nw = new Set(palabras(rep.fullName ?? rep.nombre));
+    if (zw.length >= 2 && zw.every((w) => nw.has(w))) leido.zona = null;
     // El archivo es la plantilla: rige desde el mes elegido (o el del archivo) y se repite cada mes.
     const desde = mesOk(paraMes) ? paraMes : leido.mes;
     const dias = aPlantilla(leido.dias);
