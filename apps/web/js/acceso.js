@@ -63,6 +63,16 @@ rec.addEventListener('submit', (e) => {
 // Recordarme: el correo se recuerda en este equipo; la sesión dura lo que dure la pestaña salvo que se marque.
 try { const m = localStorage.getItem('fersuaz.email'); if (m) { login.email.value = m; login.recordar.checked = true; } } catch {}
 
+// Después de crear la cuenta: a Iniciar sesión, con el correo escrito y el mensaje del registro.
+document.addEventListener('fz:registrado', (e) => {
+  const { email, message, activa } = e.detail ?? {};
+  showTab('entrar');
+  if (email) login.email.value = email;
+  say('status-entrar', activa ? 'ok' : 'info', message ?? (activa ? 'Tu cuenta está lista. Inicia sesión.' : 'Solicitud recibida.'));
+  (activa ? login.password : login.email).focus();
+  window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+});
+
 login.addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = login.querySelector('button[type="submit"]');

@@ -282,8 +282,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     } else if (user.role === 'dependiente') {
       avisar(() => n.notificarRoles(roles, { tipo: 'solicitud', titulo: 'Nueva dependiente', texto: `${user.fullName} se registró en ${user.pharmacy}${user.province ? `, ${user.province}` : ''}.`, enlace: '#solicitudes?sec=dependientes' }));
     }
-    const message = user.status !== 'activo' ? 'Solicitud recibida. Te avisaremos cuando la gerencia la apruebe.'
-      : user.role === 'dependiente' ? `Tu cuenta ya está activa y ligada a ${user.pharmacy}. Inicia sesión.` : 'Tu cuenta ya está activa: la gerencia te había pre-registrado. Inicia sesión.';
+    const message = user.status !== 'activo' ? 'Solicitud recibida. Podrás entrar cuando la gerencia la apruebe; te avisaremos por correo.'
+      : user.role === 'dependiente' ? `Tu cuenta ya está activa y ligada a ${user.pharmacy}. Escribe tu contraseña para entrar.` : 'Tu cuenta ya está activa: la gerencia te había pre-registrado. Inicia sesión.';
     return [201, { user, message }];
   }, { auth: false, limite: 2 * 1024 * 1024 }); // con foto de perfil reducida en el navegador
   // Público (registro de dependientes): división territorial y farmacias del catálogo, solo datos de la farmacia.
