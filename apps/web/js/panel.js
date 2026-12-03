@@ -2730,7 +2730,7 @@ V.desTerritorio = async () => {
   const { item: t } = await api('GET', `/api/desempeno/territorios/${id}`);
   const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
   const quitar = async (m) => {
-    const fechaI = h('input', { type: 'date', id: 'dt-hasta', value: hoy(), min: m.desde });
+    const fechaI = h('input', { type: 'date', id: 'dt-hasta', value: hoy() < m.desde ? m.desde : hoy(), min: m.desde });
     const motivo = h('input', { id: 'dt-motivo', autocomplete: 'off', placeholder: 'Ej.: cambió de zona' });
     const err = h('p', { class: 'error', role: 'alert' });
     const dlg = dialogoPR(`Quitar a ${m.nombre} de ${t.codigo}`, [h('p', { class: 'hint' }, 'No se borra: queda en el historial con la fecha de salida. Desde el día siguiente deja de ver este territorio.'),
@@ -2740,10 +2740,24 @@ V.desTerritorio = async () => {
       try { await api('POST', `/api/desempeno/territorios/${t.id}/equipo/${m.id}/quitar`, { hasta: fechaI.value, motivo: motivo.value }); dlg.d.close('ok'); router(); } catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
     });
   };
+  // Traspasar: otra persona toma su lugar con todo el historial (desde la misma fecha de entrada); la anterior sale hoy.
+  const traspasar = async (m) => {
+    const sel = h('select', { id: 'dt-nuevo' }, h('option', { value: '' }, 'Elige a quién se le traspasa'), ...t.disponibles.filter((d) => d.representanteId !== m.representanteId).map((d) => h('option', { value: d.representanteId }, `${d.nombre} (${d.posicion})`)));
+    const motivo = h('input', { id: 'dt-mot2', autocomplete: 'off', placeholder: 'Ej.: el territorio pertenece a su zona' });
+    const err = h('p', { class: 'error', role: 'alert' });
+    const dlg = dialogoPR(`Traspasar ${t.codigo} de ${m.nombre}`, [h('p', { class: 'hint' }, `La persona que elijas entra al equipo desde el ${fecha(m.desde)} (la misma fecha que ${m.nombre}), así ve todos los meses del territorio. ${m.nombre} sale hoy y deja de verlo. Todo queda en el historial.`),
+      h('div', { class: 'field' }, h('label', { for: 'dt-nuevo' }, 'Nueva persona'), sel), h('div', { class: 'field' }, h('label', { for: 'dt-mot2' }, 'Motivo (opcional)'), motivo), err], { ok: 'Traspasar' });
+    dlg.d.querySelector('form').addEventListener('submit', async (e) => {
+      if (e.submitter?.value !== 'ok') return; e.preventDefault();
+      if (!sel.value) { err.textContent = 'Elige a la nueva persona.'; return; }
+      try { await api('POST', `/api/desempeno/territorios/${t.id}/equipo/${m.id}/transferir`, { representanteId: sel.value, motivo: motivo.value }); dlg.d.close('ok'); router(); } catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
+    });
+    await dlg.espera;
+  };
   const agregar = (repId, desde) => api('POST', `/api/desempeno/territorios/${t.id}/equipo`, { representanteId: repId, desde });
   const equipo = t.equipo.length ? h('ul', { class: 'dt-lista' }, t.equipo.map((m) => h('li', {},
     h('div', {}, h('strong', {}, m.nombre), m.enZona === 'no' ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Fuera de su zona') : m.enZona === 'sin_zona' ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Sin zona asignada') : null, sub(`${m.posicion ?? ''}. Desde ${fecha(m.desde)}${m.vigente ? '' : ' (todavía no empieza)'}${m.agregadoPor ? `. Lo agregó ${m.agregadoPor}` : ''}.${m.enZona === 'no' ? ' Su zona ya no incluye ninguna provincia ni municipio de este territorio, pero sigue en el equipo y por eso lo ve en su resumen. Quítalo si ya no le corresponde.' : ''}`)),
-    t.puedeEditar ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => quitar(m) }, 'Quitar') : null)))
+    t.puedeEditar ? h('div', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => traspasar(m) }, 'Traspasar'), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => quitar(m) }, 'Quitar')) : null)))
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Sin equipo'), t.puedeEditar ? 'Agrega a los vendedores, visitadores y promotores que comparten este territorio.' : 'La administración arma el equipo.');
   let form = null;
   if (t.puedeEditar) {
@@ -2777,7 +2791,7 @@ V.misTerritorios = async () => {
       clase: 'inv-lista', porPagina: 6, buscar: 'Buscar por territorio, provincia o municipio…',
       texto: (t) => [t.codigo, t.nombre, lugaresTxt(t.lugares)].join(' '),
       filtros: [['Provincia', (t) => (t.lugares ?? []).map((l) => l.provincia), true], ['Municipio', (t) => (t.lugares ?? []).flatMap((l) => l.municipios ?? []), true]] })
-      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'Aparecen los territorios de tu zona, o los del equipo donde te agregue la administración. Si tu zona aún no está asignada, pídesela a tu supervisor.'));
 };
 
 /** Desempeño Comercial: carga de reportes mensuales (Excel o PDF) e historial de cargas. */
@@ -2933,7 +2947,7 @@ V.desPanel = async () => {
 V.miDesempeno = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const r = await api('GET', `/api/desempeno/resultados${q.periodo ? `?periodo=${q.periodo}` : ''}`);
-  if (!r.territorios.length) return vista('Mi resumen comercial', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
+  if (!r.territorios.length) return vista('Mi resumen comercial', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'Aparecen los territorios de tu zona, o los del equipo donde te agregue la administración. Si tu zona aún no está asignada, pídesela a tu supervisor.'));
   if (!r.periodo) return sinPublicar('Mi resumen comercial', `${yo.fullName}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`);
   const tarjeta = (f) => h('article', { class: 'tarjeta dc-zona' }, h('p', { class: 'dc-zc' }, f.codigo), h('h3', {}, f.nombre), f.lugares?.length ? h('p', { class: 'dc-lugares' }, lugaresTxt(f.lugares)) : null,
     h('dl', { class: 'dc-zd' }, h('dt', {}, 'Venta bruta'), h('dd', {}, RD0(f.bruta)), h('dt', {}, 'Deducciones'), h('dd', {}, RD0(f.deducciones)), h('dt', {}, 'Venta neta'), h('dd', {}, h('strong', {}, RD0(f.neta))), h('dt', {}, 'Meta'), h('dd', {}, RD0(f.meta)), h('dt', {}, 'Pendiente'), h('dd', {}, RD0(f.pendiente))),

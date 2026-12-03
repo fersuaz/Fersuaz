@@ -100,3 +100,35 @@ test('lugares del nombre del reporte: cada lugar con su provincia', async () => 
   assert.deepEqual(lugaresDeNombre('El Sur').sinReconocer, ['El Sur']);
   assert.deepEqual(faltanEnTerritorio('Cotuí, Rincón, Jima y Fantino', [{ provincia: 'Sánchez Ramírez', municipios: ['Cotuí', 'Fantino'] }]).map((x) => x.texto), ['Rincón', 'Jima']);
 });
+
+test('traspasar un territorio con todo su historial y ver los territorios de su zona sin equipo', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-03T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const mk = async (k, props) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), ...props }); return { id: u.id, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const adm = await mk('adm', { role: 'administrador' });
+    const sam = await mk('sam', { role: 'representante', position: 'Vendedor' }); const mar = await mk('mar', { role: 'representante', position: 'Vendedor' });
+    const pro = await mk('pro', { role: 'representante', position: 'Promotora' });
+    await call('POST', '/api/desempeno/territorios/iniciar', null, adm.t);
+    const T = Object.fromEntries((await call('GET', '/api/desempeno/territorios', null, adm.t)).body.items.map((t) => [t.codigo, t]));
+    await call('POST', `/api/desempeno/territorios/${T.T9.id}/equipo`, { representanteId: sam.id, desde: '2026-11-01' }, adm.t);
+    await call('POST', `/api/desempeno/territorios/${T.T3.id}/equipo`, { representanteId: sam.id, desde: '2026-11-01' }, adm.t);
+    const m = (await call('GET', `/api/desempeno/territorios/${T.T9.id}`, null, adm.t)).body.item.equipo.find((x) => x.representanteId === sam.id);
+    assert.equal((await call('POST', `/api/desempeno/territorios/${T.T9.id}/equipo/${m.id}/transferir`, { representanteId: sam.id }, adm.t)).status, 422, 'a otra persona');
+    const tr = await call('POST', `/api/desempeno/territorios/${T.T9.id}/equipo/${m.id}/transferir`, { representanteId: mar.id, motivo: 'T9 es de su zona' }, adm.t);
+    assert.equal(tr.status, 200, JSON.stringify(tr.body)); assert.equal(tr.body.item.desde, '2026-11-01', 'con todo el historial');
+    assert.deepEqual((await call('GET', '/api/desempeno/territorios', null, sam.t)).body.items.map((t) => t.codigo), ['T3'], 'Samuel deja de ver T9');
+    assert.deepEqual((await call('GET', '/api/desempeno/territorios', null, mar.t)).body.items.map((t) => t.codigo), ['T9'], 'Marcos lo ve');
+    const det = (await call('GET', `/api/desempeno/territorios/${T.T9.id}`, null, adm.t)).body.item;
+    assert.deepEqual([det.equipo.map((x) => x.nombre), det.historial.length], [['mar Ejemplo'], 2]);
+    // Sin equipo: la promotora ve los territorios de su zona; si la quitaron de uno, ese no.
+    assert.deepEqual((await call('GET', '/api/desempeno/territorios', null, pro.t)).body.items, [], 'sin zona, nada');
+    await data.insert('zonas', { representanteId: pro.id, provincias: ['Sánchez Ramírez', 'Valverde'], municipios: { 'Sánchez Ramírez': ['Cotuí'] }, excluidos: [] });
+    const zona = (await call('GET', '/api/desempeno/territorios', null, pro.t)).body.items.map((t) => t.codigo);
+    assert.ok(zona.includes('T9') && zona.includes('T8'), `ve los de su zona: ${zona}`);
+    await call('POST', `/api/desempeno/territorios/${T.T8.id}/equipo`, { representanteId: pro.id, desde: '2026-11-01' }, adm.t);
+    assert.deepEqual((await call('GET', '/api/desempeno/territorios', null, pro.t)).body.items.map((t) => t.codigo), ['T8'], 'con equipo, solo los de su equipo');
+  } finally { server.close(); }
+});
