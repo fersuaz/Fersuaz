@@ -1851,3 +1851,18 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .meta-entrada input:focus-visible { outline: none; }
 .meta-unidad { display: flex; align-items: center; padding: 0 .75rem; background: var(--panel); color: var(--texto-2); font-size: .85rem; white-space: nowrap; border-left: 1px solid var(--linea); }
 .metas-form .acciones { margin: 0; }
+
+/* Revisar acceso */
+.acc-form { margin-bottom: 1rem; }
+.acc-buscar { display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap; }
+.acc-buscar .field { flex: 1 1 18rem; max-width: 30rem; margin: 0; }
+.acc-buscar .btn { margin-bottom: 1.4rem; }
+.acc-cuenta { margin-bottom: 1rem; display: grid; gap: .9rem; }
+.acc-cuenta h3 { margin: 0; }
+.acc-cuenta h4 { margin: .25rem 0 0; font: 600 .95rem var(--serif); color: var(--marino); }
+.acc-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.acc-cab .hint { margin: .15rem 0 0; }
+.acc-diag ul { margin: .35rem 0 0; padding-left: 1.2rem; }
+.acc-diag li + li { margin-top: .25rem; }
+.acc-parecidos { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.acc-parecidos li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding: .6rem .8rem; background: var(--panel); border-radius: 10px; }

@@ -297,5 +297,5 @@ export function createAltaRepresentantes({ store, t, v, data, notificar }) {
     return (await data.list('planDias')).map((p) => ({ representanteId: p.representanteId, diasDentro: Number(p.diasDentro), diasFuera: Number(p.diasFuera), fuente: p.fuente ?? null, actualizado: p.updatedAt ?? p.createdAt ?? null }));
   }
 
-  return { alta, restablecerClave, editar, baja, reactivar, verClaveInicial, guardarClaveInicial, importarPaquete, planDias, planesDias };
+  return { alta, restablecerClave, editar, baja, reactivar, verClaveInicial, guardarClaveInicial, importarPaquete, planDias, planesDias, claveInicial, credenciales, usuarioLibre };
 }

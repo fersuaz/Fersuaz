@@ -3517,7 +3517,45 @@ V.solicitudes = async () => {
     h('label', { class: 'check', for: 'sol-todas' }, todas, h('span', {}, 'Seleccionar todas')),
     h('div', { class: 'acciones', style: 'margin:0' }, bAprobar, bRechazar, bAprobarTodas)) : null;
   pintarLote();
-  return vistaS('solicitudes', ['pendientes', 'dependientes'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
+  // Revisar acceso: por qué alguien no puede entrar (cuenta, estado, intentos) y restablecer su contraseña.
+  const acceso = h('div', {});
+  {
+    const fh = (x) => (x ? new Date(x).toLocaleString('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' }) : 'Nunca registrado');
+    const inp = h('input', { id: 'acc-login', name: 'login', type: 'search', autocomplete: 'off', spellcheck: 'false', placeholder: 'nombre@gmail.com o jperez', 'aria-describedby': 'acc-login-e' });
+    const b = h('button', { class: 'btn', type: 'submit' }, 'Revisar');
+    const res = h('div', { 'aria-live': 'polite' });
+    const f = h('form', { class: 'tarjeta acc-form', novalidate: true }, h('h2', {}, 'Revisar acceso de una persona'),
+      h('p', { class: 'hint' }, 'Escribe el correo o el usuario con el que intenta entrar. Verás si la cuenta existe, su estado, sus últimos intentos y por qué falló cada uno. Nunca se guarda ni se muestra la contraseña.'),
+      h('div', { class: 'acc-buscar' }, h('div', { class: 'field' }, h('label', { for: 'acc-login' }, 'Correo o usuario'), inp, h('p', { class: 'error', id: 'acc-login-e', dataset: { for: 'login' } })), b));
+    const tablaIntentos = (xs) => xs.length ? tabla([{ t: 'Fecha', v: (i) => fh(i.fecha) }, { t: 'Resultado', v: (i) => h('span', { class: `chip ${i.ok ? 'ok' : 'pendiente'}` }, i.motivo) }, { t: 'Lo que escribió', v: (i) => i.escrito ?? '' }], xs, ['', ''], { porPagina: 5 })
+      : h('p', { class: 'hint' }, 'Sin intentos registrados. Los intentos se registran desde el 3 de diciembre de 2026.');
+    const restablecer = async (c) => {
+      if (!(await confirmar('Restablecer contraseña', `${c.nombre} recibirá una contraseña nueva y deberá cambiarla al entrar. La contraseña que tiene ahora deja de servir.`, { okTexto: 'Restablecer' }))) return;
+      try { const x = await api('POST', `/api/usuarios/${c.id}/restablecer-clave`); mostrarCredenciales(`Acceso de ${x.nombre}`, { ...x, usuario: x.entraCon }, () => revisar()); } catch (e) { alert(e.message); }
+    };
+    const tarjeta = (c, puede) => h('article', { class: 'tarjeta acc-cuenta' },
+      h('header', { class: 'acc-cab' }, h('div', {}, h('h3', {}, c.nombre), h('p', { class: 'hint' }, [c.rol, c.posicion].filter(Boolean).join(', '))), h('span', { class: `chip ${c.activa ? 'ok' : 'pendiente'}` }, c.estado)),
+      h('dl', { class: 'rf-datos' }, ...[['Correo', c.correo ?? 'Sin correo'], ['Usuario', c.usuario ?? 'Sin usuario'], ['Cuenta creada', fecha(c.creada)], ['Último ingreso', fh(c.ultimoIngreso)], ['Último cambio de contraseña', fh(c.ultimoCambioClave)]].map(([t, v]) => h('div', {}, h('dt', {}, t), h('dd', {}, v)))),
+      c.diagnostico.length ? h('div', { class: 'aviso acc-diag', role: 'note' }, h('strong', {}, 'Qué encontramos'), h('ul', {}, c.diagnostico.map((d) => h('li', {}, d)))) : null,
+      h('h4', {}, 'Últimos intentos de entrada'), tablaIntentos(c.intentos),
+      puede ? h('div', { class: 'acciones' }, h('button', { class: 'btn-sec', type: 'button', onclick: () => restablecer(c) }, 'Restablecer contraseña')) : null);
+    async function revisar(login = inp.value) {
+      if (!String(login).trim()) { inp.focus(); return; }
+      inp.value = login; res.replaceChildren(h('p', { class: 'cargando' }, 'Revisando…')); b.disabled = true;
+      try {
+        const r = await api('GET', `/api/usuarios/acceso?login=${encodeURIComponent(login.trim())}`);
+        if (r.cuentas.length) res.replaceChildren(...r.cuentas.map((c) => tarjeta(c, r.puedeRestablecer)));
+        else res.replaceChildren(h('div', { class: 'tarjeta acc-cuenta' }, h('h3', {}, 'No hay ninguna cuenta con ese correo o usuario'),
+          h('p', {}, 'Por eso sale "Correo, usuario o contraseña incorrectos". Revisa que esté bien escrito, o que la persona haya creado su cuenta.'),
+          r.parecidos.length ? [h('h4', {}, '¿Quizás es una de estas?'), h('ul', { class: 'acc-parecidos' }, r.parecidos.map((x) => h('li', {}, h('span', {}, h('strong', {}, x.nombre), ` ${x.rol}, ${x.estado.toLowerCase()}. `, x.correo ?? x.usuario), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => revisar(x.correo ?? x.usuario) }, 'Revisar esta'))))] : null,
+          h('h4', {}, 'Intentos con lo que escribió'), tablaIntentos(r.intentosSinCuenta)));
+      } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); } finally { b.disabled = false; }
+    }
+    f.addEventListener('submit', (e) => { e.preventDefault(); revisar(); });
+    acceso.append(f, res);
+    if (param('login')) setTimeout(() => revisar(param('login')), 0);
+  }
+  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
     { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` },
