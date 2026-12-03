@@ -44,6 +44,7 @@ import { signSession, verifySession } from './security.js';
 import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
 import { createBuscador } from './buscador.js';
 import { createAcceso } from './acceso.js';
+import { createSoporte } from './soporte.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -764,6 +765,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     hoteles: (me) => hoteles.listar(me, {}),
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
+  // Servicio al cliente: tickets de todos los usuarios; la administración y la gerencia los atienden.
+  const soporte = createSoporte({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), now: now ?? (() => new Date()) });
+  ruta('GET', '/api/soporte', async ({ me, q }) => soporte.listar(me, { estado: q.get('estado') || undefined, rol: q.get('rol') || undefined, posicion: q.get('posicion') || undefined }));
+  ruta('POST', '/api/soporte', async ({ me, body }) => ({ item: await soporte.crear(me, body ?? {}) }), { limite: 8 * 1024 * 1024 });
+  ruta('GET', /^\/api\/soporte\/([\w-]+)$/, async ({ me, p }) => ({ item: await soporte.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/soporte\/([\w-]+)\/responder$/, async ({ me, p, body }) => ({ item: await soporte.responder(me, p[1], body ?? {}) }), { limite: 8 * 1024 * 1024 });
+  ruta('POST', /^\/api\/soporte\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await soporte.cambiarEstado(me, p[1], body?.estado) }));
   // Revisar por qué alguien no puede entrar, y restablecer su contraseña.
   ruta('GET', '/api/usuarios/acceso', async ({ me, q }) => acceso.revisar(me, q.get('login') ?? ''));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/restablecer-clave$/, async ({ me, p }) => acceso.restablecer(me, p[1]));
