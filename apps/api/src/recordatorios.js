@@ -1,0 +1,115 @@
+/**
+ * Correos programados (y su aviso en la campana):
+ * - Lunes 8:00 a. m. (hora de Santo Domingo): a cada usuario activo, lo que le falta para completar su cuenta.
+ * - Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.
+ * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
+ */
+import { STATUS } from './roles.js';
+
+const DIAS_SEMANA = 6; // no repetir el recordatorio de pendientes antes de 6 días
+const sinTilde = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+// Nombres femeninos frecuentes que no terminan en "a" (para el saludo Dra.).
+const FEMENINOS = new Set(['carmen', 'isabel', 'raquel', 'ruth', 'mercedes', 'dolores', 'pilar', 'beatriz', 'ines', 'luz', 'rosario', 'consuelo', 'milagros', 'ivelisse', 'yokasta', 'yaniris', 'miledys', 'arelis', 'yudelkis', 'yuderkis', 'nairobi', 'lourdes', 'belen', 'soledad', 'esther', 'ester', 'noemi', 'abigail', 'maribel', 'mabel', 'rachel', 'evelyn', 'jocelyn', 'karen', 'lisbeth', 'elizabeth', 'yanet', 'janet', 'yaneris', 'dilcia', 'ingrid', 'astrid', 'iris', 'gladys', 'nelly', 'sugey', 'yamel', 'yenny', 'jenny', 'nancy', 'cristel', 'raiza', 'mayelin', 'yamilet', 'yaquelin', 'jacqueline', 'madeline', 'rosmery', 'marisol', 'sol', 'flor', 'nieves', 'aracelis', 'arleny', 'darleny', 'yeimy', 'kenia', 'leidy', 'heidy']);
+const MASCULINOS_A = new Set(['luca', 'joshua', 'bautista', 'nikita', 'santana']);
+
+/** "Dr." o "Dra." para el saludo: lo que diga su ficha o, si no, por su primer nombre. */
+export function tratamientoDe(m) {
+  if (m?.tratamiento === 'Dr.' || m?.tratamiento === 'Dra.') return m.tratamiento;
+  const n = sinTilde(String(m?.nombre ?? '').replace(/^(dra?|doctora?)\.?\s+/i, '')).split(/\s+/)[0] ?? '';
+  if (!n) return 'Dr.';
+  if (FEMENINOS.has(n)) return 'Dra.';
+  if (MASCULINOS_A.has(n)) return 'Dr.';
+  return /a$/.test(n) ? 'Dra.' : 'Dr.';
+}
+/** "Dra. Ana Pérez Gómez": tratamiento + el nombre completo como está registrado (sin adivinar cuál es el apellido). */
+export function saludoMedico(m) {
+  const nombre = String(m?.nombre ?? '').replace(/^(dra?|doctora?)\.?\s+/i, '').replace(/\s+/g, ' ').trim();
+  return `${tratamientoDe(m)} ${nombre}`.trim();
+}
+
+/** Lo que le falta a un usuario para completar su cuenta (lista de textos; vacía si no le falta nada). */
+export async function pendientesDe(u, { data }) {
+  const out = [];
+  if (u.debeCambiarClave) out.push('Cambiar tu contraseña temporal por una propia.');
+  if (u.role === 'dependiente') {
+    if (!u.farmaciaId) out.push('Ligar tu cuenta a tu farmacia (pídeselo a tu supervisor si no aparece).');
+    if (!(await data.list('cuentasBanco', { usuarioId: u.id })).length) out.push('Agregar tu cuenta de banco para recibir tu comisión (Mi cuenta de banco).');
+  }
+  if (u.role === 'medico') {
+    const m = (await data.list('medicos')).find((x) => x.usuarioId === u.id) ?? null;
+    const banco = (await data.list('cuentasBanco', { usuarioId: u.id })).length || (m && (await data.list('cuentasBanco', { medicoId: m.id })).length);
+    if (!banco) out.push('Agregar tu cuenta de banco para recibir tus aportes (Mi cuenta de banco).');
+    if (m && (!m.especialidad || m.especialidad === 'Por confirmar')) out.push('Confirmar tu especialidad en Mi perfil.');
+    if (m && !m.establecimientoId && !(m.lugares ?? []).length) out.push('Agregar los lugares donde trabajas en Mi perfil.');
+    if (m && !m.telefono) out.push('Agregar tu teléfono en Mi perfil.');
+  }
+  if (u.role === 'representante') {
+    if (!(await data.list('fotosPerfil', { usuarioId: u.id })).length) out.push('Subir tu foto de perfil en Mi cuenta.');
+  }
+  return out;
+}
+
+export function createRecordatorios({ data, users, notificar, hoy, ahora = () => new Date() }) {
+  const activo = (u) => u?.status === STATUS.ACTIVO;
+  async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
+  async function marcar(clave, valor) {
+    const c = await ultima(clave);
+    if (c) await data.update('configuracion', c.id, { valor: { fecha: valor } }); else await data.insert('configuracion', { clave, valor: { fecha: valor } });
+  }
+
+  /** Recordatorio semanal de pendientes. No repite a quien ya lo recibió en los últimos 6 días. */
+  async function pendientesSemanal() {
+    const desde = new Date(ahora().getTime() - DIAS_SEMANA * 864e5).toISOString();
+    const recientes = new Set((await data.list('notificaciones')).filter((x) => x.tipo === 'pendientes' && String(x.createdAt instanceof Date ? x.createdAt.toISOString() : x.createdAt) >= desde).map((x) => x.usuarioId));
+    let enviados = 0;
+    for (const u of (await users.listUsers()).filter(activo)) {
+      if (recientes.has(u.id)) continue;
+      const xs = await pendientesDe(u, { data });
+      if (!xs.length) continue;
+      const m = u.role === 'medico' ? (await data.list('medicos')).find((x) => x.usuarioId === u.id) : null;
+      await notificar(u.id, { tipo: 'pendientes', titulo: xs.length === 1 ? 'Te falta un paso para completar tu cuenta' : `Te faltan ${xs.length} pasos para completar tu cuenta`,
+        texto: `Para que todo funcione bien (pagos, comisiones y avisos), completa esto en FERSUAZ.NET:\n\n${xs.map((x) => `• ${x}`).join('\n')}\n\nToma menos de cinco minutos. ¡Gracias!`, enlace: '#inicio', ...(m ? { saludo: saludoMedico(m) } : {}) });
+      enviados++;
+    }
+    return { enviados };
+  }
+
+  /** Resumen diario para cada médico con cuenta: recetas aprobadas el día anterior. */
+  async function resumenMedicos(fecha) {
+    const recetas = (await data.list('recetas')).filter((r) => r.estado === 'aprobada' && String(r.decididoAt ?? '').slice(0, 10) === fecha && r.medicoId);
+    const porMedico = new Map(); for (const r of recetas) { if (!porMedico.has(r.medicoId)) porMedico.set(r.medicoId, []); porMedico.get(r.medicoId).push(r); }
+    let enviados = 0;
+    for (const [medicoId, rs] of porMedico) {
+      const m = await data.get('medicos', medicoId);
+      if (!m?.usuarioId) continue;
+      const u = await users.findUserById(m.usuarioId); if (!activo(u)) continue;
+      const cajas = new Map();
+      for (const r of rs) for (const i of r.items ?? []) cajas.set(i.medicamento, (cajas.get(i.medicamento) ?? 0) + (Number(i.cajas ?? i.unidades) || 0));
+      const lista = [...cajas].sort((a, b) => b[1] - a[1]).map(([n, c]) => `• ${n}: ${c.toLocaleString('es-DO')} caja(s)`).join('\n');
+      await notificar(u.id, { tipo: 'recetas_resumen', titulo: rs.length === 1 ? 'Se aprobó una receta tuya' : `Se aprobaron ${rs.length} recetas tuyas`,
+        texto: `Gracias por confiar en FERSUAZ. Ayer se aprobaron ${rs.length === 1 ? 'una receta tuya' : `${rs.length} recetas tuyas`}:\n\n${lista}\n\nCuentan para tus aportes del mes. Puedes ver el detalle en Mis aportes.`, enlace: '#misAportes', saludo: saludoMedico(m) });
+      enviados++;
+    }
+    return { enviados, recetas: recetas.length };
+  }
+
+  /** Revisa la hora (Santo Domingo) y corre lo que toque. Pensado para llamarse cada pocos minutos. */
+  async function revisar() {
+    const h = hoy(); // AAAA-MM-DD en Santo Domingo
+    const horaRD = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Santo_Domingo', hour: '2-digit', hour12: false }).format(ahora()));
+    if (horaRD < 8) return { corrio: [] };
+    const corrio = [];
+    if ((await ultima('correo_resumen_medicos'))?.valor?.fecha !== h) {
+      await marcar('correo_resumen_medicos', h);
+      const ayer = new Date(`${h}T12:00:00Z`); ayer.setUTCDate(ayer.getUTCDate() - 1);
+      corrio.push(['resumenMedicos', await resumenMedicos(ayer.toISOString().slice(0, 10))]);
+    }
+    const lunes = new Date(`${h}T12:00:00Z`).getUTCDay() === 1;
+    if (lunes && (await ultima('correo_pendientes'))?.valor?.fecha !== h) {
+      await marcar('correo_pendientes', h);
+      corrio.push(['pendientesSemanal', await pendientesSemanal()]);
+    }
+    return { corrio };
+  }
+  return { pendientesSemanal, resumenMedicos, revisar };
+}

@@ -11,7 +11,7 @@ import { createTerritorio, provinciaOficial, municipioOficial } from './territor
 import { normalizeName, leerCoordenadas } from './validation.js';
 import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
-import { SinCorreo, crearCorreo, bienvenida } from './correo.js';
+import { SinCorreo, crearCorreo, bienvenida, plantilla } from './correo.js';
 import { canApprove } from './roles.js';
 import { actualizarDesdeMicm } from './combustible-micm.js';
 import { SinLugares, crearLugares } from './lugares.js';
@@ -47,6 +47,7 @@ import { createAcceso } from './acceso.js';
 import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
+import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -497,6 +498,16 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/corregir$/, async ({ me, p, body }) => ({ item: await c.vouchers.corregir(me, p[1], body ?? {}) }));
   ruta('POST', '/api/vouchers/decidir', async ({ me, body }) => {
     const r = await c.vouchers.decidirLote(me, body ?? {});
+    // A quien los cargó (vendedor, visitador, PVC o promotora): un solo aviso por revisión con cuántos se aprobaron o rechazaron.
+    avisar(async () => {
+      const porRep = new Map();
+      for (const id of r.ids ?? []) { const v = await data.get('vouchers', id); if (v?.registradoPor && v.registradoPor !== v.dependienteId) { if (!porRep.has(v.registradoPor)) porRep.set(v.registradoPor, []); porRep.get(v.registradoPor).push(v); } }
+      for (const [repId, vs] of porRep) {
+        const ok = vs.filter((v) => v.estado === 'aprobado'); const no = vs.length - ok.length;
+        await n.notificar(repId, { tipo: 'voucher', titulo: ok.length && !no ? `Se aprobaron ${ok.length} voucher(s) que cargaste` : !ok.length ? `Se rechazaron ${no} voucher(s) que cargaste` : `Vouchers revisados: ${ok.length} aprobado(s) y ${no} rechazado(s)`,
+          texto: `${ok.length ? `Aprobados por RD$${ok.reduce((s2, v) => s2 + Number(v.total || 0), 0).toLocaleString('es-DO', { minimumFractionDigits: 2 })}. ` : ''}${no ? 'Revisa el motivo de los rechazados y corrígelos si se puede.' : 'Gracias por cargarlos a tiempo.'}`, enlace: '#misVouchers' });
+      }
+    });
     for (const id of r.ids ?? []) {
       avisar(async () => { const item = await data.get('vouchers', id); if (item) await n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }); });
     }
@@ -506,6 +517,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/vouchers/porcentaje', async ({ me, q }) => ({ item: await c.vouchers.porcentaje(me, q.get('dependienteId')) }));
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => {
     const item = await c.vouchers.decidir(me, p[1], p[2] === 'aprobar', body?.motivo, { corregible: body?.corregible });
+    if (item.registradoPor && item.registradoPor !== item.dependienteId) avisar(() => n.notificar(item.registradoPor, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Se aprobó un voucher que cargaste' : 'Se rechazó un voucher que cargaste', texto: `Voucher del ${item.fecha} de ${item.farmacia ?? 'la farmacia'} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })}${item.estado !== 'aprobado' && item.motivo ? `. Motivo: ${item.motivo}` : '.'}`, enlace: '#misVouchers' }));
     avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha}${item.referencia ? ` (${item.referencia})` : ''} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }));
     return { item };
   });
@@ -549,7 +561,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/comisiones/config', async ({ me, body }) => ({ item: await c.comisiones.configurar(me, body) }));
   ruta('GET', '/api/comisiones/resumen', async ({ me, q }) => c.comisiones.resumen(me, q.get('dependienteId') || me.id, q.get('periodo') || undefined));
   ruta('GET', '/api/comisiones/cierres', async ({ me, q }) => ({ items: await c.comisiones.listarCierres(me, q.get('dependienteId') || (me.role === 'dependiente' ? me.id : undefined)) }));
-  ruta('POST', '/api/comisiones/cierres', async ({ me, body }) => [201, { item: await c.comisiones.cerrar(me, body.dependienteId, body.periodo) }]);
+  ruta('POST', '/api/comisiones/cierres', async ({ me, body }) => {
+    const item = await c.comisiones.cerrar(me, body.dependienteId, body.periodo);
+    avisar(() => n.notificar(body.dependienteId, { tipo: 'comision', titulo: 'Tu comisión del período está lista', texto: `Se cerró tu comisión del período ${body.periodo}${item?.comision != null ? ` por RD$${Number(item.comision).toLocaleString('es-DO', { minimumFractionDigits: 2 })}` : ''}. Finanzas la paga a la cuenta de banco que registraste.`, enlace: '#comision' }));
+    return [201, { item }];
+  });
   ruta('GET', '/api/dependientes', async ({ me }) => {
     if (!['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(me.role) || me.status !== 'activo') throw new AuthError(403, 'No tienes permiso para esta acción.');
     return { items: (await store.listUsers()).filter((u) => u.role === 'dependiente' && u.status === 'activo').map(publico) };
@@ -606,7 +622,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { hechos: r.hechos, errores: r.errores };
   }, { limite: 512 * 1024 });
   // Médico: su ficha (especialidad y lugares de trabajo)
-  ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); return { item: await medicos.deCuenta(me.id), especialidades: medicos.especialidades() }; });
+  ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.deCuenta(me.id); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
   ruta('POST', '/api/medico/perfil', async ({ me, body }) => ({ item: await medicos.actualizarMiPerfil(me, body ?? {}) }));
   ruta('GET', '/api/ventas/estado', async () => ({ ia: ventas.iaActiva() }));
   ruta('POST', '/api/ventas/leer', async ({ me, body }) => ventas.leer(me, body?.archivo), { limite: MAX_BODY_ADJUNTO + 1024 * 1024 });
@@ -797,6 +813,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     hoteles: (me) => hoteles.listar(me, {}),
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
+  // Correos programados (pendientes semanales y resumen diario de médicos) y estado del correo para la administración.
+  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m) => n.notificar(id, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
+  ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
+  ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });
+  ruta('POST', '/api/correo/recordatorios', async ({ me, body }) => { soloAdmin(me); return body?.tipo === 'medicos' ? recordatorios.resumenMedicos(String(body?.fecha ?? '')) : recordatorios.pendientesSemanal(); });
   // Servicio al cliente: tickets de todos los usuarios; la administración y la gerencia los atienden.
   const soporte = createSoporte({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), now: now ?? (() => new Date()) });
   ruta('GET', '/api/soporte', async ({ me, q }) => soporte.listar(me, { estado: q.get('estado') || undefined, rol: q.get('rol') || undefined, posicion: q.get('posicion') || undefined }));
@@ -850,6 +872,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     }
   };
   manejador.comercial = c; // para tareas programadas (limpieza mensual)
+  manejador.recordatorios = recordatorios; // correos programados
   return manejador;
 }
 
@@ -868,6 +891,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const limpiar = () => app.comercial.vouchers.limpiarRechazados()
       .then((r) => { if (r?.eliminados) console.log(`Vouchers rechazados eliminados: ${r.eliminados}`); }).catch((e) => console.error('Limpieza de vouchers:', e.message));
     setTimeout(limpiar, 90_000).unref();
+    // Correos programados: se revisa cada 10 minutos; cada tarea corre una vez al día (o el lunes) desde las 8:00 a. m.
+    const correos = () => app.recordatorios.revisar().then((r) => { if (r.corrio.length) console.log('Correos programados:', JSON.stringify(r.corrio)); }).catch((e) => console.error('Correos programados:', e.message));
+    setTimeout(correos, 120_000).unref(); setInterval(correos, 10 * 60_000).unref();
     setInterval(limpiar, 6 * 3600_000).unref();
   }
   // Revisión automática del aviso semanal del MICM: al arrancar y cada 6 horas (desactivar con MICM_AUTO=off).
