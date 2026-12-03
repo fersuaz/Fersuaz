@@ -20,6 +20,14 @@ const REVISAN = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
 const PAGAN = ['finanzas', 'administrador'];
 
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
+/**
+ * Reportes de farmacia APROBADOS con medicamentos, como ventas de esa farmacia (mismo formato que un voucher:
+ * dependienteId = quien lo cargó, ligada a la farmacia). Fecha = último día del reporte. Suman a rankings e inventario.
+ */
+export async function ventasDeReportes(data) {
+  return (await data.list('reportesFarmacia')).filter((r) => r.estado === 'aprobado' && (r.items ?? []).length)
+    .map((r) => ({ id: `rf-${r.id}`, fuente: 'reporte', reporteId: r.id, dependienteId: r.cargadoPor, farmaciaId: r.farmaciaId, fecha: r.hasta, estado: 'aprobado', items: r.items, total: Number(r.itemsTotal) || 0 }));
+}
 /** "48,350.00", "RD$ 48350" o 48350 → 48350; null si no es un monto válido. */
 export function leerMonto(v) {
   const t = String(v ?? '').replace(/RD\$|\s|,/gi, '');
@@ -34,7 +42,7 @@ export function diasCruzados(a, b) {
   return ini <= fin ? dias(ini, fin) : 0;
 }
 
-export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, now = () => new Date() }) {
+export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, lineasVenta = null, now = () => new Date() }) {
   const hoy = () => hoyRD(now());
   const activo = (u) => u?.status === STATUS.ACTIVO;
   const revisa = (u) => activo(u) && REVISAN.includes(u.role);
@@ -129,8 +137,31 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     return out;
   }
 
+  /**
+   * Medicamentos que movió la farmacia (la revisión los agrega: el reporte de la farmacia es un total).
+   * Mismas reglas que un voucher. Solo mientras el reporte está por revisar; al aprobarse quedan fijos.
+   */
+  async function validarItems(items) {
+    const lista = Array.isArray(items) ? items.filter((i) => i && i.medicamentoId) : [];
+    if (lista.length > 100) invalido({ items: 'Máximo 100 medicamentos por reporte.' });
+    if (!lista.length) return { lineas: [], total: null };
+    if (!lineasVenta) throw new HttpError(500, 'No se pueden validar los medicamentos.');
+    const { lineas, errores } = await lineasVenta(lista);
+    if (Object.keys(errores).length) invalido(errores, 'Revisa los medicamentos marcados.');
+    return { lineas, total: r2(lineas.reduce((s, l) => s + Number(l.monto || 0), 0)) };
+  }
+  async function guardarMedicamentos(actor, id, items) {
+    permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
+    const r = await data.get('reportesFarmacia', String(id));
+    if (!r) throw new HttpError(404, 'El reporte no existe.');
+    if (r.estado !== 'pendiente') throw new HttpError(409, 'El reporte ya fue revisado: sus medicamentos no se cambian.');
+    const { lineas, total } = await validarItems(items);
+    const out = await data.update('reportesFarmacia', r.id, { items: lineas, itemsTotal: total, itemsPor: actor.id });
+    await audit({ actorId: actor.id, action: 'reporte_farmacia_medicamentos', entity: 'reporte_farmacia', entityId: r.id, before: { items: (r.items ?? []).length, total: r.itemsTotal ?? null }, after: { items: lineas.length, total } });
+    return out;
+  }
   /** Aprobar (con el monto del reporte o uno corregido, con motivo) o rechazar (con motivo). */
-  async function decidir(actor, id, { aprobar, monto, motivo } = {}) {
+  async function decidir(actor, id, { aprobar, monto, motivo, items } = {}) {
     permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
     const r = await data.get('reportesFarmacia', String(id));
     if (!r) throw new HttpError(404, 'El reporte no existe.');
@@ -143,6 +174,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       const cambia = aprobado !== Number(r.montoDeclarado);
       if (cambia && m.length < 3) invalido({ motivo: 'Explica por qué cambia el monto: la farmacia lo verá.' }, 'Explica por qué cambia el monto.');
       patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null };
+      if (items !== undefined) { const v = await validarItems(items); Object.assign(patch, { items: v.lineas, itemsTotal: v.total, itemsPor: actor.id }); }
     } else {
       if (m.length < 3) invalido({ motivo: 'Escribe el motivo del rechazo.' }, 'Explica por qué se rechaza.');
       patch = { estado: 'rechazado', montoAprobado: null, motivo: m };
@@ -183,5 +215,5 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     return out;
   }
 
-  return { crear, listar, decidir, paraPagar, pagar };
+  return { crear, listar, decidir, guardarMedicamentos, paraPagar, pagar };
 }

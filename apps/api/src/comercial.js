@@ -939,5 +939,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     });
     return { repetidas };
   }
-  return { catalogo, comisiones, vouchers, promotoras, reporteRecetas, verificarFotos };
+  /** Líneas de venta (mismas reglas que un voucher: caja o unidad, precio en farmacia si no se escribe). */
+  async function lineasVenta(items) { const e = {}; const { lineas } = await contenidoVoucher({ items }, e); return { lineas, errores: e }; }
+  return { catalogo, comisiones, vouchers, promotoras, reporteRecetas, verificarFotos, lineasVenta };
 }
