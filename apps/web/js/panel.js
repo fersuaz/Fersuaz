@@ -1049,12 +1049,61 @@ function selectorEstablecimiento({ preferir = () => ({}), valor = null, requerid
     const p = preferir() ?? {};
     const peso = (x) => (p.municipio && x.municipio === p.municipio ? 0 : p.provincia && x.provincia === p.provincia ? 1 : 2);
     const xs = lista.slice().sort((a, b) => peso(a) - peso(b) || a.nombre.localeCompare(b.nombre, 'es'));
-    sel.replaceChildren(h('option', { value: '' }, requerido ? 'Elige el establecimiento' : 'Elige el establecimiento (opcional)'), ...xs.map((x) => h('option', { value: x.id }, `${x.nombre} (${x.municipio})`)));
-    sel.value = v;
+    sel.replaceChildren(h('option', { value: '' }, requerido ? 'Elige el establecimiento' : 'Elige el establecimiento (opcional)'), ...xs.map((x) => h('option', { value: x.id }, `${x.nombre} (${x.municipio})`)),
+      ...(['administrador', 'gerencia', 'supervisor', 'representante'].includes(yo.role) ? [h('option', { value: NUEVO_EST }, '+ Agregar uno que no está en la lista')] : []));
+    sel.value = v === NUEVO_EST ? '' : v;
   };
   establecimientos().then((xs) => { lista = xs; llenar(); });
   sel.addEventListener('focus', () => { if (lista.length) llenar(); });
+  let anterior = '';
+  sel.addEventListener('pointerdown', () => { anterior = sel.value; });
+  sel.addEventListener('change', async () => {
+    if (sel.value !== NUEVO_EST) { anterior = sel.value; return; }
+    sel.value = anterior;
+    const nuevo = await agregarEstablecimiento(preferir() ?? {});
+    if (!nuevo) return;
+    lista = [...lista, nuevo]; valor = nuevo.id; llenar(); sel.value = nuevo.id; anterior = nuevo.id;
+    sel.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   return { nodos: [h('label', { class: 'est-elegir' }, h('span', {}, etiqueta), sel)], sel, valor: () => sel.value || null, poner: (id) => { valor = id; if (lista.some((x) => x.id === id)) sel.value = id; } };
+}
+const NUEVO_EST = '__nuevo__';
+/**
+ * Agregar un establecimiento (farmacia, clínica, consultorio…) que no está en la lista, sin salir de lo que se está
+ * haciendo. La gestión lo crea validado; un representante, pendiente de validar (dentro de su zona). Queda en la lista.
+ */
+async function agregarEstablecimiento(pref = {}) {
+  const div = await division().catch(() => null);
+  if (!div) { aviso('No se pudo cargar la lista de provincias. Intenta de nuevo.', 'error'); return null; }
+  const tipos = Object.entries(div.tipos ?? {});
+  const nombre = h('input', { id: 'ae-nombre', autocomplete: 'off', maxlength: 160, placeholder: 'Ej.: Farmacia Los Ángeles' });
+  const tipo = h('select', { id: 'ae-tipo' }, ...tipos.map(([v, t]) => h('option', { value: v, selected: v === 'farmacia' }, t)));
+  const prov = h('select', { id: 'ae-prov' }, h('option', { value: '' }, 'Elige la provincia'), ...div.provincias.map((p) => h('option', { value: p, selected: p === pref.provincia }, p)));
+  const mun = h('select', { id: 'ae-mun' });
+  const llenarMun = () => mun.replaceChildren(h('option', { value: '' }, 'Elige el municipio'), ...(div.municipios[prov.value] ?? []).map((m) => h('option', { value: m, selected: m === pref.municipio }, m)));
+  prov.addEventListener('change', llenarMun); llenarMun();
+  const sector = h('input', { id: 'ae-sector', autocomplete: 'off', maxlength: 80 });
+  const dir = h('input', { id: 'ae-dir', autocomplete: 'off', maxlength: 200 });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const campo2 = (id, t, el) => h('div', { class: 'field' }, h('label', { for: id }, t), el);
+  const dlg = dialogoPR('Agregar establecimiento', [h('p', { class: 'hint' }, `Si la farmacia o el centro no aparece en la lista, agrégalo aquí. Queda guardado para la próxima vez${['administrador', 'gerencia', 'supervisor'].includes(yo.role) ? '' : ' y la gerencia lo valida'}.`),
+    campo2('ae-nombre', 'Nombre', nombre), campo2('ae-tipo', 'Tipo', tipo), h('div', { class: 'form-fila' }, campo2('ae-prov', 'Provincia', prov), campo2('ae-mun', 'Municipio', mun)),
+    h('div', { class: 'form-fila' }, campo2('ae-sector', 'Sector (opcional)', sector), campo2('ae-dir', 'Dirección (opcional)', dir)), err], { ok: 'Agregar y elegir' });
+  setTimeout(() => nombre.focus(), 0);
+  return new Promise((res) => {
+    let hecho = null;
+    dlg.d.querySelector('form').addEventListener('submit', async (e) => {
+      if (e.submitter?.value !== 'ok') return;
+      e.preventDefault(); err.textContent = '';
+      if (nombre.value.trim().length < 2) { err.textContent = 'Escribe el nombre.'; nombre.focus(); return; }
+      if (!prov.value || !mun.value) { err.textContent = 'Elige la provincia y el municipio.'; return; }
+      try {
+        const { item } = await api('POST', '/api/territorio/establecimientos', { nombre: nombre.value, tipo: tipo.value, provincia: prov.value, municipio: mun.value, sector: sector.value, direccion: dir.value });
+        cache.ests = null; hecho = item; dlg.d.close('ok');
+      } catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
+    });
+    dlg.espera.then(() => res(hecho));
+  });
 }
 /** Al elegir un médico que trabaja en un establecimiento conocido, se propone ese establecimiento si no hay otro. */
 function enlazarMedicoEst(med, est, catMed) {
