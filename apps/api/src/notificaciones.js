@@ -7,13 +7,13 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
   const activo = (u) => u && u.status === STATUS.ACTIVO;
 
   /** Crea la notificación y envía el correo en segundo plano (si falla, queda marcado; la campana no se pierde). */
-  async function notificar(usuarioId, { tipo, titulo, texto, enlace = null }, { conCorreo = true } = {}) {
+  async function notificar(usuarioId, { tipo, titulo, texto, enlace = null, saludo = null }, { conCorreo = true } = {}) {
     const n = await data.insert('notificaciones', { usuarioId, tipo, titulo, texto, enlace, leida: false, correo: conCorreo && correo?.activo ? 'pendiente' : 'no' });
     if (n.correo === 'pendiente') {
       (async () => {
         const u = await users.findUserById(usuarioId);
         if (!u?.email) return data.update('notificaciones', n.id, { correo: 'error' });
-        const p = plantilla({ nombre: u.fullName.split(' ')[0], titulo, texto, enlace, sitio });
+        const p = plantilla({ nombre: saludo ?? u.fullName.split(' ')[0], titulo, texto, enlace, sitio });
         try { await correo.enviar({ para: u.email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); await data.update('notificaciones', n.id, { correo: 'enviado' }); }
         catch (e) { log.error?.(`Correo no enviado (${tipo}):`, e.message); await data.update('notificaciones', n.id, { correo: 'error' }); }
       })().catch(() => {});
@@ -49,5 +49,12 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
     try { await correo.enviar({ para: email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); return { enviado: true }; }
     catch (e) { log.error?.('Correo no enviado (directo):', e.message); return { enviado: false }; }
   }
-  return { notificar, notificarRoles, listar, marcar, marcarTodas, correoA };
+  /** Estado del correo para la administración (sin claves). */
+  async function estado() {
+    const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
+    const xs = (await data.list('notificaciones')).filter((x) => String(x.createdAt instanceof Date ? x.createdAt.toISOString() : x.createdAt) >= hace7);
+    const c = (k) => xs.filter((x) => x.correo === k).length;
+    return { activo: Boolean(correo?.activo), remitente: correo?.remitente ?? null, region: correo?.region ?? null, ultimos7dias: { enviados: c('enviado'), errores: c('error'), pendientes: c('pendiente'), soloCampana: c('no') } };
+  }
+  return { notificar, notificarRoles, listar, marcar, marcarTodas, correoA, estado };
 }

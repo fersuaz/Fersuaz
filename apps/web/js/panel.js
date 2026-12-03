@@ -3196,6 +3196,7 @@ V.miPerfilMedico = async () => {
       chipAporte(x.estado), h('a', { class: 'btn-sec btn-peq', href: x.estado === 'cerrado' ? `#miAporte?id=${x.id}` : `#${MENU_APORTE[x.tipo]}` }, 'Ver')))) : h('p', { class: 'hint' }, 'Todavía no participas en un aporte. Cuando la administración te asigne uno, aparece aquí.'));
   const datos = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Mis datos'),
+    h('div', { class: 'mp-trat' }, h('p', { class: 'hint', style: 'margin:0 0 .4rem' }, 'Cómo te saludamos en los correos'), segmentos('Saludo en los correos', [['Dr.', 'Dr.'], ['Dra.', 'Dra.']], m.tratamiento ?? (p.tratamientoSugerido ?? 'Dr.'), async (t) => { try { await api('POST', '/api/medico/perfil', { tratamiento: t }); aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); } })),
     h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
   return [hero, h('div', { class: 'pm-grid mp-grid' },
     h('div', { class: 'mp-principal' }, misAportes, trabajo),
@@ -3653,7 +3654,27 @@ V.solicitudes = async () => {
     acceso.append(f, res);
     if (param('login')) setTimeout(() => revisar(param('login')), 0);
   }
-  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
+  // Correos (Amazon SES): estado, prueba y recordatorios. Solo administración y gerencia.
+  let correosTab = null;
+  if (['administrador', 'gerencia'].includes(yo.role)) {
+    let est = null; try { est = await api('GET', '/api/correo/estado'); } catch { est = null; }
+    const res = h('div', { 'aria-live': 'polite' });
+    const bProbar = h('button', { class: 'btn btn-peq', type: 'button', disabled: !est?.activo }, 'Enviarme un correo de prueba');
+    bProbar.addEventListener('click', async () => { bProbar.disabled = true; try { const r = await api('POST', '/api/correo/prueba'); res.replaceChildren(h('div', { class: 'aviso ok' }, `Enviado a ${r.para}. Si no llega en unos minutos, revisa la carpeta de correo no deseado.`)); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); } finally { bProbar.disabled = false; } });
+    const bRec = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Enviar ahora los recordatorios de pendientes');
+    bRec.addEventListener('click', async () => { if (!(await confirmar('Enviar recordatorios', 'Cada persona con algo pendiente recibe un aviso (campana y correo). Quien ya lo recibió esta semana no lo recibe de nuevo.', { okTexto: 'Enviar' }))) return; bRec.disabled = true; try { const r = await api('POST', '/api/correo/recordatorios'); res.replaceChildren(h('div', { class: 'aviso ok' }, `Listo: ${r.enviados} persona(s) recibieron su recordatorio.`)); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); } finally { bRec.disabled = false; } });
+    const u7 = est?.ultimos7dias ?? {};
+    correosTab = h('div', {},
+      h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { style: 'margin:0' }, 'Correos de FERSUAZ.NET'),
+        h('p', {}, est?.activo ? h('span', { class: 'chip ok' }, 'Correo activo') : h('span', { class: 'chip pendiente' }, 'Correo sin configurar'), est?.activo && est.remitente ? ` Se envían desde ${est.remitente} (región ${est.region}).` : ' Las notificaciones llegan a la campana; los correos empiezan cuando se guarden las claves de Amazon SES.'),
+        h('dl', { class: 'rejilla kpis' }, kpi('Enviados', fmtN.format(u7.enviados ?? 0), 'Últimos 7 días'), kpi('Con error', fmtN.format(u7.errores ?? 0), 'Sin correo o rechazados'), kpi('En cola', fmtN.format(u7.pendientes ?? 0), 'Enviándose'), kpi('Solo campana', fmtN.format(u7.soloCampana ?? 0), 'Sin correo')),
+        h('div', {}, h('h3', { style: 'margin:.25rem 0' }, 'Lo que se envía solo'), h('ul', { style: 'margin:0;padding-left:1.2rem;display:grid;gap:.25rem' },
+          h('li', {}, 'Lunes 8:00 a. m.: a cada persona, lo que le falta para completar su cuenta (cuenta de banco, farmacia, perfil, foto, contraseña).'),
+          h('li', {}, 'Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.'),
+          h('li', {}, 'Al momento: vouchers aprobados o rechazados (a la dependiente y a quien los cargó), comisión cerrada, reportes de farmacia y pagos, aportes cerrados y pagados, viáticos, cuentas aprobadas y tickets.'))),
+        h('div', { class: 'acciones', style: 'margin:0' }, bProbar, bRec), res));
+  }
+  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
     { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` },
@@ -4715,13 +4736,14 @@ async function seccionesMedicos() {
     const esp = campoEspecialidad(mds.especialidades, m.especialidad); const cen = campoCentro(lista, div, m.establecimientoId ?? '');
     const tel = campo('telefono', 'Teléfono', { inputmode: 'tel', value: telMed(m.telefono) });
     const ig = campo('instagram', 'Instagram', { value: m.redes?.instagram ?? '', placeholder: '@usuario' }); const fbk = campo('facebook', 'Facebook', { value: m.redes?.facebook ?? '' }); const web = campo('web', 'Página web', { value: m.redes?.web ?? '' });
-    $('#dialogo-cuerpo').replaceChildren(...esp.nodos, ...cen.nodos, tel, ig, fbk, web);
+    const trat = campo('tratamiento', 'Saludo en los correos', { options: [{ value: 'Dr.', label: 'Dr.' }, { value: 'Dra.', label: 'Dra.' }], value: m.tratamiento ?? '', placeholder: 'Según su nombre' });
+    $('#dialogo-cuerpo').replaceChildren(trat, ...esp.nodos, ...cen.nodos, tel, ig, fbk, web);
     $('#dialogo-ok').textContent = 'Guardar'; d.showModal();
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return;
     accionPendiente = 'guardar médico';
     const c = cen.valor();
-    try { await api('POST', `/api/catalogo/medicos/${m.id}`, { especialidad: esp.valor(), ...(c.establecimientoId ? { establecimientoId: c.establecimientoId } : {}), telefono: tel.querySelector('input').value, instagram: ig.querySelector('input').value, facebook: fbk.querySelector('input').value, web: web.querySelector('input').value }); } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
+    try { await api('POST', `/api/catalogo/medicos/${m.id}`, { tratamiento: trat.querySelector('select').value, especialidad: esp.valor(), ...(c.establecimientoId ? { establecimientoId: c.establecimientoId } : {}), telefono: tel.querySelector('input').value, instagram: ig.querySelector('input').value, facebook: fbk.querySelector('input').value, web: web.querySelector('input').value }); } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
     router();
   };
   const validarMed = async (m) => { accionPendiente = 'validar médico'; try { await api('POST', `/api/catalogo/medicos/${m.id}/validar`); } catch (e) { alert(e.message); } router(); };

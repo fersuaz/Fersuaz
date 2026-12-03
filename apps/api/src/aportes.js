@@ -1,6 +1,7 @@
 // Aportes a médicos (anual, mensual y rango): configuración con versiones, participación de cada médico,
 // cierre de meses (congela lo calculado), ciclos anuales y pagos únicos. Todo cálculo se hace aquí, en el servidor.
 import { AuthError as HttpError } from './auth.js';
+import { saludoMedico } from './recordatorios.js';
 import { esFechaISO } from './periodos.js';
 import { recetaAprobada } from './comercial.js';
 import {
@@ -163,7 +164,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     }
     await data.update('aporteParticipaciones', p.id, { estadoManual: 'cerrado', motivo: `Cambió al ${NOMBRE[destino].toLowerCase()} desde el ${input.fechaInicio}: ${motivo}`, actualizadoPor: actor.id });
     await audit({ actorId: actor.id, action: 'aporte_cambio_modalidad', entity: 'aporte_participacion', entityId: p.id, before: { tipo: p.tipo, participacionId: p.id }, after: { tipo: destino, participacionId: nueva.id, fechaInicio: input.fechaInicio, motivo } });
-    try { const u = await usuarioDelMedico(p); if (u && notificar) await notificar(u, { tipo: 'aporte', titulo: 'Cambio de modalidad de tu aporte', texto: `Desde el ${input.fechaInicio} participas en el ${NOMBRE[destino].toLowerCase()} (antes: ${NOMBRE[p.tipo].toLowerCase()}). Lo que ya ganaste en la modalidad anterior se conserva.`, enlace: `#miAporte?id=${nueva.id}` }); } catch (err) { console.error('Aviso de cambio:', err.message); }
+    try { const u = await usuarioDelMedico(p); if (u && notificar) await notificar(u, { saludo: await saludoDe(p), tipo: 'aporte', titulo: 'Cambio de modalidad de tu aporte', texto: `Desde el ${input.fechaInicio} participas en el ${NOMBRE[destino].toLowerCase()} (antes: ${NOMBRE[p.tipo].toLowerCase()}). Lo que ya ganaste en la modalidad anterior se conserva.`, enlace: `#miAporte?id=${nueva.id}` }); } catch (err) { console.error('Aviso de cambio:', err.message); }
     return { origen: p.id, item: nueva };
   }
 
@@ -384,7 +385,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     try {
       const a = avisoPago({ titulo: item.titulo, monto, isr, neto, referencia: fila.referencia });
       const u = await usuarioDelMedico(p);
-      if (u && notificar) await notificar(u, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+      if (u && notificar) await notificar(u, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
       else if (correoMedico) { const m = await data.get('medicos', p.medicoId); if (m) await correoMedico(m, { titulo: a.titulo, texto: a.texto }); }
     } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
@@ -401,6 +402,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
 
   // ------------------------------------------------------------ avisos al médico (campana y correo)
   /** Usuario del médico de una participación (solo si tiene cuenta en el portal). */
+  /** Saludo de los correos al médico: "Dra. Ana Pérez". */
+  async function saludoDe(p) { const m = await data.get('medicos', p.medicoId); return m ? saludoMedico(m) : null; }
   async function usuarioDelMedico(p) { const m = await data.get('medicos', p.medicoId); return m?.usuarioId ?? null; }
   async function nombresMeds(p, periodos) {
     const ns = new Map((p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento]));
@@ -419,7 +422,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
         const periodo = periodos.find((x) => x.mes === mes); if (!periodo) continue;
         const ciclo = tipo === 'anual' ? ciclosAnuales(p, periodos, cfg).find((c) => c.ciclo === periodo.ciclo) ?? null : null;
         const a = avisoMes({ tipo, periodo, ciclo, config: cfg.config, nombres: await nombresMeds(p, periodos), mensaje });
-        await notificar(usuario, { tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+        await notificar(usuario, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
         n++;
       } catch (e) { console.error('Aviso de aporte:', e.message); }
     }

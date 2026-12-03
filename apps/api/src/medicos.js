@@ -254,7 +254,8 @@ export function createMedicos({ data, audit, lector, users }) {
       const x = await data.insert('establecimientos', { nombre: l.nombre, tipo: l.tipo, provincia: l.provincia, municipio: l.municipio, estado: 'pendiente', fuente: 'manual', creadoPor: actor.id });
       finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
     }
-    const out = await data.update('medicos', m.id, { especialidad: r.datos.especialidad, lugares: finales, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio });
+    if (input.tratamiento !== undefined && !['Dr.', 'Dra.'].includes(input.tratamiento)) invalido({ tratamiento: 'Elige Dr. o Dra.' });
+    const out = await data.update('medicos', m.id, { ...(input.tratamiento !== undefined ? { tratamiento: input.tratamiento } : {}), especialidad: r.datos.especialidad, lugares: finales, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio });
     await audit({ actorId: actor.id, action: 'medico_perfil', entity: 'medico', entityId: m.id, after: { especialidad: out.especialidad, lugares: finales.length } });
     return out;
   }
@@ -275,6 +276,7 @@ export function createMedicos({ data, audit, lector, users }) {
     }
     if (input.telefono !== undefined) { const t = input.telefono ? telefonoRD(input.telefono) : null; if (input.telefono && !t) e.telefono = 'Teléfono dominicano de 10 dígitos.'; else patch.telefono = t; }
     if (input.instagram !== undefined || input.facebook !== undefined || input.web !== undefined) patch.redes = redesDe({ instagram: input.instagram, facebook: input.facebook, web: input.web });
+    if (input.tratamiento !== undefined) { if (!['Dr.', 'Dra.', '', null].includes(input.tratamiento)) e.tratamiento = 'Elige Dr. o Dra.'; else patch.tratamiento = input.tratamiento || null; }
     if (input.estado !== undefined) { if (!['pendiente', 'validado', 'inactivo'].includes(input.estado)) e.estado = 'Estado no válido.'; else patch.estado = input.estado; }
     if (Object.keys(e).length) invalido(e);
     const out = await data.update('medicos', id, patch);
