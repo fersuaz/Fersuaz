@@ -6,7 +6,7 @@ import { esFechaISO } from './periodos.js';
 import { recetaAprobada } from './comercial.js';
 import {
   TIPOS, MES, ISR_DEFECTO, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
-  liquidarCicloAnual, fechaPagoMes, retencion, estadoParticipacion, validarConfig,
+  liquidarCicloAnual, fechaPagoMes, fechaPagoHasta, retencion, estadoParticipacion, validarConfig,
 } from './aportes-calculo.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { POR_CONFIRMAR } from './medicos.js';
@@ -66,6 +66,11 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     if (tipo === 'mensual') {
       const m = Number(input.montoMensual);
       if (!(m > 0 && m < 1e7)) e.montoMensual = 'Escribe el monto mensual en RD$.'; else out.montoMensual = r2(m);
+    }
+    // Día de pago de este médico (opcional). Vacío: la 4.ª semana del mes siguiente, como todos.
+    if (tipo !== 'anual') {
+      const d = input.diaPago == null || input.diaPago === '' ? null : Number(input.diaPago);
+      if (d != null && !(Number.isInteger(d) && d >= 1 && d <= 28)) e.diaPago = 'Elige un día del 1 al 28, o déjalo vacío para la 4.ª semana.'; else out.diaPago = d;
     }
     if (tipo === 'anual' && input.metaMeses != null && input.metaMeses !== '') {
       const n = Number(input.metaMeses);
@@ -306,8 +311,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     // Corte ("empezar desde cero"): lo de antes del mes de corte quedó saldado y no se paga.
     for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes) && !(p.corteMes && y.mes < p.corteMes))) {
       const cfg = porId.get(x.configId) ?? cfgs[0];
-      const desde = fechaPagoMes(x.mes, cfg?.config.diaPago);
-      out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, listo: hoy() >= desde, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
+      const desde = fechaPagoMes(x.mes, p.diaPago); const hasta = fechaPagoHasta(x.mes, p.diaPago);
+      out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, hasta, listo: hoy() >= desde, atrasado: hoy() > hasta, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
     }
     return out;
   }

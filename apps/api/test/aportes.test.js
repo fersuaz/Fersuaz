@@ -85,7 +85,7 @@ test('rango: tabla de rangos por recetas válidas (como el "Aporte por Tabla" de
 });
 
 test('fecha de pago, ISR y validación de la configuración', () => {
-  assert.equal(fechaPagoMes('2026-12', 5), '2027-01-05');
+  assert.equal(fechaPagoMes('2026-12'), '2027-01-22');
   assert.deepEqual(retencion(10000, 10), { monto: 10000, isr: 1000, neto: 9000 });
   assert.deepEqual(retencion(10000, null), { monto: 10000, isr: 0, neto: 10000 });
   assert.equal(validarConfig('mensual', { diaPago: 5, categorias: [{}] }).config.isrPct, 15, 'ISR por defecto: 15 %');
@@ -129,7 +129,16 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     await call('POST', '/api/aportes/config/rango', { tabla: [{ min: 1, max: null, monto: 80 }], diaPago: 5, isrPct: 10 }, tok.ger);
     let d = (await call('GET', `/api/aportes/participaciones/${prR.id}`, null, tok.sup)).body.item;
     assert.deepEqual(d.periodos.map((x) => [x.mes, x.generado, x.configVersion]), [['2026-10', 100, 1], ['2026-11', 50, 1]]);
-    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto, x.listo, x.desde]), [['2026-10', 100, true, '2026-11-05'], ['2026-11', 50, true, '2026-12-05']]);
+    assert.deepEqual(d.porPagar.map((x) => [x.clave, x.monto, x.listo, x.desde]), [['2026-10', 100, true, '2026-11-22'], ['2026-11', 50, true, '2026-12-22']]);
+    // Día de pago personalizado de este médico (vacío = 4.ª semana)
+    const base = { id: prR.id, tipo: 'rango', fechaAceptacion: '2026-09-15', fechaInicio: '2026-10-01' };
+    assert.equal((await call('POST', '/api/aportes/participaciones', { ...base, diaPago: 30 }, tok.ger)).status, 422);
+    await call('POST', '/api/aportes/participaciones', { ...base, diaPago: 3 }, tok.ger);
+    d = (await call('GET', `/api/aportes/participaciones/${prR.id}`, null, tok.sup)).body.item;
+    assert.deepEqual(d.porPagar.map((x) => [x.desde, x.hasta]), [['2026-11-03', '2026-11-09'], ['2026-12-03', '2026-12-09']]);
+    await call('POST', '/api/aportes/participaciones', { ...base, diaPago: '' }, tok.ger);
+    d = (await call('GET', `/api/aportes/participaciones/${prR.id}`, null, tok.sup)).body.item;
+    assert.equal(d.porPagar[0].desde, '2026-11-22', 'vacío vuelve a la regla general');
     // Pago único con ISR
     assert.equal((await call('POST', `/api/aportes/participaciones/${prR.id}/pagar`, { clave: '2026-10' }, tok.sup)).status, 403);
     const pago = (await call('POST', `/api/aportes/participaciones/${prR.id}/pagar`, { clave: '2026-10', referencia: 'Transferencia Ejemplo' }, tok.fin)).body.item;

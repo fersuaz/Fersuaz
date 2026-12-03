@@ -58,8 +58,8 @@ export function avisoMes({ tipo, periodo, ciclo = null, config = {}, nombres = n
       : 'Sin recetas aprobadas de tus medicamentos del programa.';
   const resultado = tipo === 'anual'
     ? (ciclo ? `Ciclo ${ciclo.cerrados >= ciclo.meta ? 'completo' : `en curso: ${fmt(ciclo.cerrados)} de ${fmt(ciclo.meta)} meses`}. Llevas ${RD(ciclo.generado)} generado${ciclo.cerrados >= ciclo.meta ? `; a pagar ${RD(ciclo.pagable)}` : `, ${RD(ciclo.pagable)} ya asegurado si el ciclo cerrara hoy`}.` : '')
-    : tipo === 'mensual' ? (periodo.pagable > 0 ? `Aporte del mes: ${RD(periodo.pagable)}, se paga el mes siguiente.` : `Aporte del mes en espera: ${RD(periodo.generado)}.`)
-      : `Aporte del mes: ${RD(periodo.generado)}.`;
+    : tipo === 'mensual' ? (periodo.pagable > 0 ? `Aporte del mes: ${RD(periodo.pagable)}, se paga la 4.ª semana del mes siguiente (del 22 al 28).` : `Aporte del mes en espera: ${RD(periodo.generado)}.`)
+      : (periodo.generado > 0 ? `Aporte del mes: ${RD(periodo.generado)}, se paga la 4.ª semana del mes siguiente (del 22 al 28).` : 'Este mes no llegó a la meta de recetas del rango: no hay aporte que pagar.');
   const sug = sugerencias({ tipo, periodo, ciclo, config, nombres });
   const partes = [`Recetado en ${nombreMes(periodo.mes)}: ${recetado}`, resultado, sug.length ? `Sugerencias del departamento comercial: ${sug.join(' ')}` : '', mensaje ? `Mensaje del departamento comercial: ${mensaje}` : ''].filter(Boolean);
   return { titulo: `Tu aporte de ${nombreMes(periodo.mes)}`, texto: partes.join('\n\n'), sugerencias: sug };
