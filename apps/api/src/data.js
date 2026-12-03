@@ -29,6 +29,7 @@ export const COLECCIONES = {
   preregistros: { tabla: 'preregistros', campos: ['email', 'nombre', 'telefono', 'posicion', 'provincias', 'estado', 'usuarioId', 'creadoPor'], json: ['provincias'] },
   preciosMedicamento: { tabla: 'precios_medicamento', campos: ['medicamentoId', 'precio', 'vigenteDesde', 'fuente', 'registradoPor'], json: [] },
   nochesFuera: { tabla: 'noches_fuera', campos: ['representanteId', 'fecha', 'provincia', 'municipio', 'hotelId', 'nota', 'creadoPor'], json: [] },
+  closeupReportes: { tabla: 'closeup_reportes', campos: ['medicoId', 'mes', 'items', 'nota', 'cargadoPor', 'enviadoAt', 'enviadoPor', 'envios'], json: ['items'] },
   aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
   aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor'], json: ['medicamentos'] },
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },

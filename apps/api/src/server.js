@@ -48,6 +48,7 @@ import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
+import { createCloseUp } from './closeup.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -814,11 +815,18 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
   // Correos programados (pendientes semanales y resumen diario de médicos) y estado del correo para la administración.
-  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m) => n.notificar(id, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });
   ruta('POST', '/api/correo/recordatorios', async ({ me, body }) => { soloAdmin(me); return body?.tipo === 'medicos' ? recordatorios.resumenMedicos(String(body?.fecha ?? '')) : recordatorios.pendientesSemanal(); });
+  // Close Up (se actualiza el 18 de cada mes): la gestión registra el % de prescripción por categoría y se lo envía al médico.
+  const closeUp = createCloseUp({ data, users: store, notificar: (id, m) => n.notificar(id, m), audit: (e) => store.addAudit(e),
+    configAnual: async () => (await data.list('aporteConfigs', { tipo: 'anual' })).sort((x, y) => Number(y.version) - Number(x.version))[0] ?? null });
+  ruta('GET', '/api/closeup', async ({ me, q }) => closeUp.listar(me, q.get('mes') || hoyRD(now ? now() : new Date()).slice(0, 7)));
+  ruta('POST', '/api/closeup', async ({ me, body }) => closeUp.guardar(me, body ?? {}));
+  ruta('POST', /^\/api\/closeup\/([\w-]+)\/enviar$/, async ({ me, p }) => closeUp.enviarReporte(me, p[1]));
+  ruta('GET', '/api/medico/closeup', async ({ me }) => closeUp.mios(me));
   // Servicio al cliente: tickets de todos los usuarios; la administración y la gerencia los atienden.
   const soporte = createSoporte({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), now: now ?? (() => new Date()) });
   ruta('GET', '/api/soporte', async ({ me, q }) => soporte.listar(me, { estado: q.get('estado') || undefined, rol: q.get('rol') || undefined, posicion: q.get('posicion') || undefined }));

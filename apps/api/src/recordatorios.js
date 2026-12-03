@@ -2,6 +2,7 @@
  * Correos programados (y su aviso en la campana):
  * - Lunes 8:00 a. m. (hora de Santo Domingo): a cada usuario activo, lo que le falta para completar su cuenta.
  * - Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.
+ * - Día 18, 8:00 a. m.: aviso a la gestión de que Close Up se actualizó.
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
  */
 import { STATUS } from './roles.js';
@@ -49,7 +50,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, hoy, ahora = () => new Date() }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date() }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -108,6 +109,12 @@ export function createRecordatorios({ data, users, notificar, hoy, ahora = () =>
     if (lunes && (await ultima('correo_pendientes'))?.valor?.fecha !== h) {
       await marcar('correo_pendientes', h);
       corrio.push(['pendientesSemanal', await pendientesSemanal()]);
+    }
+    // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
+    if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
+      await marcar('aviso_closeup', h);
+      await notificarRoles(['administrador', 'gerencia'], { tipo: 'closeup', titulo: 'Close Up se actualizó hoy', texto: 'Registra el porcentaje de prescripción de cada médico por categoría (C1 a C7) y envíales su reporte. Los de aporte anual van primero.', enlace: `#closeUp?mes=${h.slice(0, 7)}` });
+      corrio.push(['avisoCloseUp', { enviado: true }]);
     }
     return { corrio };
   }
