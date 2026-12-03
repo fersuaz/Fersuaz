@@ -7359,6 +7359,7 @@ async function router() {
 function iniciarBuscador() {
   const caja = $('#buscador'); const inp = $('#buscar-general'); const panel = $('#buscar-resultados');
   caja.hidden = false;
+  panel.setAttribute('role', 'listbox'); panel.setAttribute('aria-label', 'Resultados de la búsqueda');
   let ops = []; let sel = -1; let turno = 0; let espera;
   const pantallas = () => [...secciones.flatMap(([grupo, items]) => items.filter(([, l]) => l).map(([id, l]) => ({ titulo: l, detalle: grupo ? `Pantalla de ${grupo}` : 'Pantalla', ruta: id }))), { titulo: 'Mi cuenta', detalle: 'Pantalla', ruta: 'cuenta' }];
   const palabras = (t) => sinTilde(t).trim().split(/\s+/).filter(Boolean);

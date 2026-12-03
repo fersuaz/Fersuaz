@@ -80,9 +80,9 @@
           <label for="buscar-general" class="sr-only">Buscar en todo el panel</label>
           <input id="buscar-general" type="search" placeholder="Buscar en todo el panel…" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="80"
             role="combobox" aria-expanded="false" aria-controls="buscar-resultados" aria-autocomplete="list" aria-describedby="buscar-atajo">
-          <kbd id="buscar-atajo" class="buscar-atajo" aria-label="Atajo: tecla barra">/</kbd>
+          <kbd class="buscar-atajo" aria-hidden="true">/</kbd><span id="buscar-atajo" class="sr-only">Atajo: tecla barra. Usa las flechas para elegir un resultado y Enter para abrirlo.</span>
           <button type="button" id="buscar-cerrar" class="enlace buscar-cerrar">Cerrar</button>
-          <div id="buscar-resultados" class="buscar-panel" role="listbox" aria-label="Resultados de la búsqueda" hidden></div>
+          <div id="buscar-resultados" class="buscar-panel" hidden></div>
         </div>
       </div>
       <div class="topbar-derecha" id="topbar-campana">
