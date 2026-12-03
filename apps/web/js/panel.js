@@ -982,6 +982,13 @@ V.voucher = async () => {
   if (carga && !deps.length) return vista('Cargar vouchers', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay dependientes en farmacias de tu zona'), 'Aparecen aquí cuando una dependiente se registra con una farmacia de tus provincias.'));
   let pct = pct0 ?? null;
   const selDep = carga ? campo('dependienteId', 'Dependiente (farmacia) de estos vouchers', { options: deps.map((d) => ({ value: d.id, label: `${d.nombre} (${d.farmacia}, ${d.municipio})` })), placeholder: 'Elige la dependiente' }) : null;
+  // Solo las dependientes de farmacias de su zona, agrupadas por municipio para encontrarlas rápido.
+  if (selDep) {
+    const sel = selDep.querySelector('select'); const grupos = new Map();
+    for (const d of deps) { const k = `${d.municipio}, ${d.provincia}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(d); }
+    sel.replaceChildren(h('option', { value: '' }, 'Elige la dependiente'), ...[...grupos].sort(([a], [b]) => a.localeCompare(b, 'es')).map(([k, ds]) => h('optgroup', { label: k }, ds.map((d) => h('option', { value: d.id }, `${d.nombre} (${d.farmacia})`)))));
+    selDep.querySelector('label').append(h('span', { class: 'hint' }, ` ${fmtN.format(deps.length)} de tu zona`));
+  }
   let cm;
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
