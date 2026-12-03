@@ -363,10 +363,24 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     return out;
   }
 
+  /** Lugares de una tanda: centro, horario dentro de la tanda y cuántos médicos visita en cada uno. */
+  function paradasDe(xs) {
+    if (!Array.isArray(xs)) return [];
+    const hhmm = (x) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x ?? '')) ? String(x) : null);
+    return xs.slice(0, 8).map((p) => {
+      const nombre = normalizeName(p?.nombre).slice(0, 100);
+      if (!nombre) return null;
+      const desde = hhmm(p.desde); const hasta = hhmm(p.hasta);
+      if (desde && hasta && hasta <= desde) invalido({ dias: `${nombre}: la hora de salida debe ser después de la de llegada.` });
+      const n = p.medicos === '' || p.medicos == null ? null : Math.round(Number(p.medicos));
+      if (n != null && (!Number.isFinite(n) || n < 0 || n > 200)) invalido({ dias: `${nombre}: los médicos deben estar entre 0 y 200.` });
+      return { establecimientoId: /^[0-9a-f-]{36}$/i.test(String(p.establecimientoId ?? '')) ? String(p.establecimientoId) : null, nombre, tipo: normalizeName(p.tipo).slice(0, 40) || null, desde, hasta, medicos: n };
+    }).filter(Boolean).sort((a, b) => String(a.desde ?? '99').localeCompare(String(b.desde ?? '99')));
+  }
   function validarDias(dias, mes) {
     if (!Array.isArray(dias) || !dias.length) invalido({ dias: 'El plan no tiene días.' });
     if (dias.length > 31) invalido({ dias: 'Máximo 31 días.' });
-    const tanda = (t) => (t ? { provincia: PROVINCIAS.includes(t.provincia) ? t.provincia : null, municipio: t.provincia && t.municipio ? municipioOficial(t.provincia, t.municipio) : null, lugar: normalizeName(t.lugar).slice(0, 80) || null, texto: normalizeName(t.texto).slice(0, 80) || null, nota: normalizeName(t.nota).slice(0, 80) || null } : null);
+    const tanda = (t) => (t ? { provincia: PROVINCIAS.includes(t.provincia) ? t.provincia : null, municipio: t.provincia && t.municipio ? municipioOficial(t.provincia, t.municipio) : null, lugar: normalizeName(t.lugar).slice(0, 80) || null, texto: normalizeName(t.texto).slice(0, 80) || null, nota: normalizeName(t.nota).slice(0, 80) || null, paradas: paradasDe(t.paradas) } : null);
     const vistos = new Set();
     return dias.map((d) => {
       const fecha = String(d.fecha ?? '');

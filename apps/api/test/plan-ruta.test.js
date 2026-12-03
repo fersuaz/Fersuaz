@@ -113,6 +113,15 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     const gu = await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias, horario: { am: { desde: '07:30', hasta: '12:00' } } }, adm.t);
     assert.equal(gu.status, 200, JSON.stringify(gu.body));
     assert.equal(gu.body.item.horario.am.desde, '07:30');
+    // Lugares de una tanda: centro, horario y médicos a visitar; se guardan en la plantilla.
+    const i0 = dias.findIndex((d) => d.am);
+    const conParadas = dias.map((d, i) => (i === i0 ? { ...d, am: { ...d.am, paradas: [{ nombre: 'Hospital Ejemplo', desde: '10:00', hasta: '11:30', medicos: '10' }, { nombre: 'Clínica Ejemplo', desde: '08:00', hasta: '09:30', medicos: 4 }] } } : d));
+    const gp = await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias: conParadas }, adm.t);
+    assert.equal(gp.status, 200, JSON.stringify(gp.body));
+    const dp = gp.body.item.dias.find((d) => d.fecha === dias[i0].fecha);
+    assert.deepEqual(dp.am.paradas.map((x) => [x.nombre, x.desde, x.medicos]), [['Clínica Ejemplo', '08:00', 4], ['Hospital Ejemplo', '10:00', 10]], 'ordenadas por hora');
+    const mala = dias.map((d, i) => (i === i0 ? { ...d, am: { ...d.am, paradas: [{ nombre: 'Hospital Ejemplo', desde: '11:00', hasta: '10:00' }] } } : d));
+    assert.equal((await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias: mala }, adm.t)).status, 422, 'la salida va después de la llegada');
     assert.ok(gu.body.item.costos.totales.combustible > 0 && gu.body.item.costos.totales.comida > 0);
     assert.ok(gu.body.item.dias.some((d) => d.feriado === 'Día de la Constitución' && d.seTrabaja === false));
     // Aprendió dónde queda Palenque: el próximo archivo ya lo ubica
