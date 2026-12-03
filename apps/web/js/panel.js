@@ -3448,12 +3448,22 @@ V.solicitudes = async () => {
     try { await api('POST', `/api/usuarios/${d.id}/farmacia`, { farmaciaId: sel.value }); } catch (e) { alert(e.message); }
     router();
   };
-  const tablaDeps = tabla([
+  const tablaDepsDe = (lista) => tabla([
     { t: 'Dependiente', v: (d) => [d.nombre, d.encargada ? h('span', { class: 'chip ok', style: 'margin-left:.4rem' }, 'Encargada: carga reportes') : null, d.escrita ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Escribió: ${d.escrita}`) : null] },
     { t: 'Farmacia', v: (d) => d.farmacia ? [d.farmacia.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, [d.farmacia.sector, d.farmacia.municipio, d.farmacia.provincia].filter(Boolean).join(', '))] : h('span', { class: 'chip pendiente' }, 'Sin ligar') },
     { t: 'Cuenta de banco', v: (d) => cuentas[d.id] ? [cuentas[d.id].bancoNombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${cuentas[d.id].tipoNombre}, ${cuentas[d.id].numero}`)] : h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
     { t: '', v: (d) => yo.role !== 'finanzas' ? h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar' : 'Ligar') : '' },
-  ], deps, ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.']);
+  ], lista, lista === deps ? ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.'] : ['Ninguna dependiente en este grupo', 'Elige otra opción del filtro.']);
+  // Filtro por cuenta de banco: todas, con cuenta o sin cuenta.
+  const conCuenta = deps.filter((d) => cuentas[d.id]); const sinCuenta = deps.filter((d) => !cuentas[d.id]);
+  const tablaDeps = h('div', {});
+  const pintarDeps = (filtro, enfocar = false) => {
+    const lista = filtro === 'con' ? conCuenta : filtro === 'sin' ? sinCuenta : deps;
+    const seg = segmentos('Filtrar por cuenta de banco', [['todas', `Todas (${fmtN.format(deps.length)})`], ['con', `Con cuenta (${fmtN.format(conCuenta.length)})`], ['sin', `Sin cuenta (${fmtN.format(sinCuenta.length)})`]], filtro, (id) => pintarDeps(id, true));
+    tablaDeps.replaceChildren(...(deps.length ? [h('div', { class: 'deps-filtro' }, seg)] : []), tablaDepsDe(lista));
+    if (enfocar) seg.querySelector('[aria-selected="true"]')?.focus();
+  };
+  pintarDeps('todas');
   // Decidir varias a la vez: marcar con la casilla (o todas) y aprobar o rechazar en un solo paso.
   // El servidor vuelve a revisar cada una con el rol de quien decide; las que no le tocan quedan pendientes.
   const marcadas = new Set();
