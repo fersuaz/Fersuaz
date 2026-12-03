@@ -2395,19 +2395,49 @@ V.banco = async () => {
 
 // ---------------------------------------------------------------- vistas: promotora
 V.operativo = async () => {
-  const { items } = await api('GET', `/api/operativos?fecha=${hoy()}`);
+  const [{ items }, div, mias] = await Promise.all([api('GET', `/api/operativos?fecha=${hoy()}`), division(), api('GET', '/api/territorio/mis-provincias')]);
+  const lista = tabla([{ t: 'Centro', v: (o) => o.centro }, { t: 'Municipio', v: (o) => o.municipio }, { t: 'Provincia', v: (o) => o.provincia }], items, ['Aún no registras operativos hoy', 'Registra el centro donde estás para empezar a cargar recetas.']);
+  const titulo = h('h2', { style: 'margin:1.5rem 0 .75rem;font-size:1.2rem' }, 'Operativos de hoy');
+  if (!mias.items.length) return vista('Operativo de hoy', 'Registra cada centro donde trabajas hoy. Luego cargas las recetas de ese centro.',
+    h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Aún no tienes zona asignada'), 'Pide a tu supervisor que te asigne las provincias y municipios que visitas. Luego podrás registrar tus operativos.'), titulo, lista);
+  // Solo las provincias de su zona y, en cada una, sus municipios (todos si la zona tiene la provincia completa).
+  const munsDe = (p) => { const z = mias.municipios?.[p]; return (z?.length ? z : div.municipios[p] ?? []).slice().sort((a, b) => a.localeCompare(b, 'es')); };
+  const provs = mias.items.slice().sort((a, b) => a.localeCompare(b, 'es'));
+  const cProv = campo('provincia', 'Provincia', { options: provs.map((p) => ({ value: p, label: p })), required: true, placeholder: 'Elige la provincia', value: provs.length === 1 ? provs[0] : '' });
+  const cMun = campo('municipio', 'Municipio', { options: [], required: true, placeholder: 'Primero elige la provincia' });
+  const cCentro = campo('centro', 'Centro de salud', { required: true, autocomplete: 'off', placeholder: 'Escribe o elige el centro' });
+  const sProv = cProv.querySelector('select'); const sMun = cMun.querySelector('select'); const iCentro = cCentro.querySelector('input');
+  const dl = h('datalist', { id: `centros-${Math.random().toString(36).slice(2, 7)}` }); iCentro.setAttribute('list', dl.id); cCentro.append(dl);
+  let turnoC = 0;
+  const cargarCentros = async () => {
+    const t = ++turnoC; dl.replaceChildren();
+    if (!sProv.value || !sMun.value) return;
+    try {
+      const r = await api('GET', `/api/territorio/establecimientos?${new URLSearchParams({ provincia: sProv.value, municipio: sMun.value })}`);
+      if (t !== turnoC) return;
+      dl.replaceChildren(...r.items.filter((x) => x.tipo !== 'farmacia').map((x) => h('option', { value: x.nombre })));
+    } catch { /* sin sugerencias: se escribe a mano */ }
+  };
+  const pintarMuns = () => {
+    const ms = sProv.value ? munsDe(sProv.value) : [];
+    sMun.replaceChildren(h('option', { value: '' }, sProv.value ? 'Elige el municipio' : 'Primero elige la provincia'), ...ms.map((m) => h('option', { value: m }, m)));
+    sMun.disabled = !sProv.value;
+    if (ms.length === 1) sMun.value = ms[0];
+    cargarCentros();
+  };
+  sProv.addEventListener('change', pintarMuns); sMun.addEventListener('change', cargarCentros);
+  pintarMuns();
   const boton = h('button', { class: 'btn', type: 'submit' }, 'Registrar operativo');
   const form = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, '¿Dónde estás trabajando hoy?'),
-    h('div', { class: 'form-fila' }, campo('provincia', 'Provincia', { required: true }), campo('municipio', 'Municipio', { required: true }), campo('centro', 'Centro de salud', { required: true })),
+    h('p', { class: 'hint' }, 'Solo aparecen las provincias y municipios de tu zona.'),
+    h('div', { class: 'form-fila' }, cProv, cMun, cCentro),
     h('div', { class: 'acciones' }, boton));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const r = await enviar(form, boton, () => api('POST', '/api/operativos', { provincia: form.provincia.value, municipio: form.municipio.value, centro: form.centro.value }));
+    const r = await enviar(form, boton, () => api('POST', '/api/operativos', { provincia: sProv.value, municipio: sMun.value, centro: iCentro.value }));
     if (r) location.hash = '#receta';
   });
-  return vista('Operativo de hoy', 'Registra cada centro donde trabajas hoy. Luego cargas las recetas de ese centro.', form,
-    h('h2', { style: 'margin:1.5rem 0 .75rem;font-size:1.2rem' }, 'Operativos de hoy'),
-    tabla([{ t: 'Centro', v: (o) => o.centro }, { t: 'Municipio', v: (o) => o.municipio }, { t: 'Provincia', v: (o) => o.provincia }], items, ['Aún no registras operativos hoy', 'Registra el centro donde estás para empezar a cargar recetas.']));
+  return vista('Operativo de hoy', 'Registra cada centro donde trabajas hoy. Luego cargas las recetas de ese centro.', form, titulo, lista);
 };
 /**
  * Paciente por teléfono o por nombre. Con el teléfono, si ya existe, su nombre se llena solo.
@@ -2676,11 +2706,13 @@ V.desTerritorios = async () => {
   const tarjeta = (t) => h('li', { class: 'tarjeta dt-terr' },
     h('div', { class: 'dt-cab' }, h('div', {}, h('h2', {}, h('span', { class: 'dt-cod' }, t.codigo), ' ', t.nombre), sub(lugaresTxt(t.lugares))),
       h('span', { class: `chip ${t.estado === 'activo' ? (t.equipo.length ? 'ok' : 'pendiente') : 'anulado'}` }, t.estado !== 'activo' ? 'Inactivo' : t.equipo.length ? `${t.equipo.length} en el equipo` : 'Sin equipo')),
-    t.equipo.length ? h('ul', { class: 'dt-equipo' }, t.equipo.map((m) => h('li', {}, m.nombre, h('small', {}, POS_CORTA[m.posicion] ?? m.posicion ?? '')))) : h('p', { class: 'vista-sub', style: 'margin:0' }, 'Nadie ve este territorio todavía, solo la gestión.'),
+    t.equipo.length ? h('ul', { class: 'dt-equipo' }, t.equipo.map((m) => h('li', { class: m.enZona === 'no' ? 'fuera' : null }, m.nombre, h('small', {}, `${POS_CORTA[m.posicion] ?? m.posicion ?? ''}${m.enZona === 'no' ? ', fuera de su zona' : ''}`)))) : h('p', { class: 'vista-sub', style: 'margin:0' }, 'Nadie ve este territorio todavía, solo la gestión.'),
     t.sugeridos.length && r.puedeEditar ? sub(`Sugeridos por su zona: ${t.sugeridos.map((s) => s.nombre).join(', ')}`) : null,
     h('div', { class: 'acciones', style: 'margin:0' }, h('a', { class: 'btn-sec btn-peq', href: `#desTerritorio?id=${t.id}` }, r.puedeEditar ? 'Ver y editar equipo' : 'Ver equipo')));
+  const fuera = r.items.flatMap((t) => t.equipo.filter((m) => m.enZona === 'no').map((m) => `${m.nombre} en ${t.codigo}`));
+  const avisoFuera = fuera.length ? h('div', { class: 'aviso', role: 'note', style: 'margin-bottom:1rem' }, h('strong', {}, `${fuera.length} persona(s) en un equipo fuera de su zona: `), fuera.join(', '), '. Siguen viendo ese territorio en su resumen hasta que se quiten del equipo (abre el territorio y usa Quitar).') : null;
   return vista('Territorios y equipos', `Los ${r.items.length} territorios del reporte de ventas. Cada uno lo comparten sus vendedores, visitadores y promotores: todos ven sus resultados y nadie puede cambiarlos.${r.puedeEditar ? '' : ' Tu rol solo consulta.'}`,
-    iniciar,
+    iniciar, avisoFuera,
     listaFiltrable(r.items, tarjeta, { clase: 'inv-lista', buscar: 'Buscar territorio, provincia o persona…', texto: (t) => [t.codigo, t.nombre, lugaresTxt(t.lugares), ...t.equipo.map((m) => m.nombre)].join(' '),
       filtros: [['Equipo', (t) => (t.equipo.length ? 'Con equipo' : 'Sin equipo')], ['Posición', (t) => t.equipo.map((m) => m.posicion), true]] }));
 };
@@ -2703,7 +2735,7 @@ V.desTerritorio = async () => {
   };
   const agregar = (repId, desde) => api('POST', `/api/desempeno/territorios/${t.id}/equipo`, { representanteId: repId, desde });
   const equipo = t.equipo.length ? h('ul', { class: 'dt-lista' }, t.equipo.map((m) => h('li', {},
-    h('div', {}, h('strong', {}, m.nombre), sub(`${m.posicion ?? ''}. Desde ${fecha(m.desde)}${m.vigente ? '' : ' (todavía no empieza)'}${m.agregadoPor ? `. Lo agregó ${m.agregadoPor}` : ''}.`)),
+    h('div', {}, h('strong', {}, m.nombre), m.enZona === 'no' ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Fuera de su zona') : m.enZona === 'sin_zona' ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Sin zona asignada') : null, sub(`${m.posicion ?? ''}. Desde ${fecha(m.desde)}${m.vigente ? '' : ' (todavía no empieza)'}${m.agregadoPor ? `. Lo agregó ${m.agregadoPor}` : ''}.${m.enZona === 'no' ? ' Su zona ya no incluye ninguna provincia ni municipio de este territorio, pero sigue en el equipo y por eso lo ve en su resumen. Quítalo si ya no le corresponde.' : ''}`)),
     t.puedeEditar ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => quitar(m) }, 'Quitar') : null)))
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Sin equipo'), t.puedeEditar ? 'Agrega a los vendedores, visitadores y promotores que comparten este territorio.' : 'La administración arma el equipo.');
   let form = null;
@@ -2892,7 +2924,7 @@ V.miDesempeno = async () => {
   const r = await api('GET', `/api/desempeno/resultados${q.periodo ? `?periodo=${q.periodo}` : ''}`);
   if (!r.territorios.length) return vista('Mi resumen comercial', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
   if (!r.periodo) return sinPublicar('Mi resumen comercial', `${yo.fullName}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`);
-  const tarjeta = (f) => h('article', { class: 'tarjeta dc-zona' }, h('p', { class: 'dc-zc' }, f.codigo), h('h3', {}, f.nombre),
+  const tarjeta = (f) => h('article', { class: 'tarjeta dc-zona' }, h('p', { class: 'dc-zc' }, f.codigo), h('h3', {}, f.nombre), f.lugares?.length ? h('p', { class: 'dc-lugares' }, lugaresTxt(f.lugares)) : null,
     h('dl', { class: 'dc-zd' }, h('dt', {}, 'Venta bruta'), h('dd', {}, RD0(f.bruta)), h('dt', {}, 'Deducciones'), h('dd', {}, RD0(f.deducciones)), h('dt', {}, 'Venta neta'), h('dd', {}, h('strong', {}, RD0(f.neta))), h('dt', {}, 'Meta'), h('dd', {}, RD0(f.meta)), h('dt', {}, 'Pendiente'), h('dd', {}, RD0(f.pendiente))),
     h('div', { class: 'acciones', style: 'margin:0' }, chipCalif(f.calificacion), h('span', { class: 'chip' }, pctTxt(f.cumplimiento)), chipVar(f)));
   return vista('Mi resumen comercial', `${yo.fullName}. ${alDiaTxt(r)}. Tus territorios: ${r.territorios.map((t) => `${t.codigo} ${t.nombre}`).join(', ')}.`,

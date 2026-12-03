@@ -28,7 +28,7 @@ test.after(async () => { if (pgStore) await pgStore.pool.end(); });
 async function setup() {
   const { store, data } = await nuevoAlmacen();
   const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: SECRET, now: NOW })).listen(0);
-  setup.data = data;
+  setup.data = data; setup.storeRef = store;
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, token) => {
     const r = await fetch(url + path, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: body && JSON.stringify(body) });
@@ -164,6 +164,11 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
   const { server, call, t, tioDex, otro } = await setup();
   try {
     const op = { provincia: 'Santiago', municipio: 'Santiago de los Caballeros', centro: 'Hospital Cabral y Báez' };
+    // Los operativos solo se registran en su zona.
+    const reps = (await setup.storeRef.listUsers()).filter((u) => u.role === 'representante');
+    for (const u of reps) await setup.data.insert('zonas', { representanteId: u.id, provincias: ['Santiago', 'Espaillat'], municipios: { Santiago: ['Santiago de los Caballeros'] } });
+    assert.equal((await call('POST', '/api/operativos', { ...op, provincia: 'La Vega', municipio: 'Jarabacoa' }, t.promo)).status, 422, 'fuera de su zona');
+    assert.equal((await call('POST', '/api/operativos', { ...op, municipio: 'Tamboril' }, t.promo)).status, 422, 'municipio fuera de su zona');
     assert.equal((await call('POST', '/api/operativos', op, t.dep)).status, 403, 'un dependiente no registra operativos');
     const o = (await call('POST', '/api/operativos', op, t.promo)).body.item;
     assert.equal(o.fecha, '2026-11-20');

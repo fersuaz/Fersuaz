@@ -549,7 +549,21 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Promotoras: operativos, recetas, inventario y alertas
   ruta('GET', '/api/operativos', async ({ me, q }) => ({ items: await c.promotoras.listarOperativos(me, { fecha: q.get('fecha') || undefined }) }));
-  ruta('POST', '/api/operativos', async ({ me, body }) => [201, { item: await c.promotoras.crearOperativo(me, body) }]);
+  ruta('POST', '/api/operativos', async ({ me, body }) => {
+    // Solo en una provincia y un municipio de su zona (nombres oficiales).
+    const z = me.role === 'representante' ? await t.zonaActor(me) : null;
+    const b = { ...(body ?? {}) };
+    if (z) {
+      const prov = provinciaOficial(String(body.provincia)); const mun = prov ? municipioOficial(prov, String(body.municipio ?? '')) : null;
+      const e = {};
+      if (!prov || !z.provincias.includes(prov)) e.provincia = 'Elige una provincia de tu zona.';
+      else if (!mun) e.municipio = 'Elige el municipio.';
+      else if ((z.municipios?.[prov] ?? []).length && !z.municipios[prov].includes(mun)) e.municipio = 'Ese municipio no está en tu zona.';
+      if (Object.keys(e).length) throw new AuthError(422, 'Revisa los campos marcados.', e);
+      b.provincia = prov; b.municipio = mun;
+    }
+    return [201, { item: await c.promotoras.crearOperativo(me, b) }];
+  });
   ruta('GET', '/api/recetas', async ({ me, q }) => ({ items: await c.promotoras.listarRecetas(me, { mes: q.get('mes') || undefined, estado: q.get('estado') || undefined }) }));
   // Revisión de recetas (promotoras y médicos): aprobar, rechazar, en lote. Aviso a quien la cargó.
   const avisoReceta = (id) => avisar(async () => {

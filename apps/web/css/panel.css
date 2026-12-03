@@ -1765,6 +1765,7 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .dt-cod { display: inline-block; min-width: 2.6rem; padding: .05rem .45rem; border-radius: 8px; background: var(--marino); color: #fff; font: 600 .85rem var(--sans); text-align: center; vertical-align: .1em; }
 .dt-equipo { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; margin: 0; padding: 0; }
 .dt-equipo li { padding: .3rem .7rem; border-radius: 999px; background: var(--panel); color: var(--tinta); font-size: .9rem; }
+.dt-equipo li.fuera { background: #FBEDE8; color: #8A2F1B; box-shadow: inset 0 0 0 1px #E9B9AA; }
 .dt-equipo small { margin-left: .35rem; color: var(--texto-2); }
 .dt-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .dt-lista li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .7rem .9rem; border: 1px solid var(--linea); border-radius: 12px; }
@@ -1919,3 +1920,4 @@ body.visor-abierto .soporte-flotante, body:has(dialog[open]:not(.soporte-hoja)) 
   .soporte-hoja { width: 100vw; border-left: 0; }
 }
 @media print { .soporte-flotante { display: none !important; } }
+.dc-lugares { margin: -.2rem 0 .6rem; color: var(--texto-2); font-size: .85rem; line-height: 1.4; }
