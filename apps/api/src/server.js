@@ -45,6 +45,7 @@ import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
 import { createBuscador } from './buscador.js';
 import { createAcceso } from './acceso.js';
 import { createSoporte } from './soporte.js';
+import { calendarioRecetas } from './recetas-calendario.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -565,6 +566,16 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return [201, { item: await c.promotoras.crearOperativo(me, b) }];
   });
   ruta('GET', '/api/recetas', async ({ me, q }) => ({ items: await c.promotoras.listarRecetas(me, { mes: q.get('mes') || undefined, estado: q.get('estado') || undefined }) }));
+  // Calendario de mis recetas con meta diaria (representantes y médicos; la meta solo aplica a representantes).
+  ruta('GET', '/api/recetas/calendario', async ({ me, q }) => {
+    if (!['representante', 'medico'].includes(me.role)) throw new AuthError(403, 'El calendario es de quien carga sus recetas.');
+    const hoy = hoyRD(now ? now() : new Date());
+    const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get('mes') ?? '') ? q.get('mes') : hoy.slice(0, 7);
+    const recetas = (await c.promotoras.listarRecetas(me, { mes })).filter((r) => r.cargadoPor === me.id || r.promotoraId === me.id);
+    let meta = null;
+    if (me.role === 'representante') { try { const av = await metas.avance(me, { mes }); meta = av.items?.[0]?.metricas?.find((m) => m.clave === 'recetas')?.meta ?? null; } catch { meta = null; } }
+    return calendarioRecetas({ mes, recetas, meta, feriados: await planRuta.feriados(me), hoy });
+  });
   // Revisión de recetas (promotoras y médicos): aprobar, rechazar, en lote. Aviso a quien la cargó.
   const avisoReceta = (id) => avisar(async () => {
     const r = await data.get('recetas', id); if (!r) return;
