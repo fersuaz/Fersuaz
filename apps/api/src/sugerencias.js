@@ -1,3 +1,4 @@
+import { TIENDA_ACTIVA } from './tienda.js';
 // Tareas sugeridas para vender más. Salen de los datos ya conectados (recetas, vouchers, ventas, metas,
 // equipos, farmacias, médicos, pedidos). Cada tarea dice qué hacer, por qué (el dato que la origina),
 // quién del equipo debería hacerlo y adónde ir en el panel. Ordenadas por prioridad e impacto en RD$.
@@ -84,7 +85,7 @@ export function createSugerencias({ data, users, movimiento, metas, hoy }) {
     if (pend.length) add({ tipo: 'vouchers_pendientes', clave: 'vou', prioridad: pend.length >= 20 ? 'alta' : 'media', impacto: r2(pend.reduce((s, v) => s + Number(v.total || 0), 0)), titulo: `Revisar ${pend.length} voucher(s)`, porque: `Suman ${RD(pend.reduce((s, v) => s + Number(v.total || 0), 0))}. Las dependientes ven su comisión cuando se aprueban; aprobar a tiempo las motiva a seguir vendiendo.`, quien: 'Supervisión o finanzas', enlace: '#revisar' });
     const hace1d = new Date(Date.now() - 864e5).toISOString();
     const pedidos = (await data.list('pedidos')).filter((p) => p.estado === 'recibido' && String(p.createdAt) < hace1d);
-    if (pedidos.length) add({ tipo: 'pedidos_sin_confirmar', clave: 'ped', prioridad: 'alta', impacto: r2(pedidos.reduce((s, p) => s + Number(p.total || 0), 0)), titulo: `Confirmar ${pedidos.length} pedido(s) de la tienda`, porque: `Llevan más de un día sin confirmar y suman ${RD(pedidos.reduce((s, p) => s + Number(p.total || 0), 0))}.`, quien: 'El vendedor de cada zona', enlace: '#pedidos?estado=recibido' });
+    if (TIENDA_ACTIVA && pedidos.length) add({ tipo: 'pedidos_sin_confirmar', clave: 'ped', prioridad: 'alta', impacto: r2(pedidos.reduce((s, p) => s + Number(p.total || 0), 0)), titulo: `Confirmar ${pedidos.length} pedido(s) de la tienda`, porque: `Llevan más de un día sin confirmar y suman ${RD(pedidos.reduce((s, p) => s + Number(p.total || 0), 0))}.`, quien: 'El vendedor de cada zona', enlace: '#pedidos?estado=recibido' });
     // 8. Lo que más se vende: asegurar inventario y llevarlo a otras zonas.
     const top = mov.medicamentosTop[0];
     if (top && top.monto > 0 && top.unidades > 0) add({ tipo: 'producto_estrella', clave: top.medicamentoId, prioridad: 'baja', impacto: top.monto, titulo: `Empujar ${top.medicamento} en más municipios`, porque: `Es el que más se vende este mes (${RD(top.monto)}, ${top.unidades} unidades) y solo se mueve en ${top.municipios} municipio(s).`, quien: 'Vendedores y promotoras', enlace: `#territorio?mes=${mes}&sec=medicamentos` });

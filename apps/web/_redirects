@@ -2,3 +2,9 @@
 /dependientes   /registro.html?rol=dependiente   302
 /dependientes/  /registro.html?rol=dependiente   302
 /app            /entrar.html                     302
+
+# Tienda retirada por ahora (diciembre 2026): sus páginas llevan al inicio. Para volver, borrar estas líneas.
+/tienda         /   302
+/tienda.html    /   302
+/producto       /   302
+/producto.html  /   302
