@@ -982,6 +982,13 @@ V.voucher = async () => {
   if (carga && !deps.length) return vista('Cargar vouchers', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay dependientes en farmacias de tu zona'), 'Aparecen aquí cuando una dependiente se registra con una farmacia de tus provincias.'));
   let pct = pct0 ?? null;
   const selDep = carga ? campo('dependienteId', 'Dependiente (farmacia) de estos vouchers', { options: deps.map((d) => ({ value: d.id, label: `${d.nombre} (${d.farmacia}, ${d.municipio})` })), placeholder: 'Elige la dependiente' }) : null;
+  // Solo las dependientes de farmacias de su zona, agrupadas por municipio para encontrarlas rápido.
+  if (selDep) {
+    const sel = selDep.querySelector('select'); const grupos = new Map();
+    for (const d of deps) { const k = `${d.municipio}, ${d.provincia}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(d); }
+    sel.replaceChildren(h('option', { value: '' }, 'Elige la dependiente'), ...[...grupos].sort(([a], [b]) => a.localeCompare(b, 'es')).map(([k, ds]) => h('optgroup', { label: k }, ds.map((d) => h('option', { value: d.id }, `${d.nombre} (${d.farmacia})`)))));
+    selDep.querySelector('label').append(h('span', { class: 'hint' }, ` ${fmtN.format(deps.length)} de tu zona`));
+  }
   let cm;
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
@@ -2765,7 +2772,11 @@ V.desTerritorio = async () => {
 V.misTerritorios = async () => {
   const r = await api('GET', '/api/desempeno/territorios');
   return vista('Mis territorios', 'Los territorios del reporte de ventas que compartes con tu equipo. Los resultados aparecen cuando la administración publica el reporte del mes.',
-    r.items.length ? h('ul', { class: 'inv-lista' }, r.items.map((t) => h('li', { class: 'tarjeta dt-terr' }, h('h2', {}, h('span', { class: 'dt-cod' }, t.codigo), ' ', t.nombre), h('p', { class: 'vista-sub', style: 'margin:0' }, lugaresTxt(t.lugares)))))
+    r.items.length ? listaFiltrable(r.items, (t) => h('li', { class: 'tarjeta dt-terr' }, h('h2', {}, h('span', { class: 'dt-cod' }, t.codigo), ' ', t.nombre), h('p', { class: 'vista-sub', style: 'margin:0' }, lugaresTxt(t.lugares)),
+      h('div', { class: 'acciones', style: 'margin:.5rem 0 0' }, h('a', { class: 'btn-sec btn-peq', href: '#miDesempeno' }, 'Ver resultados'))), {
+      clase: 'inv-lista', porPagina: 6, buscar: 'Buscar por territorio, provincia o municipio…',
+      texto: (t) => [t.codigo, t.nombre, lugaresTxt(t.lugares)].join(' '),
+      filtros: [['Provincia', (t) => (t.lugares ?? []).map((l) => l.provincia), true], ['Municipio', (t) => (t.lugares ?? []).flatMap((l) => l.municipios ?? []), true]] })
       : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes territorios'), 'La administración te agrega al equipo de tus territorios.'));
 };
 
@@ -2944,19 +2955,32 @@ V.desComparador = async () => {
   const c = base.comparacion;
   const filas = base.territorios;
   const max = Math.max(1, ...filas.map((f) => Math.abs(f.variacion ?? 0)));
-  return vista('Comparación mensual', `${base.gestion ? 'Todos los territorios' : 'Solo tus territorios'}. Venta neta de un mes contra otro.`,
-    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dc-a' }, 'Mes anterior'), sA.options.length ? sA : h('p', { class: 'vista-sub' }, 'No hay un mes publicado antes de este.')), h('div', { class: 'field' }, h('label', { for: 'dc-b' }, 'Mes actual'), sB)),
-    base.gestion ? selModo(base, 'desComparador') : null,
-    ...(!c ? [h('div', { class: 'tarjeta vacio' }, h('strong', {}, `${nombreMesRep(base.anterior)} no está publicado`), 'Elige otro mes para comparar.')] : [
-      h('dl', { class: 'rejilla kpis' }, kpi('Aumentaron', `▲ ${c.suben}`, `de ${filas.length} territorios`), kpi('Disminuyeron', `▼ ${c.bajan}`, `de ${filas.length} territorios`), kpi('Sin variación', `= ${c.iguales}`, 'misma venta neta'),
-        kpi('Variación en dinero', RD0(c.variacion), `${RD0(c.anterior)} → ${RD0(c.actual)}`, { destacada: true }), kpi('Crecimiento general', pctTxt(c.variacionPct), c.variacionPct == null ? 'El mes anterior fue cero o negativo' : `sobre ${nombreMesRep(base.anterior)}`)),
+  // Control segmentado: todos, los que aumentaron, los que disminuyeron o sin variación (filtra gráfica y tabla).
+  const grupoDe = (f) => (f.tendencia === 'sube' ? 'sube' : f.tendencia === 'baja' ? 'baja' : 'igual');
+  const todasFilas = filas;
+  const detalleVar = h('div', { class: 'dc-detalle' });
+  const pintarVar = (sel, enfocar = false) => {
+    const filas = sel === 'todos' ? todasFilas : todasFilas.filter((f) => grupoDe(f) === sel);
+    const seg = segmentos('Mostrar territorios', [['todos', `Todos (${todasFilas.length})`], ['sube', `Aumentaron (${todasFilas.filter((f) => grupoDe(f) === 'sube').length})`], ['baja', `Disminuyeron (${todasFilas.filter((f) => grupoDe(f) === 'baja').length})`], ['igual', `Sin variación (${todasFilas.filter((f) => grupoDe(f) === 'igual').length})`]], sel, (x) => pintarVar(x, true));
+    detalleVar.replaceChildren(h('div', { class: 'dc-seg' }, seg), ...(filas.length ? [
       h('section', { class: 'tarjeta' }, h('h2', {}, 'Variación por territorio'), h('p', { class: 'vista-sub' }, 'Azul con ▲: aumentó. Rojo con ▼: disminuyó. Gris: sin variación. N/A: el mes anterior fue cero o negativo.'),
         h('div', { class: 'dc-diverge', role: 'list' }, filas.map((f) => h('div', { class: 'dc-dv', role: 'listitem' }, h('span', { class: 'dc-bn' }, h('strong', {}, f.codigo), ` ${f.nombre}`),
           h('span', { class: 'dc-dneg' }, f.variacion < 0 ? h('span', { style: `width:${(Math.abs(f.variacion) / max) * 100}%` }) : null), h('span', { class: 'dc-dpos' }, f.variacion > 0 ? h('span', { style: `width:${(f.variacion / max) * 100}%` }) : null),
           h('span', { class: `dc-dt ${f.tendencia ?? ''}` }, `${f.variacion > 0 ? '+' : ''}${RD0(f.variacion)}`))))),
       tabla([{ t: 'Territorio', v: (f) => [h('span', { class: 'dt-cod' }, f.codigo), ' ', f.nombre] }, { t: `Neta ${nombreMesRep(base.anterior)}`, v: (f) => RD0(f.anterior), num: true }, { t: `Neta ${nombreMesRep(base.periodo)}`, v: (f) => RD0(f.neta), num: true },
         { t: 'Diferencia', v: (f) => RD0(f.variacion), num: true }, { t: 'Variación', v: (f) => pctTxt(f.variacionPct), num: true }, { t: 'Indicador', v: (f) => chipVar(f), filtro: true, f: (f) => (f.tendencia === 'sube' ? 'Aumentó' : f.tendencia === 'baja' ? 'Disminuyó' : 'Sin variación') }],
-      filas, ['Sin territorios', ''], { porPagina: 20, exportar: { nombre: `comparacion-${base.anterior}-${base.periodo}`, titulo: `Comparación ${nombreMesRep(base.anterior)} vs. ${nombreMesRep(base.periodo)}` } })]));
+      filas, ['Sin territorios', ''], { porPagina: 20, exportar: { nombre: `comparacion-${base.anterior}-${base.periodo}`, titulo: `Comparación ${nombreMesRep(base.anterior)} vs. ${nombreMesRep(base.periodo)}` } })] : [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Ningún territorio en este grupo'), 'Elige otra opción.')]));
+    if (enfocar) seg.querySelector('[aria-selected="true"]')?.focus();
+  };
+  if (c) pintarVar('todos');
+  return vista('Comparación mensual', `${base.gestion ? 'Todos los territorios' : 'Solo tus territorios'}. Venta neta de un mes contra otro.`,
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dc-a' }, 'Mes anterior'), sA.options.length ? sA : h('p', { class: 'vista-sub' }, 'No hay un mes publicado antes de este.')), h('div', { class: 'field' }, h('label', { for: 'dc-b' }, 'Mes actual'), sB)),
+    base.gestion ? selModo(base, 'desComparador') : null,
+    ...(!c ? [h('div', { class: 'tarjeta vacio' }, h('strong', {}, `${nombreMesRep(base.anterior)} no está publicado`), 'Elige otro mes para comparar.')] : [
+      h('dl', { class: 'rejilla kpis' }, kpi('Aumentaron', `▲ ${c.suben}`, `de ${filas.length} territorios`), kpi('Disminuyeron', `▼ ${c.bajan}`, `de ${filas.length} territorios`), kpi('Sin variación', `= ${c.iguales}`, 'misma venta neta'),
+        kpi('Variación en dinero', RD0(c.variacion), `${RD0(c.anterior)} → ${RD0(c.actual)}`, { destacada: true }), kpi('Crecimiento general', pctTxt(c.variacionPct), c.variacionPct == null ? 'El mes anterior fue cero o negativo' : `sobre ${nombreMesRep(base.anterior)}`)),
+      detalleVar,
+    ]));
 };
 V.desMetas = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
@@ -4780,13 +4804,14 @@ V.establecimientos = async () => {
   const columnas = [
     ...(GESTION_T() && fver !== 'descartados' ? [{ t: marcaTodosE, etiqueta: 'Marcar', v: (x) => h('input', { type: 'checkbox', class: 'marca', 'data-marca': x.id, 'aria-label': `Marcar ${x.nombre}`, checked: marcados.has(x.id), onchange: (e) => { e.target.checked ? marcados.add(x.id) : marcados.delete(x.id); contar(); } }) }] : []),
     { t: 'Nombre', v: (x) => conFoto(x, [x.nombre, x.revisar && GESTION_T() ? h('span', { class: 'chip pendiente', style: 'margin-left:.5rem' }, 'Revisar') : null, x.direccion ? h('small', { style: 'display:block;color:var(--texto-2)' }, x.direccion) : null]) },
-    { t: 'Tipo', v: (x) => div.tipos[x.tipo] }, { t: 'Zona', v: (x) => `${x.sector ? `${x.sector}, ` : ''}${x.municipio}, ${x.provincia}` },
+    // Tipo y zona ya se filtran arriba (provincias, municipios y tipos): sin filtros repetidos en la tabla.
+    { t: 'Tipo', v: (x) => div.tipos[x.tipo], filtro: false }, { t: 'Zona', v: (x) => `${x.sector ? `${x.sector}, ` : ''}${x.municipio}, ${x.provincia}`, filtro: false },
     { t: 'Estado', v: (x) => (x.estado === 'inactivo' ? [h('span', { class: 'chip anulado' }, 'No es centro de salud'), x.descarteMotivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, x.descarteMotivo) : null] : chip(x.estado)) },
     { t: '', v: (x) => !GESTION_T() ? '' : x.estado === 'inactivo' ? h('button', { class: 'btn-sec btn-peq', onclick: () => restaurar(x) }, 'Restaurar')
       : [x.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: () => validar(x) }, 'Validar') : null, h('button', { class: 'btn-enlace', onclick: () => descartar([x.id]) }, 'No es centro de salud')] },
   ];
   const vacioTxt = fver === 'revisar' ? ['No hay posibles errores con estos filtros', 'Todos los nombres parecen de centros de salud.'] : fver === 'descartados' ? ['Nada descartado', 'Aquí aparecen los registros que marques como "no es centro de salud".'] : ['No hay establecimientos con estos filtros', 'Regístralos en "Nuevo"; tu supervisor también puede importarlos desde Excel.'];
-  const bloques = [S('nuevo', 'Nuevo', f), S('lista', `Registrados (${fmtN.format(items.length)})`, h('div', { class: 'form-fila' }, fz.fp, fz.fm, ft, fv), botonFotos('establecimiento'),
+  const bloques = [S('nuevo', 'Nuevo', f), S('lista', `Registrados (${fmtN.format(items.length)})`, h('div', { class: 'est-filtros' }, fz.fp, fz.fm, ft, fv), botonFotos('establecimiento'),
     fver === 'revisar' ? h('div', { class: 'aviso' }, 'Nombres que parecen una dirección, un negocio ajeno (spa, hotel, colmado…) o que no dicen ser de salud. Revisa y marca los que no son centros de salud; los que sí lo son, déjalos.') : null,
     GESTION_T() && fver !== 'descartados' ? h('div', { class: 'acciones', style: 'margin:0 0 .75rem' }, bDesc) : null,
     tabla(columnas, items, vacioTxt, { exportar: { nombre: 'establecimientos-fersuaz', titulo: 'Establecimientos de salud' } }))];
