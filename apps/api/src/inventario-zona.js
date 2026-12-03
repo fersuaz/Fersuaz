@@ -8,6 +8,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { dentroDeZona } from './territorio.js';
 import { esActivo, cargaRecetas } from './comercial.js';
+import { ventasDeReportes } from './reportes-farmacia.js';
 
 export const DIAS_POR_ACTUALIZAR = 7;
 const k = (a, b) => `${a}|${b}`;
@@ -108,9 +109,9 @@ export function createInventarioZona({ data, users, audit, hoy }) {
     const ids = new Set(fs.map((f) => f.id));
     // Vouchers aprobados por farmacia y medicamento, con su fecha.
     const vend = new Map();
-    for (const v of vouchers) {
+    for (const v of [...vouchers, ...(await ventasDeReportes(data))]) { // los reportes de farmacia aprobados también bajan el stock
       if (v.estado !== 'aprobado') continue;
-      const fid = farmaciaDeDep[v.dependienteId]; if (!fid || !ids.has(fid)) continue;
+      const fid = farmaciaDeDep[v.dependienteId] ?? v.farmaciaId; if (!fid || !ids.has(fid)) continue;
       for (const l of v.items ?? []) { if (!l.medicamentoId) continue; const key = k(fid, l.medicamentoId); const a = vend.get(key) ?? []; a.push({ fecha: v.fecha, unidades: Number(l.cantidad) || 0 }); vend.set(key, a); }
     }
     const vendidos = (fid, mid) => (desde, hasta) => (vend.get(k(fid, mid)) ?? []).filter((x) => x.fecha > desde && x.fecha <= hasta).reduce((s, x) => s + x.unidades, 0);

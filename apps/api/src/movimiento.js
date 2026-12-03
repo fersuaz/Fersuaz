@@ -1,4 +1,5 @@
 import { recetaAprobada } from './comercial.js';
+import { ventasDeReportes } from './reportes-farmacia.js';
 // Movimiento por territorio: qué medicamentos y cuánto volumen se movió en cada provincia y municipio.
 // Junta tres fuentes del mes:
 // - Recetas (prescripciones de las promotoras): unidades y volumen a precio del catálogo.
@@ -69,7 +70,8 @@ export function createMovimiento({ data, users }) {
     const enProv = (x) => !provincia || x.provincia === provincia;
     const recetas = (await data.list('recetas')).filter((r) => recetaAprobada(r) && String(r.fecha).startsWith(mes) && enProv(r));
     const farmaciaDe = (v) => { const d = usuarios.get(v.dependienteId); const f = d?.farmaciaId ? farmacias.get(d.farmaciaId) : null; return f && enProv(f) ? f : null; };
-    const vouchers = (await data.list('vouchers')).filter((v) => String(v.fecha).startsWith(mes));
+    // Vouchers del mes + reportes de farmacia aprobados con sus medicamentos (cuentan como ventas de esa farmacia).
+    const vouchers = [...(await data.list('vouchers')), ...(await ventasDeReportes(data))].filter((v) => String(v.fecha).startsWith(mes));
     const ventas = (await data.list('ventasFarmacia')).filter((s) => String(s.fecha).startsWith(mes) && enProv(s));
     const out = agruparMovimiento({ recetas, vouchers, ventas, farmaciaDe, precios, nombres });
     if (provincia) out.sinUbicacion = 0; // con filtro, los vouchers de otras provincias no son "sin ubicación"

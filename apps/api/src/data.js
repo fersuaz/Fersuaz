@@ -34,7 +34,7 @@ export const COLECCIONES = {
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
   planesRuta: { tabla: 'planes_ruta', campos: ['representanteId', 'mes', 'zona', 'horario', 'dias', 'costos', 'ajustes', 'estado', 'fuente', 'creadoPor', 'aprobadoPor', 'aprobadoAt'], json: ['horario', 'dias', 'costos', 'ajustes'] },
   fotosPerfil: { tabla: 'fotos_perfil', campos: ['usuarioId', 'adjunto'], json: ['adjunto'] },
-  reportesFarmacia: { tabla: 'reportes_farmacia', campos: ['farmaciaId', 'cargadoPor', 'desde', 'hasta', 'paginas', 'montoDeclarado', 'montoAprobado', 'nota', 'estado', 'motivo', 'decididoPor', 'decididoAt', 'pagadoAt', 'pagadoPor', 'pagoReferencia', 'pagoCuenta'], json: ['paginas', 'pagoCuenta'] },
+  reportesFarmacia: { tabla: 'reportes_farmacia', campos: ['farmaciaId', 'cargadoPor', 'desde', 'hasta', 'paginas', 'montoDeclarado', 'montoAprobado', 'nota', 'estado', 'motivo', 'decididoPor', 'decididoAt', 'pagadoAt', 'pagadoPor', 'pagoReferencia', 'pagoCuenta', 'items', 'itemsTotal', 'itemsPor'], json: ['paginas', 'pagoCuenta', 'items'] },
   aportePagos: { tabla: 'aporte_pagos', campos: ['participacionId', 'tipo', 'clave', 'meses', 'monto', 'isr', 'neto', 'detalle', 'pagadoPor', 'referencia'], json: ['meses', 'detalle'] },
   cronogramas: { tabla: 'cronogramas', campos: ['representanteId', 'fecha', 'lugares', 'nota', 'estado', 'motivo', 'creadoPor', 'kmEstimado', 'minutosEstimados', 'kmOrigen', 'duermeFuera', 'hotelId'], json: ['lugares'] },
   territorios: { tabla: 'territorios', campos: ['codigo', 'nombre', 'lugares', 'nota', 'estado', 'creadoPor'], json: ['lugares'] },
@@ -93,7 +93,7 @@ export class PgData {
     for (const f of c.campos) {
       let v = r[snake(f)];
       if (v instanceof Date) v = v.toISOString().slice(0, 10);
-      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['meta', 'metaBase', 'reajuste', 'ventaBruta', 'generico', 'populares', 'suministro', 'notaCredito', 'netaEtica', 'netaVendedor', 'objetivoArchivo', 'total', 'margenFarmacia', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'montoDeclarado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
+      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && ['itemsTotal', 'meta', 'metaBase', 'reajuste', 'ventaBruta', 'generico', 'populares', 'suministro', 'notaCredito', 'netaEtica', 'netaVendedor', 'objetivoArchivo', 'total', 'margenFarmacia', 'ventas', 'porcentaje', 'comision', 'precioGalon', 'kmEstimados', 'kmReales', 'peajes', 'estacionamiento', 'otros', 'tarifaAlimentacion', 'reembolsoPorKm', 'montoAprobado', 'montoDeclarado', 'precio', 'lat', 'lng', 'precioNoche', 'calificacion', 'topeCombustible', 'kmPorGalon', 'kmEstimado', 'precioUnitario', 'monto', 'valorDesayuno', 'generado', 'pagable', 'diferido', 'isr', 'neto', 'montoMensual'].includes(f)) v = Number(v);
       out[f] = v;
     }
     return out;

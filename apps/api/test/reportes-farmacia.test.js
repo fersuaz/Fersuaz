@@ -76,3 +76,36 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     assert.equal((await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, { motivo: 'La foto no se lee' }, fin.t)).body.item.estado, 'rechazado');
   } finally { server.close(); }
 });
+
+test('reporte de farmacia: la revisión agrega los medicamentos que movió; al aprobar suman al movimiento y al ranking', async () => {
+  const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
+  const server = createServer(createApp({ store, data, files, sessionSecret: 'x'.repeat(40), now: () => new Date('2026-11-20T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
+    const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor'); const ger = await mk('ger', 'gerencia');
+    const acet = await data.insert('medicamentos', { nombre: 'Acetafer', presentacion: '750 mg x100', precio: 39, unidadesPorCaja: 100, activo: true, estado: 'activo' });
+    const ser = await data.insert('medicamentos', { nombre: 'Serenus', presentacion: '25 mg x30', precio: 26.33, activo: true, estado: 'activo' });
+    const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `p-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n, 9]).toString('base64') });
+    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '540.79', paginas: [{ foto: jpg(3) }] }, dep.t)).body.item.id;
+    // Medicamentos: solo la revisión, con las reglas de un voucher
+    const items = [{ medicamentoId: acet.id, forma: 'caja', cantidad: 4, precio: 39 }, { medicamentoId: ser.id, forma: 'caja', cantidad: 5, precio: 26.33 }];
+    assert.equal((await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items }, dep.t)).status, 403, 'la farmacia no los cambia');
+    assert.equal((await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items: [{ medicamentoId: acet.id, cantidad: 0, precio: 39 }] }, sup.t)).status, 422);
+    const g = await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items }, sup.t);
+    assert.equal(g.status, 200, JSON.stringify(g.body)); assert.equal(g.body.item.itemsTotal, 287.65); assert.equal(g.body.item.items.length, 2);
+    // Aprobar con monto editado (motivo) y los medicamentos
+    const ap = await call('POST', `/api/reportes-farmacia/${id}/aprobar`, { monto: '287.65', motivo: 'Solo los medicamentos FERSUAZ del reporte', items }, sup.t);
+    assert.equal(ap.status, 200); assert.deepEqual([ap.body.item.montoAprobado, ap.body.item.itemsTotal], [287.65, 287.65]);
+    assert.equal((await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items: [] }, sup.t)).status, 409, 'aprobado: no se cambia');
+    // Suma al movimiento y al ranking de medicamentos y farmacias
+    const mov = (await call('GET', '/api/reportes/territorio?mes=2026-11', null, ger.t)).body;
+    const fila = (mov.item ?? mov).filas.find((x) => x.medicamentoId === acet.id);
+    assert.equal(fila.vendidasVoucher, 4, 'las 4 cajas de Acetafer cuentan como vendidas en la farmacia');
+    const top = (mov.item ?? mov).farmaciasTop?.find((x) => x.farmaciaId === f.id);
+    assert.ok(top && top.monto === 287.65, JSON.stringify((mov.item ?? mov).farmaciasTop));
+    assert.equal(mov.medicamentosTop.find((m) => m.medicamentoId === ser.id).unidades, 5, 'ranking de medicamentos');
+  } finally { server.close(); }
+});

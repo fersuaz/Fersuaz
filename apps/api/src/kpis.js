@@ -6,6 +6,7 @@
 // PVC, dependiente o médico), farmacia y medicamento. Los filtros se combinan entre sí.
 import { AuthError as HttpError } from './auth.js';
 import { recetaAprobada } from './comercial.js';
+import { ventasDeReportes } from './reportes-farmacia.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -86,6 +87,7 @@ export function createKpis({ data, users }) {
           medicamentoId: l.medicamentoId, medicamento: nombreMed(l.medicamentoId, l.medicamento), cajas, monto: cajas * (Number(M.get(l.medicamentoId)?.precio) || 0) });
       }
     }
+    vouchers.push(...await ventasDeReportes(data)); // reportes de farmacia aprobados, con sus medicamentos
     for (const v of vouchers.filter((v) => v.estado === 'aprobado' && enPeriodo(v.fecha))) {
       const est = v.establecimientoId ? E.get(v.establecimientoId) : null;
       const dep = U.get(v.dependienteId); const far = dep?.farmaciaId ? F.get(dep.farmaciaId) : null;
@@ -93,7 +95,7 @@ export function createKpis({ data, users }) {
       // De dónde sale: el establecimiento donde se prescribió; si no hay, la farmacia.
       const b = base(v, est, est?.provincia ?? far?.provincia, est?.municipio ?? far?.municipio);
       for (const l of v.items ?? []) {
-        out.push({ tipo: 'voucher', docId: v.id, ...b, cargadoPorId: quien?.id ?? null, cargadoPor: quien?.fullName ?? null, rol: ROL(quien), farmaciaId: far?.id ?? null, farmacia: far?.nombre ?? v.farmacia ?? null,
+        out.push({ tipo: v.fuente === 'reporte' ? 'reporte de farmacia' : 'voucher', docId: v.id, ...b, cargadoPorId: quien?.id ?? null, cargadoPor: quien?.fullName ?? null, rol: ROL(quien), farmaciaId: far?.id ?? null, farmacia: far?.nombre ?? v.farmacia ?? null,
           medicamentoId: l.medicamentoId, medicamento: nombreMed(l.medicamentoId, l.medicamento), cajas: Number(l.cajas ?? l.cantidad) || 0, monto: Number(l.monto) || 0 });
       }
     }

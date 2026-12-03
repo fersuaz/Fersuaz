@@ -204,7 +204,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
-  const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), now: now ?? (() => new Date()) });
+  const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), lineasVenta: (items) => c.lineasVenta(items), now: now ?? (() => new Date()) });
   const altas = createAltaRepresentantes({ store, t, v, data });
   const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
 
@@ -525,7 +525,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
   ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
   ruta('POST', '/api/reportes-farmacia', async ({ me, body }) => [201, { item: await reportesF.crear(me, body ?? {}) }], { limite: 40 * 1024 * 1024 });
-  ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => ({ item: await reportesF.decidir(me, p[1], { aprobar: p[2] === 'aprobar', monto: body?.monto, motivo: body?.motivo }) }));
+  ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/medicamentos$/, async ({ me, p, body }) => ({ item: await reportesF.guardarMedicamentos(me, p[1], body?.items) }));
+  ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => ({ item: await reportesF.decidir(me, p[1], { aprobar: p[2] === 'aprobar', monto: body?.monto, motivo: body?.motivo, items: body?.items }) }));
   ruta('GET', /^\/api\/reportes-farmacia\/([\w-]+)\/pago$/, async ({ me, p }) => reportesF.paraPagar(me, p[1]));
   ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await reportesF.pagar(me, p[1], body ?? {}) }));
   ruta('GET', '/api/farmacia/banco', async ({ me, q }) => banco.verFarmacia(me, q.get('farmaciaId') || undefined));
