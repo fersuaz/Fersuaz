@@ -6772,6 +6772,7 @@ const ICONOS = {
   hoteles: '<path d="M3.5 18V7M3.5 14h17v4"/><path d="M20.5 14v-2.5a3 3 0 0 0-3-3H11v5.5"/><circle cx="7.3" cy="11" r="1.8"/>',
   catalogo: '<path d="m12 3.5 8 4.5-8 4.5L4 8Z"/><path d="m4 12 8 4.5 8-4.5"/><path d="m4 16 8 4.5 8-4.5"/>',
   inventario: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/>',
+  soporte: '<path d="M5 13v-1.5a7 7 0 0 1 14 0V13"/><rect x="3.5" y="12.5" width="4" height="6" rx="1.5"/><rect x="16.5" y="12.5" width="4" height="6" rx="1.5"/><path d="M18.5 18.5c0 1.6-1.6 2.5-4 2.5h-1.5"/>',
   solicitudes: '<circle cx="10" cy="8.5" r="3.3"/><path d="M4 19.5c.7-3.2 3-5 6-5 1.4 0 2.6.4 3.6 1"/><path d="M18 14v6M15 17h6"/>',
   jornadas: '<circle cx="6.5" cy="17.5" r="2"/><circle cx="17.5" cy="6.5" r="2"/><path d="M8.5 17.5H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
   presupuesto: '<rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.4"/><path d="M7 9.5v.01M17 14.5v.01"/>',
@@ -7299,7 +7300,7 @@ function menuPara(u) {
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
-    ...(u.role !== 'finanzas' ? [['', [['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
+    ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
   ];
 }
 function pintarMenu(secciones, actual) {
@@ -7411,9 +7412,174 @@ async function router() {
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
   cont.replaceChildren(...nodos);
   aplicarBusquedaGeneral(cont);
+  abrirSoporteDesdeEnlace();
   if (otraSeccion) { scrollTo({ top: 0 }); cont.focus({ preventScroll: true }); }
   document.title = `${cont.querySelector('h1')?.textContent ?? 'Panel'} | FERSUAZ`;
 }
+
+// ---------------------------------------------------------------- servicio al cliente (tickets)
+const SOP_GESTION = () => ['administrador', 'gerencia', 'supervisor'].includes(yo?.role);
+const SOP_CHIP = { abierto: 'pendiente', en_proceso: 'pendiente', resuelto: 'ok', cerrado: 'anulado' };
+const sopFecha = (x) => (x ? new Date(x).toLocaleString('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' }) : '');
+/** La conversación de un ticket: lo de FERSUAZ a un lado, lo de la persona al otro. */
+function sopConversacion(t) {
+  return h('ol', { class: 'sop-chat', 'aria-label': `Conversación del ticket ${t.numero}` }, t.mensajes.map((m) => h('li', { class: `sop-msj ${m.deGestion ? 'gestion' : 'persona'}${m.mio ? ' mio' : ''}` },
+    h('p', { class: 'sop-autor' }, h('strong', {}, m.mio ? 'Tú' : m.deGestion ? `${m.autor}, servicio al cliente` : m.autor), h('span', {}, sopFecha(m.fecha))),
+    h('p', { class: 'sop-texto' }, m.texto),
+    m.adjunto ? h('button', { class: 'btn-enlace', type: 'button', onclick: () => verAdjunto(m.adjunto.clave, [{ clave: m.adjunto.clave, nombre: m.adjunto.nombre, detalle: `Ticket ${t.numero}` }]) }, `Ver ${m.adjunto.tipo === 'application/pdf' ? 'archivo' : 'captura'}: ${m.adjunto.nombre}`) : null)));
+}
+/** Caja para escribir: mensaje, captura opcional (solo quien abrió el ticket) y, para la gestión, el estado. */
+function sopFormRespuesta(t, { gestion, alListo }) {
+  const uid = Math.random().toString(36).slice(2, 7);
+  const txt = h('textarea', { id: `sop-r-${uid}`, name: 'texto', rows: 3, maxlength: 2000, required: true, 'aria-describedby': `sop-r-${uid}-e` });
+  const arch = gestion ? null : h('input', { id: `sop-a-${uid}`, type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf' });
+  const est = gestion ? h('select', { id: `sop-e-${uid}` }, h('option', { value: '' }, t.estado === 'abierto' ? 'Dejar en proceso' : 'Dejar como está'), h('option', { value: 'resuelto' }, 'Marcar como resuelto')) : null;
+  const b = h('button', { class: 'btn', type: 'submit' }, 'Enviar respuesta');
+  const err = h('p', { class: 'error', id: `sop-r-${uid}-e`, role: 'alert' });
+  const f = h('form', { class: 'sop-responder', novalidate: true },
+    h('div', { class: 'field' }, h('label', { for: txt.id }, gestion ? 'Respuesta para la persona' : 'Escribe tu respuesta'), txt, err),
+    h('div', { class: 'sop-fila' }, arch ? h('div', { class: 'field' }, h('label', { for: arch.id }, 'Captura o archivo', h('span', { class: 'hint' }, ' (opcional, hasta 5 MB)')), arch) : null,
+      est ? h('div', { class: 'field' }, h('label', { for: est.id }, 'Estado'), est) : null, h('div', { class: 'acciones' }, b)));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); err.textContent = '';
+    if (txt.value.trim().length < 3) { err.textContent = 'Escribe tu mensaje.'; txt.focus(); return; }
+    b.disabled = true; b.textContent = 'Enviando…';
+    try {
+      const file = arch?.files?.[0];
+      const adjunto = file ? { tipo: file.type, nombre: file.name, base64: await archivoB64(file) } : undefined;
+      const r = await api('POST', `/api/soporte/${t.id}/responder`, { texto: txt.value, adjunto, ...(est?.value ? { estado: est.value } : {}) });
+      alListo(r.item);
+    } catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; } finally { b.disabled = false; b.textContent = 'Enviar respuesta'; }
+  });
+  return f;
+}
+/** Formulario de ticket nuevo. */
+function sopFormNuevo(categorias, alListo, alCancelar) {
+  const cat = h('select', { id: 'sop-cat', name: 'categoria', required: true }, h('option', { value: '' }, 'Elige una opción'), ...categorias.map((c) => h('option', { value: c.value }, c.label)));
+  const asu = h('input', { id: 'sop-asunto', name: 'asunto', maxlength: 120, required: true, autocomplete: 'off', placeholder: 'Ej. No me aparece un voucher aprobado' });
+  const txt = h('textarea', { id: 'sop-texto', name: 'texto', rows: 5, maxlength: 2000, required: true, placeholder: 'Cuéntanos qué pasó, qué esperabas y desde cuándo.' });
+  const arch = h('input', { id: 'sop-arch', type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf' });
+  const b = h('button', { class: 'btn', type: 'submit' }, 'Enviar ticket');
+  const err = h('div', { role: 'alert' });
+  const fe = (n) => h('p', { class: 'error', dataset: { for: n } });
+  const f = h('form', { class: 'sop-nuevo', novalidate: true },
+    h('div', { class: 'field' }, h('label', { for: 'sop-cat' }, '¿De qué se trata?'), cat, fe('categoria')),
+    h('div', { class: 'field' }, h('label', { for: 'sop-asunto' }, 'Asunto'), asu, fe('asunto')),
+    h('div', { class: 'field' }, h('label', { for: 'sop-texto' }, 'Detalle'), txt, fe('texto')),
+    h('div', { class: 'field' }, h('label', { for: 'sop-arch' }, 'Captura de pantalla o archivo', h('span', { class: 'hint' }, ' (opcional, hasta 5 MB)')), arch, fe('adjunto')),
+    err, h('div', { class: 'acciones' }, b, h('button', { class: 'btn-sec', type: 'button', onclick: alCancelar }, 'Cancelar')));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); err.replaceChildren(); f.querySelectorAll('.error').forEach((x) => { x.textContent = ''; });
+    b.disabled = true; b.textContent = 'Enviando…';
+    try {
+      const file = arch.files[0];
+      const adjunto = file ? { tipo: file.type, nombre: file.name, base64: await archivoB64(file) } : undefined;
+      const r = await api('POST', '/api/soporte', { categoria: cat.value, asunto: asu.value, texto: txt.value, adjunto });
+      alListo(r.item);
+    } catch (x) {
+      if (x.fields) { for (const [k, v] of Object.entries(x.fields)) { const el = f.querySelector(`.error[data-for="${k}"]`); if (el) el.textContent = v; } f.querySelector('[aria-invalid], select:invalid, .error:not(:empty)')?.previousElementSibling?.focus?.(); }
+      err.replaceChildren(h('div', { class: 'aviso error' }, x.fields ? 'Revisa los campos marcados.' : x.message));
+    } finally { b.disabled = false; b.textContent = 'Enviar ticket'; }
+  });
+  setTimeout(() => cat.focus(), 30);
+  return f;
+}
+
+/** Botón flotante: la persona abre tickets y conversa; la gestión va a la pantalla Servicio al cliente. */
+let sopAbrir = null;
+function iniciarSoporte() {
+  const cuenta = h('span', { class: 'soporte-cuenta', hidden: true });
+  const etq = h('span', { class: 'soporte-etq' }, 'Ayuda');
+  const btn = h('button', { type: 'button', class: 'soporte-flotante', 'aria-label': 'Servicio al cliente', 'aria-haspopup': SOP_GESTION() ? null : 'dialog' }, icono('soporte'), etq, cuenta);
+  document.body.append(btn);
+  const pintarCuenta = (n) => { cuenta.hidden = !n; cuenta.textContent = n > 9 ? '9+' : String(n || ''); btn.setAttribute('aria-label', n ? `Servicio al cliente: ${n} ${SOP_GESTION() ? 'ticket(s) por responder' : 'respuesta(s) nueva(s)'}` : 'Servicio al cliente'); };
+  const refrescar = async () => { try { const r = await api('GET', '/api/soporte?estado=pendientes'); pintarCuenta(r.conteos.sinLeer); return r; } catch { return null; } };
+  refrescar(); setInterval(refrescar, 3 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refrescar(); });
+  if (SOP_GESTION()) { btn.addEventListener('click', () => { location.hash = '#soporte'; }); return; }
+
+  const titulo = h('h2', { id: 'sop-titulo' }, 'Servicio al cliente');
+  const cuerpo = h('div', { class: 'sop-cuerpo' });
+  const volver = h('button', { type: 'button', class: 'btn-enlace sop-volver', hidden: true }, 'Volver a mis tickets');
+  const dlg = h('dialog', { class: 'soporte-hoja', 'aria-labelledby': 'sop-titulo' },
+    h('header', { class: 'sop-cab' }, h('div', {}, titulo, volver), h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => dlg.close() }, 'Cerrar')), cuerpo);
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => { btn.focus(); refrescar(); });
+  let datos = null;
+  const lista = async () => {
+    titulo.textContent = 'Servicio al cliente'; volver.hidden = true;
+    cuerpo.replaceChildren(h('p', { class: 'cargando' }, 'Cargando tus tickets…'));
+    try { datos = await api('GET', '/api/soporte'); } catch (e) { cuerpo.replaceChildren(h('div', { class: 'aviso error' }, e.message), h('button', { class: 'btn-sec', type: 'button', onclick: lista }, 'Intentar de nuevo')); return; }
+    pintarCuenta(datos.conteos.sinLeer);
+    const nuevo = h('button', { class: 'btn', type: 'button', onclick: () => formNuevo() }, 'Abrir un ticket');
+    cuerpo.replaceChildren(
+      h('p', { class: 'hint' }, '¿Algo no funciona o tienes una duda? Escríbenos y te respondemos aquí mismo. Te avisamos en la campana cuando haya respuesta.'),
+      h('div', { class: 'acciones' }, nuevo),
+      datos.items.length ? h('ul', { class: 'sop-lista' }, datos.items.map((t) => h('li', {}, h('button', { type: 'button', class: `sop-item${t.respuestaNueva ? ' nuevo' : ''}`, onclick: () => detalle(t.id) },
+        h('span', { class: 'sop-item-cab' }, h('strong', {}, `${t.numero}. ${t.asunto}`), h('span', { class: `chip ${SOP_CHIP[t.estado]}` }, t.respuestaNueva ? 'Respuesta nueva' : t.estadoNombre)),
+        h('span', { class: 'hint' }, `${t.categoriaNombre}. Último mensaje: ${sopFecha(t.ultimoMensajeAt)}`)))))
+        : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes tickets'), 'Cuando abras uno, aquí verás las respuestas.'));
+  };
+  const formNuevo = () => { titulo.textContent = 'Ticket nuevo'; volver.hidden = false; cuerpo.replaceChildren(sopFormNuevo(datos?.categorias ?? [], (t) => detalle(t.id, t, true), lista)); };
+  const detalle = async (id, ya = null, recien = false) => {
+    volver.hidden = false;
+    let t = ya;
+    if (!t) { cuerpo.replaceChildren(h('p', { class: 'cargando' }, 'Cargando el ticket…')); try { t = (await api('GET', `/api/soporte/${id}`)).item; } catch (e) { cuerpo.replaceChildren(h('div', { class: 'aviso error' }, e.message)); return; } }
+    titulo.textContent = `Ticket ${t.numero}`;
+    const pintar = (x) => {
+      cuerpo.replaceChildren(...[
+        recien ? h('div', { class: 'aviso ok', role: 'status' }, 'Recibimos tu ticket. Te avisamos en la campana cuando respondamos.') : null,
+        h('div', { class: 'sop-resumen' }, h('h3', {}, x.asunto), h('p', { class: 'hint' }, `${x.categoriaNombre}. Abierto el ${sopFecha(x.createdAt)}`), h('span', { class: `chip ${SOP_CHIP[x.estado]}` }, x.estadoNombre)),
+        sopConversacion(x),
+        x.estado === 'cerrado' ? h('p', { class: 'hint' }, 'Este ticket está cerrado. Si necesitas algo más, abre uno nuevo.')
+          : [sopFormRespuesta(x, { gestion: false, alListo: (n) => { recien = false; pintar(n); } }),
+            h('div', { class: 'acciones' }, h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar('Cerrar ticket', 'Cierra el ticket si ya se resolvió. Después no se puede responder.', { okTexto: 'Cerrar ticket' }))) return; try { pintar((await api('POST', `/api/soporte/${x.id}/estado`, { estado: 'cerrado' })).item); } catch (e) { alert(e.message); } } }, 'Ya se resolvió: cerrar ticket'))]].flat().filter(Boolean));
+      cuerpo.querySelector('.sop-chat li:last-child')?.scrollIntoView({ block: 'nearest' });
+    };
+    pintar(t);
+  };
+  volver.addEventListener('click', lista);
+  sopAbrir = (id) => { if (!dlg.open) dlg.showModal(); if (id) detalle(id); else lista(); };
+  btn.addEventListener('click', () => sopAbrir());
+}
+
+/** Gestión: todos los tickets con filtros por estado, rol y posición; responder y cambiar estado. */
+V.soporte = async () => {
+  const id = param('id');
+  if (id) {
+    const t = (await api('GET', `/api/soporte/${id}`)).item;
+    const atiende = ['administrador', 'gerencia'].includes(yo.role);
+    const estado = h('div', { class: 'acciones', style: 'margin:0' }, ...(atiende ? Object.entries({ en_proceso: 'Poner en proceso', resuelto: 'Marcar como resuelto', cerrado: 'Cerrar' }).filter(([k]) => k !== t.estado && t.estado !== 'cerrado').map(([k, l]) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      if (k === 'cerrado' && !(await confirmar('Cerrar ticket', 'Después no se puede responder. La persona puede abrir uno nuevo.', { okTexto: 'Cerrar' }))) return;
+      try { await api('POST', `/api/soporte/${t.id}/estado`, { estado: k }); router(); } catch (e) { alert(e.message); } } }, l)) : []));
+    return vista(`Ticket ${t.numero}`, null,
+      h('div', { class: 'acciones' }, h('a', { class: 'btn-sec btn-peq', href: '#soporte' }, 'Volver a los tickets')),
+      h('article', { class: 'tarjeta sop-detalle' },
+        h('header', { class: 'acc-cab' }, h('div', {}, h('h2', {}, t.asunto), h('p', { class: 'hint' }, `${t.nombre}. ${t.rolNombre}${t.posicion ? `, ${t.posicion}` : ''}. ${t.categoriaNombre}. Abierto el ${sopFecha(t.createdAt)}`)), h('span', { class: `chip ${SOP_CHIP[t.estado]}` }, t.estadoNombre)),
+        estado, sopConversacion(t),
+        t.estado === 'cerrado' ? h('p', { class: 'hint' }, 'Ticket cerrado.') : atiende ? sopFormRespuesta(t, { gestion: true, alListo: () => router() }) : h('p', { class: 'hint' }, 'La supervisión ve los tickets; responden la administración y la gerencia.')));
+  }
+  const estado = param('estado') || 'pendientes'; const rol = param('rol') || ''; const pos = param('posicion') || '';
+  const qs = new URLSearchParams({ estado: estado === 'todos' ? '' : estado, rol, posicion: pos });
+  const r = await api('GET', `/api/soporte?${qs}`);
+  const ir = (cambio) => irA('soporte', Object.fromEntries(Object.entries({ estado, rol, posicion: pos, ...cambio }).filter(([, v]) => v)));
+  const segEstado = segmentos('Estado de los tickets', [['pendientes', `Por atender (${r.conteos.pendientes})`], ['resuelto', `Resueltos (${r.conteos.resuelto})`], ['cerrado', `Cerrados (${r.conteos.cerrado})`], ['todos', `Todos (${r.conteos.todos})`]], estado, (e) => ir({ estado: e }));
+  const segRol = r.roles.length > 1 ? segmentos('Quién lo abrió', [['', 'Todos los roles'], ...r.roles.map((x) => [x.value, `${x.label} (${x.total})`])], rol, (x) => ir({ rol: x, posicion: '' })) : null;
+  const selPos = r.posiciones.length && (!rol || rol === 'representante') ? campo('posicion', 'Posición', { options: r.posiciones.map((x) => ({ value: x.value, label: `${x.label} (${x.total})` })), value: pos, placeholder: 'Todas las posiciones' }) : null;
+  selPos?.querySelector('select').addEventListener('change', (e) => ir({ posicion: e.target.value, rol: e.target.value ? 'representante' : rol }));
+  const filas = r.items.length ? tabla([
+    { t: 'Ticket', v: (t) => [h('a', { href: `#soporte?id=${t.id}` }, `${t.numero}. ${t.asunto}`), h('small', { style: 'display:block;color:var(--texto-2)' }, t.categoriaNombre)] },
+    { t: 'Persona', v: (t) => [t.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${t.rolNombre}${t.posicion ? `, ${t.posicion}` : ''}`)] },
+    { t: 'Estado', v: (t) => [h('span', { class: `chip ${SOP_CHIP[t.estado]}` }, t.estadoNombre), !t.ultimoDeGestion && ['abierto', 'en_proceso'].includes(t.estado) ? h('small', { style: 'display:block;color:var(--alerta);margin-top:.2rem' }, 'Espera respuesta') : null] },
+    { t: 'Último mensaje', v: (t) => sopFecha(t.ultimoMensajeAt) },
+    { t: '', v: (t) => h('a', { class: 'btn-sec btn-peq', href: `#soporte?id=${t.id}` }, 'Abrir') },
+  ], r.items, ['', ''], { buscar: 'Buscar por asunto, persona o número…' })
+    : h('div', { class: 'tarjeta vacio' }, h('strong', {}, estado === 'pendientes' ? 'No hay tickets por atender' : 'No hay tickets con estos filtros'), estado === 'pendientes' ? 'Cuando alguien abra un ticket desde el botón Ayuda, aparecerá aquí y te avisamos en la campana.' : 'Prueba con otro estado o rol.');
+  return vista('Servicio al cliente', 'Tickets que abren los usuarios desde el botón Ayuda. Responde aquí: la persona recibe el aviso en su campana.',
+    h('div', { class: 'sop-filtros' }, segEstado, segRol, selPos ? h('div', { style: 'max-width:20rem' }, selPos) : null), filas);
+};
+/** Al llegar desde una notificación de respuesta (#inicio?soporte=id), abre ese ticket. */
+function abrirSoporteDesdeEnlace() { const id = param('soporte'); if (id && sopAbrir) sopAbrir(id); }
 
 // ---------------------------------------------------------------- buscador general del encabezado
 /**
@@ -7535,6 +7701,8 @@ $('#salir').addEventListener('click', salir);
   router();
   campana();
   iniciarBuscador();
+  iniciarSoporte();
+  abrirSoporteDesdeEnlace();
 })();
 
 activarDesplegables();
