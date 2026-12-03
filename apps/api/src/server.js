@@ -42,6 +42,7 @@ import { createAportes } from './aportes.js';
 import { createSugerencias } from './sugerencias.js';
 import { signSession, verifySession } from './security.js';
 import { POSITIONS, ROLE_LABELS, SELF_REGISTERABLE } from './roles.js';
+import { createBuscador } from './buscador.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -746,6 +747,22 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/pedidos\/([\w-]+)\/comprobante$/, async ({ me, p, body }) => ({ item: await tienda.subirComprobante(me, p[1], body?.comprobante) }), { limite: 8 * 1024 * 1024 });
 
   // Fotos de Google Maps de los lugares registrados (públicas, como en Google; la clave queda en el servidor).
+  // Buscador general: cada fuente usa la misma función (y permisos) de su pantalla.
+  const buscador = createBuscador({
+    medicamentos: () => c.catalogo.listarMedicamentos(),
+    farmacias: () => c.catalogo.listarFarmacias(),
+    medicos: () => medicos.listar(),
+    establecimientos: (me) => t.listarEstablecimientos(me, {}),
+    representantes: (me) => v.listarRepresentantes(me),
+    territorios: (me) => desTerr.listar(me),
+    aportes: (me) => aportes.listar(me, {}),
+    reportesFarmacia: (me) => reportesF.listar(me, {}),
+    vouchers: (me) => c.vouchers.listar(me, {}),
+    recetas: (me) => c.promotoras.listarRecetas(me, {}),
+    hoteles: (me) => hoteles.listar(me, {}),
+    pedidos: (me) => tienda.listarPedidos(me, {}),
+  });
+  ruta('GET', '/api/buscar', async ({ me, q }) => buscador.buscar(me, q.get('q') ?? ''));
   ruta('GET', '/api/lugares/foto', async ({ q }) => { const img = await fotosL.imagen(q.get('n'), q.get('w')); return { raw: { ...img, cache: 'public, max-age=86400' } }; }, { auth: false });
   ruta('POST', '/api/lugares/fotos/traer', async ({ me, body }) => ({ item: await fotosL.traer(me, body ?? {}) }));
   ruta('GET', /^\/api\/adjuntos\/([\w.-]+)$/, async ({ me, p }) => {

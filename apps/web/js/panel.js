@@ -7346,8 +7346,109 @@ async function router() {
   if (!nodos.length) return; // la vista redirigió a otra dirección
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
   cont.replaceChildren(...nodos);
+  aplicarBusquedaGeneral(cont);
   if (otraSeccion) { scrollTo({ top: 0 }); cont.focus({ preventScroll: true }); }
   document.title = `${cont.querySelector('h1')?.textContent ?? 'Panel'} | FERSUAZ`;
+}
+
+// ---------------------------------------------------------------- buscador general del encabezado
+/**
+ * Busca en las pantallas del menú (aquí mismo) y en los datos que el usuario puede ver (el servidor decide qué
+ * busca cada rol). Al elegir un resultado abre su pantalla y deja escrito lo buscado en el buscador de esa lista.
+ */
+function iniciarBuscador() {
+  const caja = $('#buscador'); const inp = $('#buscar-general'); const panel = $('#buscar-resultados');
+  caja.hidden = false;
+  panel.setAttribute('role', 'listbox'); panel.setAttribute('aria-label', 'Resultados de la búsqueda');
+  let ops = []; let sel = -1; let turno = 0; let espera;
+  const pantallas = () => [...secciones.flatMap(([grupo, items]) => items.filter(([, l]) => l).map(([id, l]) => ({ titulo: l, detalle: grupo ? `Pantalla de ${grupo}` : 'Pantalla', ruta: id }))), { titulo: 'Mi cuenta', detalle: 'Pantalla', ruta: 'cuenta' }];
+  const palabras = (t) => sinTilde(t).trim().split(/\s+/).filter(Boolean);
+  /** Resalta las palabras buscadas sin usar HTML del texto. */
+  const resaltar = (texto, ws) => {
+    const t = String(texto ?? ''); const n = sinTilde(t); const marcas = new Array(t.length).fill(false);
+    for (const w of ws) { let i = n.indexOf(w); while (i >= 0 && w) { for (let k = i; k < i + w.length; k++) marcas[k] = true; i = n.indexOf(w, i + w.length); } }
+    const out = []; let i = 0;
+    while (i < t.length) { let j = i; while (j < t.length && marcas[j] === marcas[i]) j++; const trozo = t.slice(i, j); out.push(marcas[i] ? h('mark', {}, trozo) : trozo); i = j; }
+    return out;
+  };
+  const abrirPanel = (abierto) => { panel.hidden = !abierto; inp.setAttribute('aria-expanded', String(abierto)); if (!abierto) { sel = -1; inp.removeAttribute('aria-activedescendant'); } };
+  const marcar = (i) => {
+    sel = i; panel.querySelectorAll('.buscar-op').forEach((el, k) => el.setAttribute('aria-selected', String(k === i)));
+    const el = panel.querySelector(`#buscar-op-${i}`); if (el) { inp.setAttribute('aria-activedescendant', el.id); el.scrollIntoView({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant');
+  };
+  const ir = (o) => {
+    abrirPanel(false); inp.value = ''; inp.blur(); cerrarMovil();
+    const qs = new URLSearchParams(Object.entries(o.params ?? {}).filter(([, v]) => v !== '' && v != null)).toString();
+    const destino = `#${o.ruta}${qs ? `?${qs}` : ''}`;
+    if (location.hash === destino) router(); else location.hash = destino;
+  };
+  const pintar = (grupos, ws, cargando) => {
+    ops = []; const nodos = [];
+    for (const g of grupos) {
+      if (!g.items.length) continue;
+      nodos.push(h('p', { class: 'buscar-grupo', role: 'presentation' }, g.tipo, g.total > g.items.length ? h('small', {}, ` (${g.items.length} de ${g.total}; abre la lista para ver todos)`) : null));
+      for (const o of g.items) {
+        const i = ops.push(o) - 1;
+        nodos.push(h('div', { id: `buscar-op-${i}`, class: 'buscar-op', role: 'option', 'aria-selected': 'false', onmousedown: (e) => e.preventDefault(), onclick: () => ir(o), onmousemove: () => { if (sel !== i) marcar(i); } },
+          h('strong', {}, ...resaltar(o.titulo, ws)), o.detalle ? h('span', {}, ...resaltar(o.detalle, ws)) : null));
+      }
+    }
+    if (cargando) nodos.push(h('p', { class: 'buscar-estado', role: 'status' }, 'Buscando en tus datos…'));
+    else if (!ops.length) nodos.push(h('div', { class: 'buscar-estado', role: 'status' }, h('strong', {}, 'Ningún resultado'), 'Prueba con otra palabra: un nombre, una farmacia, un medicamento, una provincia o una pantalla.'));
+    panel.replaceChildren(...nodos); abrirPanel(true); if (ops.length) marcar(0);
+  };
+  const buscar = async () => {
+    const q = inp.value.trim(); const ws = palabras(q); const t = ++turno;
+    if (!ws.length) { abrirPanel(false); return; }
+    const locales = { tipo: 'Pantallas', items: pantallas().filter((o) => ws.every((w) => sinTilde(`${o.titulo} ${o.detalle}`).includes(w))).slice(0, 6) };
+    if (q.length < 2) { pintar([locales], ws, false); return; }
+    pintar([locales], ws, true);
+    try {
+      const r = await api('GET', `/api/buscar?q=${encodeURIComponent(q)}`);
+      if (t !== turno) return;
+      const permitidas = new Set([...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta']);
+      pintar([locales, ...r.grupos.map((g) => ({ ...g, items: g.items.filter((o) => permitidas.has(o.ruta)) }))], ws, false);
+    } catch (e) {
+      if (t !== turno) return;
+      pintar([locales], ws, false);
+      panel.append(h('div', { class: 'buscar-estado', role: 'alert' }, h('strong', {}, 'No pudimos buscar en tus datos'), `${e.message} Las pantallas sí aparecen arriba.`));
+    }
+  };
+  inp.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(buscar, 220); });
+  inp.addEventListener('focus', () => { if (inp.value.trim()) buscar(); });
+  inp.addEventListener('blur', () => setTimeout(() => abrirPanel(false), 120));
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && ops.length) { e.preventDefault(); if (panel.hidden) abrirPanel(true); marcar((sel + 1) % ops.length); }
+    else if (e.key === 'ArrowUp' && ops.length) { e.preventDefault(); marcar((sel - 1 + ops.length) % ops.length); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (ops[sel]) ir(ops[sel]); }
+    else if (e.key === 'Escape') { e.stopPropagation(); if (!panel.hidden) abrirPanel(false); else { inp.value = ''; cerrarMovil(); inp.blur(); } }
+  });
+  // Tecla "/" para empezar a buscar desde cualquier parte (menos cuando se escribe en un campo).
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const a = document.activeElement; if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    if (document.querySelector('dialog[open]')) return;
+    e.preventDefault(); abrirMovil();
+  });
+  // En el teléfono la lupa abre el buscador a todo el ancho del encabezado.
+  function abrirMovil() { $('.topbar').classList.add('buscando'); inp.focus(); }
+  function cerrarMovil() { $('.topbar').classList.remove('buscando'); }
+  $('#buscar-abrir').addEventListener('click', abrirMovil);
+  $('#buscar-cerrar').addEventListener('click', () => { inp.value = ''; abrirPanel(false); cerrarMovil(); $('#buscar-abrir').focus(); });
+}
+/** Al llegar desde el buscador general, deja lo buscado escrito en el buscador de la lista de la pantalla. */
+function aplicarBusquedaGeneral(cont) {
+  const q = param('buscar'); if (!q) return;
+  const caja = cont.querySelector('input.tabla-buscar');
+  if (caja) { caja.value = q; caja.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  // Sin buscador en la pantalla: se ubica y resalta la fila o tarjeta que lo contiene.
+  const n = sinTilde(q);
+  const el = [...cont.querySelectorAll('tbody tr, li, .tarjeta')].find((x) => sinTilde(x.textContent).includes(n) && !x.querySelector('tbody tr, li, .tarjeta'))
+    ?? [...cont.querySelectorAll('tbody tr, li, .tarjeta')].find((x) => sinTilde(x.textContent).includes(n));
+  if (!el) return;
+  el.classList.add('buscado'); el.setAttribute('tabindex', '-1');
+  setTimeout(() => { el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); }, 60);
+  setTimeout(() => el.classList.remove('buscado'), 4000);
 }
 
 // ---------------------------------------------------------------- arranque
@@ -7369,6 +7470,7 @@ $('#salir').addEventListener('click', salir);
   addEventListener('hashchange', router);
   router();
   campana();
+  iniciarBuscador();
 })();
 
 activarDesplegables();

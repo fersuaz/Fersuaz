@@ -71,6 +71,20 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <a class="topbar-logo" href="./" aria-label="FERSUAZ, inicio"><img src="assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ Laboratorio Farmacéutico" width="120" height="34"></a>
+      <div class="buscador" id="buscador" role="search" hidden>
+        <button type="button" id="buscar-abrir" class="icono-boton buscar-abrir" aria-label="Buscar en el panel" aria-controls="buscar-general">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        </button>
+        <div class="buscar-caja">
+          <svg class="buscar-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <label for="buscar-general" class="sr-only">Buscar en todo el panel</label>
+          <input id="buscar-general" type="search" placeholder="Buscar en todo el panel…" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="80"
+            role="combobox" aria-expanded="false" aria-controls="buscar-resultados" aria-autocomplete="list" aria-describedby="buscar-atajo">
+          <kbd class="buscar-atajo" aria-hidden="true">/</kbd><span id="buscar-atajo" class="sr-only">Atajo: tecla barra. Usa las flechas para elegir un resultado y Enter para abrirlo.</span>
+          <button type="button" id="buscar-cerrar" class="enlace buscar-cerrar">Cerrar</button>
+          <div id="buscar-resultados" class="buscar-panel" hidden></div>
+        </div>
+      </div>
       <div class="topbar-derecha" id="topbar-campana">
         <div class="campana" id="campana-caja">
           <button type="button" id="campana" class="campana-boton" aria-haspopup="true" aria-expanded="false" aria-controls="campana-panel" aria-label="Notificaciones" data-tip="Notificaciones">
