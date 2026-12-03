@@ -639,6 +639,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await desTerr.cambiar(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo$/, async ({ me, p, body }) => [201, { item: await desTerr.agregar(me, p[1], body ?? {}) }]);
   ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo\/([\w-]+)\/quitar$/, async ({ me, p, body }) => ({ item: await desTerr.quitar(me, p[1], p[2], body ?? {}) }));
+  ruta('POST', /^\/api\/desempeno\/territorios\/([\w-]+)\/equipo\/([\w-]+)\/transferir$/, async ({ me, p, body }) => ({ item: await desTerr.transferir(me, p[1], p[2], body ?? {}) }));
   // Desempeño Comercial: reportes mensuales (Excel o PDF). Cargar y publicar: administración y gerencia.
   ruta('GET', '/api/desempeno/reportes', async ({ me }) => desRep.listar(me));
   ruta('POST', '/api/desempeno/reportes', async ({ me, body }) => [201, { item: await desRep.cargar(me, body ?? {}) }], { limite: 15 * 1024 * 1024 });

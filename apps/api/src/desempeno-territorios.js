@@ -124,7 +124,14 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     if (consulta(actor)) return null;
     permitir(activo(actor) && actor.role === 'representante', 'Solo el equipo comercial y la gestión ven los territorios.');
     const dia = hoy();
-    return new Set((await data.list('territorioEquipo', { representanteId: actor.id, activo: true })).filter((m) => vigente(m, dia)).map((m) => m.territorioId));
+    const suyas = await data.list('territorioEquipo', { representanteId: actor.id });
+    const equipo = new Set(suyas.filter((m) => m.activo && vigente(m, dia)).map((m) => m.territorioId));
+    if (equipo.size) return equipo;
+    // Sin equipo asignado: ve los territorios de su zona (provincias y municipios), salvo de los que lo quitaron.
+    const z = (await data.list('zonas', { representanteId: actor.id }))[0];
+    if (!z || !(z.provincias ?? []).length) return equipo;
+    const quitado = new Set(suyas.filter((m) => !m.activo).map((m) => m.territorioId));
+    return new Set((await data.list('territorios')).filter((t) => t.estado !== 'inactivo' && !quitado.has(t.id) && zonaCubre(t, z) === 'si' && (t.lugares ?? []).length).map((t) => t.id));
   }
   async function puedeVer(actor, territorioId) { const v = await visiblesPara(actor); return v === null || v.has(territorioId); }
 
@@ -218,10 +225,31 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     if (!m || m.territorioId !== String(id)) throw new HttpError(404, 'Esa persona no está en el equipo de este territorio.');
     if (!m.activo) throw new HttpError(409, 'Ya no está en el equipo.');
     const h = hasta ?? hoy();
-    if (!esFecha(h) || h < m.desde) invalido({ hasta: 'La fecha de salida no puede ser antes de la de entrada.' });
+    if (!esFecha(h) || h < m.desde) invalido({ hasta: `La fecha de salida no puede ser antes de la de entrada (${m.desde}).` });
     const out = await data.update('territorioEquipo', m.id, { activo: false, hasta: h, quitadoPor: actor.id, motivo: String(motivo ?? '').trim().slice(0, 300) || m.motivo || null });
     await audit({ actorId: actor.id, action: 'territorio_equipo_quitado', entity: 'territorio', entityId: m.territorioId, before: { activo: true, hasta: m.hasta ?? null }, after: { representanteId: m.representanteId, hasta: h } });
     return out;
+  }
+
+  /**
+   * Traspasar el lugar de alguien en el equipo a otra persona, con todo su historial: la nueva entra desde la misma
+   * fecha de entrada (ve todos los meses del territorio) y la anterior sale hoy y deja de verlo. Queda en el historial.
+   */
+  async function transferir(actor, id, miembroId, { representanteId, motivo } = {}) {
+    permitir(edita(actor), 'Solo la administración o la gerencia cambian los equipos.');
+    const m = await data.get('territorioEquipo', String(miembroId));
+    if (!m || m.territorioId !== String(id)) throw new HttpError(404, 'Esa persona no está en el equipo de este territorio.');
+    if (!m.activo) throw new HttpError(409, 'Esa persona ya no está en el equipo.');
+    if (String(representanteId) === m.representanteId) invalido({ representanteId: 'Elige a otra persona.' });
+    const t = await data.get('territorios', String(id)); if (!t) noExiste();
+    const nota = String(motivo ?? '').trim().slice(0, 300) || 'Traspaso del territorio';
+    const ya = (await data.list('territorioEquipo', { territorioId: t.id, representanteId: String(representanteId ?? ''), activo: true }))[0];
+    const nuevo = ya ?? await agregar(actor, id, { representanteId, desde: m.desde, motivo: nota });
+    if (ya && ya.desde > m.desde) await data.update('territorioEquipo', ya.id, { desde: m.desde });
+    const h = hoy() < m.desde ? m.desde : hoy();
+    await data.update('territorioEquipo', m.id, { activo: false, hasta: h, quitadoPor: actor.id, motivo: nota });
+    await audit({ actorId: actor.id, action: 'territorio_equipo_transferido', entity: 'territorio', entityId: t.id, before: { representanteId: m.representanteId }, after: { representanteId: String(representanteId), desde: m.desde, motivo: nota } });
+    return { de: m.representanteId, a: String(representanteId), desde: m.desde, nuevo: nuevo.id };
   }
 
   async function cambiar(actor, id, { nombre, lugares, nota, estado } = {}) {
@@ -238,5 +266,5 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     return out;
   }
 
-  return { visiblesPara, puedeVer, iniciar, listar, ver, agregar, quitar, cambiar };
+  return { visiblesPara, puedeVer, iniciar, listar, ver, agregar, quitar, transferir, cambiar };
 }
