@@ -46,6 +46,7 @@ import { createBuscador } from './buscador.js';
 import { createAcceso } from './acceso.js';
 import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
+import { createCentroMedicos } from './centro-medicos.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -441,6 +442,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/catalogo\/medicamentos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await c.catalogo.editarMedicamento(me, p[1], body ?? {}) }));
   ruta('GET', '/api/catalogo/farmacias', async () => ({ items: await c.catalogo.listarFarmacias() }));
   ruta('POST', '/api/catalogo/farmacias', async ({ me, body }) => [201, { item: await c.catalogo.crearFarmacia(me, body) }]);
+  // Médicos de cada centro: verlos (equipo comercial) y agregarlos o cargarlos de un Excel o PDF (administración y gerencia).
+  const centroMed = createCentroMedicos({ data, medicos, audit: (e) => store.addAudit(e) });
+  ruta('GET', '/api/establecimientos/medicos/conteos', async ({ me, q }) => { if (!['administrador', 'gerencia', 'supervisor', 'representante'].includes(me.role)) throw new AuthError(403, 'Sin permiso.'); return { items: await centroMed.conteos(String(q.get('ids') ?? '').split(',').filter((x) => /^[\w-]{8,40}$/.test(x)).slice(0, 100)) }; });
+  ruta('GET', /^\/api\/establecimientos\/([\w-]+)\/medicos$/, async ({ me, p }) => centroMed.listar(me, p[1]));
+  ruta('POST', /^\/api\/establecimientos\/([\w-]+)\/medicos$/, async ({ me, p, body }) => centroMed.agregar(me, p[1], body ?? {}));
+  ruta('POST', /^\/api\/establecimientos\/([\w-]+)\/medicos\/leer$/, async ({ me, p, body }) => centroMed.leer(me, p[1], body?.archivo), { limite: 9 * 1024 * 1024 });
   ruta('GET', '/api/catalogo/medicos', async () => ({ items: await medicos.listar(), especialidades: medicos.especialidades(), iaActiva: medicos.iaActiva() }));
   ruta('POST', '/api/catalogo/medicos', async ({ me, body }) => { const r = await medicos.registrar(me, body ?? {}); return [r.accion === 'creado' ? 201 : 200, r]; });
   // Repetidos antes de la ruta con id, para que "repetidos" no se lea como un id de médico.

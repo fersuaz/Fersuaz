@@ -4850,7 +4850,7 @@ V.establecimientos = async () => {
     { t: 'Tipo', v: (x) => div.tipos[x.tipo], filtro: false }, { t: 'Zona', v: (x) => `${x.sector ? `${x.sector}, ` : ''}${x.municipio}, ${x.provincia}`, filtro: false },
     { t: 'Estado', v: (x) => (x.estado === 'inactivo' ? [h('span', { class: 'chip anulado' }, 'No es centro de salud'), x.descarteMotivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, x.descarteMotivo) : null] : chip(x.estado)) },
     { t: '', v: (x) => !GESTION_T() ? '' : x.estado === 'inactivo' ? h('button', { class: 'btn-sec btn-peq', onclick: () => restaurar(x) }, 'Restaurar')
-      : [x.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: () => validar(x) }, 'Validar') : null, h('button', { class: 'btn-enlace', onclick: () => descartar([x.id]) }, 'No es centro de salud')] },
+      : [x.tipo !== 'farmacia' ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => verMedicosCentro(x.id, x.nombre) }, 'Médicos') : null, x.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: () => validar(x) }, 'Validar') : null, h('button', { class: 'btn-enlace', onclick: () => descartar([x.id]) }, 'No es centro de salud')] },
   ];
   const vacioTxt = fver === 'revisar' ? ['No hay posibles errores con estos filtros', 'Todos los nombres parecen de centros de salud.'] : fver === 'descartados' ? ['Nada descartado', 'Aquí aparecen los registros que marques como "no es centro de salud".'] : ['No hay establecimientos con estos filtros', 'Regístralos en "Nuevo"; tu supervisor también puede importarlos desde Excel.'];
   const bloques = [S('nuevo', 'Nuevo', f), S('lista', `Registrados (${fmtN.format(items.length)})`, h('div', { class: 'est-filtros' }, fz.fp, fz.fm, ft, fv), botonFotos('establecimiento'),
@@ -6934,6 +6934,91 @@ function dialogoPR(titulo, cuerpo, { ok = 'Guardar', cancelar = 'Cancelar', anch
   const espera = new Promise((res) => d.addEventListener('close', () => { res(d.returnValue === 'ok'); d.remove(); }, { once: true }));
   return { d, cuerpo: cuerpoEl, pie, espera };
 }
+/** Agregar o cambiar un lugar de una tanda: centro del municipio, horario y médicos a visitar. Devuelve la parada, null (quitar) o undefined. */
+const iconoOjo = () => { const sp = h('span', { class: 'pr-ojo', 'aria-hidden': 'true' }); sp.innerHTML = '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>'; return sp; };
+async function editarParada(t, ventana, actual = null) {
+  let centros = [];
+  try { centros = (await api('GET', `/api/territorio/establecimientos?${new URLSearchParams({ provincia: t.provincia, municipio: t.municipio })}`)).items.filter((x) => x.tipo !== 'farmacia'); } catch { centros = []; }
+  const sel = h('select', { id: 'pa-centro' }, h('option', { value: '' }, centros.length ? 'Elige el centro' : 'No hay centros registrados en este municipio'), ...centros.map((c) => h('option', { value: c.id, selected: c.id === actual?.establecimientoId }, c.nombre)));
+  const otro = h('input', { id: 'pa-otro', maxlength: 100, value: actual && !actual.establecimientoId ? actual.nombre : '', placeholder: 'Solo si no está en la lista' });
+  const desde = h('input', { id: 'pa-desde', type: 'time', value: actual?.desde ?? ventana.desde, min: ventana.desde, max: ventana.hasta });
+  const hasta = h('input', { id: 'pa-hasta', type: 'time', value: actual?.hasta ?? ventana.hasta, min: ventana.desde, max: ventana.hasta });
+  const meds = h('input', { id: 'pa-meds', type: 'number', min: 0, max: 200, step: 1, inputmode: 'numeric', value: actual?.medicos ?? '' });
+  const nota = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  sel.addEventListener('change', async () => {
+    nota.textContent = '';
+    if (!sel.value) return;
+    try { const n = (await api('GET', `/api/establecimientos/medicos/conteos?ids=${sel.value}`)).items[sel.value] ?? 0; nota.textContent = n ? `Este centro tiene ${n} médico(s) registrado(s).` : 'Este centro aún no tiene médicos registrados.'; if (meds.value === '') meds.value = n || ''; } catch { /* sin conteo */ }
+  });
+  const campoP = (id, l, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, l, ayuda ? h('span', { class: 'hint' }, ` ${ayuda}`) : null), el);
+  const cuerpo = [h('p', { class: 'hint' }, `${t.municipio}, ${t.provincia}. Horario de la tanda: ${hora12(ventana.desde)} a ${hora12(ventana.hasta)}`),
+    campoP('pa-centro', 'Centro', sel), campoP('pa-otro', 'Otro lugar', otro, '(opcional)'),
+    h('div', { class: 'form-fila' }, campoP('pa-desde', 'Llega', desde), campoP('pa-hasta', 'Sale', hasta), campoP('pa-meds', 'Médicos a visitar', meds)), nota, err];
+  if (actual) cuerpo.push(h('div', { class: 'acciones' }, h('button', { class: 'btn-enlace', type: 'submit', value: 'quitar', formnovalidate: true }, 'Quitar este lugar')));
+  const dlg = dialogoPR(actual ? 'Cambiar lugar' : 'Agregar lugar', cuerpo, { ok: actual ? 'Guardar' : 'Agregar' });
+  if (actual?.establecimientoId) sel.dispatchEvent(new Event('change'));
+  // Validar antes de cerrar.
+  dlg.d.querySelector('form').addEventListener('submit', (e) => {
+    const v = e.submitter?.value; if (v !== 'ok') return;
+    const nombre = sel.value ? centros.find((c) => c.id === sel.value)?.nombre : otro.value.trim();
+    const msg = !nombre ? 'Elige el centro o escribe el lugar.' : desde.value && hasta.value && hasta.value <= desde.value ? 'La hora de salida debe ser después de la de llegada.' : desde.value < ventana.desde || hasta.value > ventana.hasta ? 'El horario queda fuera de la tanda.' : meds.value !== '' && (Number(meds.value) < 0 || Number(meds.value) > 200) ? 'Los médicos deben estar entre 0 y 200.' : '';
+    if (msg) { e.preventDefault(); err.textContent = msg; }
+  });
+  let quitar = false;
+  dlg.d.addEventListener('close', () => { quitar = dlg.d.returnValue === 'quitar'; }, { once: true });
+  const ok = await dlg.espera;
+  if (quitar) return null;
+  if (!ok) return undefined;
+  const c = centros.find((x) => x.id === sel.value);
+  return { establecimientoId: c?.id ?? null, nombre: c?.nombre ?? otro.value.trim(), tipo: c?.tipo ?? null, desde: desde.value || null, hasta: hasta.value || null, medicos: meds.value === '' ? null : Math.round(Number(meds.value)) };
+}
+/** Médicos de un centro con su especialidad. La administración y la gerencia los escriben o los cargan de un Excel o PDF. */
+async function verMedicosCentro(establecimientoId, nombre) {
+  const cuerpo = h('div', { class: 'cm-cuerpo' }, h('p', { class: 'cargando' }, 'Cargando los médicos…'));
+  const dlg = dialogoPR(`Médicos de ${nombre}`, cuerpo, { ok: null, cancelar: 'Cerrar', ancho: true });
+  const pintar = async (msg = null) => {
+    let r;
+    try { r = await api('GET', `/api/establecimientos/${establecimientoId}/medicos`); } catch (e) { cuerpo.replaceChildren(h('div', { class: 'aviso error' }, e.message)); return; }
+    const porEsp = new Map(); for (const m of r.items) { if (!porEsp.has(m.especialidad)) porEsp.set(m.especialidad, []); porEsp.get(m.especialidad).push(m); }
+    const lista = r.items.length ? h('div', { class: 'cm-lista' }, [...porEsp].map(([esp, ms]) => h('section', {}, h('h3', {}, `${esp} (${ms.length})`), h('ul', {}, ms.map((m) => h('li', {}, m.nombre, m.estado === 'pendiente' ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Por validar') : null))))))
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Este centro aún no tiene médicos registrados'), r.puedeEditar ? 'Escríbelos aquí o cárgalos desde un Excel o un PDF.' : 'La administración los agrega.');
+    const partes = [msg ? h('div', { class: 'aviso ok', role: 'status' }, msg) : null, h('p', { class: 'hint' }, `${r.centro.municipio}, ${r.centro.provincia}. ${r.total} médico(s) en ${porEsp.size} especialidad(es).`), lista];
+    if (r.puedeEditar) {
+      const nom = h('input', { id: 'cm-nombre', maxlength: 80, autocomplete: 'off', placeholder: 'Ej. Ana Pérez' });
+      const esp = h('select', { id: 'cm-esp' }, h('option', { value: '' }, 'Elige la especialidad'), ...r.especialidades.map((e) => h('option', { value: e }, e)));
+      const err = h('p', { class: 'error', role: 'alert' });
+      const bAdd = h('button', { class: 'btn btn-peq', type: 'button' }, 'Agregar médico');
+      bAdd.addEventListener('click', async () => {
+        err.textContent = '';
+        if (nom.value.trim().length < 5) { err.textContent = 'Escribe el nombre y el apellido.'; nom.focus(); return; }
+        bAdd.disabled = true;
+        try { const x = await api('POST', `/api/establecimientos/${establecimientoId}/medicos`, { filas: [{ nombre: nom.value, especialidad: esp.value }] }); pintar(x.creados ? 'Médico agregado.' : x.ligados ? 'Ya estaba en el catálogo: quedó ligado a este centro.' : 'Ya estaba en este centro.'); } catch (e) { err.textContent = e.fields ? Object.values(e.fields).join(' ') : e.message; } finally { bAdd.disabled = false; }
+      });
+      const arch = h('input', { id: 'cm-arch', type: 'file', accept: '.xlsx,.xls,.csv,application/pdf' });
+      const prev = h('div', {});
+      arch.addEventListener('change', async () => {
+        const f = arch.files[0]; if (!f) return;
+        prev.replaceChildren(h('p', { class: 'cargando' }, 'Leyendo el archivo…'));
+        try {
+          const v = await api('POST', `/api/establecimientos/${establecimientoId}/medicos/leer`, { archivo: { nombre: f.name, tipo: f.type, base64: await archivoB64(f) } });
+          const nuevos = v.filas.filter((x) => !x.enCentro);
+          const bGuardar = h('button', { class: 'btn btn-peq', type: 'button', disabled: !nuevos.length }, `Agregar ${nuevos.length} médico(s)`);
+          bGuardar.addEventListener('click', async () => { bGuardar.disabled = true; try { const x = await api('POST', `/api/establecimientos/${establecimientoId}/medicos`, { filas: nuevos }); arch.value = ''; prev.replaceChildren(); pintar(`Listo: ${x.creados} nuevo(s), ${x.ligados} ligado(s) desde el catálogo${x.errores.length ? `, ${x.errores.length} con error` : ''}.`); } catch (e) { bGuardar.disabled = false; prev.append(h('div', { class: 'aviso error' }, e.message)); } });
+          prev.replaceChildren(h('p', { class: 'hint' }, `Encontramos ${v.filas.length} médico(s)${v.filas.length - nuevos.length ? `; ${v.filas.length - nuevos.length} ya están en este centro` : ''}. Revisa y confirma.`),
+            h('ul', { class: 'cm-prev' }, v.filas.map((x) => h('li', { class: x.enCentro ? 'ya' : null }, h('strong', {}, x.nombre), ` ${x.especialidad ?? 'Especialidad por confirmar'}`, x.enCentro ? h('small', {}, ' (ya está)') : null))),
+            h('div', { class: 'acciones' }, bGuardar));
+        } catch (e) { prev.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+      });
+      partes.push(h('section', { class: 'cm-agregar' }, h('h3', {}, 'Agregar médicos'),
+        h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'cm-nombre' }, 'Nombre'), nom), h('div', { class: 'field' }, h('label', { for: 'cm-esp' }, 'Especialidad'), esp)), err, h('div', { class: 'acciones' }, bAdd),
+        h('div', { class: 'field' }, h('label', { for: 'cm-arch' }, 'O carga un Excel o PDF', h('span', { class: 'hint' }, ' (columnas Nombre y Especialidad, o un listado con texto)')), arch), prev));
+    }
+    cuerpo.replaceChildren(...partes.filter(Boolean));
+  };
+  pintar();
+  await dlg.espera;
+}
 /** Elegir provincia y municipio de una tanda. Devuelve la tanda nueva, null (tanda libre) o undefined (sin cambio). */
 async function editarTanda(t, etiqueta, div) {
   const provSel = h('select', { id: 'pr-prov' }, h('option', { value: '' }, 'Elige la provincia'), ...div.provincias.map((p) => h('option', { value: p, selected: p === t?.provincia }, p)));
@@ -7160,11 +7245,24 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
       if (t?.nota) partes.push(h('small', { class: 'pr-t-nota' }, t.nota));
       const clase = `pr-tanda pr-${k}${t && !t.municipio ? ' falta' : ''}`;
       if (d.repiteDe && k === 'pm') partes.push(h('small', { class: 'pr-t-nota' }, `Repite la semana ${d.repiteDe}`));
-      if (!editable || libre || d.repiteDe) return h('div', { class: clase }, partes);
-      return h('button', { type: 'button', class: clase, 'aria-label': `${et} del ${dow} ${diaCorto(d.fecha)}: ${t?.municipio ?? t?.texto ?? 'libre'}. Cambiar lugar`, onclick: async () => {
-        const nueva = await editarTanda(t, `${et.toLowerCase()} del ${dow.toLowerCase()} ${diaCorto(d.fecha)}`, div);
-        if (nueva === undefined) return; dias[i] = { ...dias[i], [k]: nueva }; marcar();
-      } }, partes);
+      const puedeEditar = editable && !libre && !d.repiteDe;
+      const caja = !puedeEditar ? h('div', { class: clase }, partes)
+        : h('button', { type: 'button', class: clase, 'aria-label': `${et} del ${dow} ${diaCorto(d.fecha)}: ${t?.municipio ?? t?.texto ?? 'libre'}. Cambiar lugar`, onclick: async () => {
+          const nueva = await editarTanda(t, `${et.toLowerCase()} del ${dow.toLowerCase()} ${diaCorto(d.fecha)}`, div);
+          if (nueva === undefined) return; dias[i] = { ...dias[i], [k]: nueva ? { ...nueva, paradas: nueva.municipio === t?.municipio ? t?.paradas ?? [] : [] } : nueva }; marcar();
+        } }, partes);
+      // Lugares de la tanda: centro, horario y médicos a visitar (con "Ver médicos").
+      const paradas = t?.paradas ?? [];
+      if (!t?.municipio || libre || (!paradas.length && !puedeEditar)) return caja;
+      const cambiar = (nuevas) => { dias[i] = { ...dias[i], [k]: { ...dias[i][k], paradas: nuevas } }; marcar(); };
+      const item = (p, n) => h('li', { class: 'pr-parada' },
+        h('span', { class: 'pr-p-hora' }, p.desde ? `${hora12(p.desde)}${p.hasta ? ` a ${hora12(p.hasta)}` : ''}` : 'Sin hora'),
+        puedeEditar ? h('button', { type: 'button', class: 'pr-p-nombre btn-enlace', 'aria-label': `Cambiar ${p.nombre}`, onclick: async () => { const x = await editarParada(t, horario[k], p); if (x === undefined) return; const xs = paradas.slice(); if (x === null) xs.splice(n, 1); else xs[n] = x; cambiar(xs.sort((a, b) => String(a.desde ?? '99').localeCompare(String(b.desde ?? '99')))); } }, p.nombre) : h('strong', { class: 'pr-p-nombre' }, p.nombre),
+        h('span', { class: 'pr-p-meds' }, p.medicos != null ? `${fmtN.format(p.medicos)} médico(s)` : 'Médicos sin indicar'),
+        p.establecimientoId ? h('button', { type: 'button', class: 'pr-p-ver', 'aria-label': `Ver los médicos de ${p.nombre}`, title: 'Ver médicos', onclick: () => verMedicosCentro(p.establecimientoId, p.nombre) }, iconoOjo(), h('span', {}, 'Ver')) : null);
+      return h('div', { class: 'pr-tanda-caja' }, caja,
+        paradas.length ? h('ul', { class: 'pr-paradas', 'aria-label': `Lugares de la ${et.toLowerCase()}` }, paradas.map(item)) : null,
+        puedeEditar ? h('button', { type: 'button', class: 'pr-p-agregar', 'aria-label': `Agregar un lugar a la ${et.toLowerCase()} del ${dow.toLowerCase()} ${diaCorto(d.fecha)}`, title: 'Agregar lugar', onclick: async () => { const x = await editarParada(t, horario[k]); if (x) cambiar([...paradas, x].sort((a, b) => String(a.desde ?? '99').localeCompare(String(b.desde ?? '99')))); } }, h('span', { class: 'pr-p-mas', 'aria-hidden': 'true' }, '+'), h('span', {}, 'Agregar lugar')) : null);
     };
     const kmEl = editable && !libre && !d.repiteDe
       ? h('label', { class: 'pr-km' }, h('span', {}, 'Km del día'), h('input', { type: 'number', min: 0, max: 2000, step: 1, inputmode: 'numeric', value: d.km ?? '', onchange: (e) => { const v = e.target.value; dias[i] = { ...dias[i], km: v === '' ? null : Number(v), kmManual: v !== '' }; marcar(false); } }),

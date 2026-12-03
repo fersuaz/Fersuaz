@@ -1979,3 +1979,31 @@ body.visor-abierto .soporte-flotante, body:has(dialog[open]:not(.soporte-hoja)) 
   .rc-cuenta small, .rc-fer, .rc-pend { display: none; }
   .rc-dia.cumplido::after { top: .2rem; right: .3rem; font-size: .8rem; }
 }
+
+/* Plan de ruta: lugares de cada tanda (centro, horario y médicos) */
+.pr-tanda-caja { display: grid; gap: .45rem; align-content: start; min-width: 0; }
+.pr-tanda-caja > .pr-tanda { width: 100%; }
+.pr-paradas { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.pr-parada { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'nombre nombre nombre' 'hora meds ver'; gap: .25rem .7rem; align-items: center; padding: .5rem .65rem; border: 1px solid var(--linea); border-radius: 10px; background: #fff; font-size: .9rem; }
+.pr-p-hora { grid-area: hora; color: var(--texto-2); font-size: .82rem; }
+.pr-p-nombre { grid-area: nombre; }
+.pr-p-meds { grid-area: meds; }
+.pr-p-ver { grid-area: ver; }
+.pr-p-nombre { font-weight: 600; color: var(--marino); text-align: left; overflow-wrap: anywhere; }
+.pr-p-meds { color: var(--tinta); font-size: .85rem; white-space: nowrap; }
+.pr-p-ver { display: inline-flex; align-items: center; gap: .3rem; min-height: 32px; padding: .2rem .6rem; border: 1px solid var(--linea); border-radius: 999px; background: var(--canvas); color: var(--celeste-texto); font: 600 .82rem var(--sans); cursor: pointer; }
+.pr-p-ver:hover { border-color: var(--celeste); }
+.pr-p-ver:focus-visible, .pr-p-agregar:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
+.pr-ojo svg { width: 16px; height: 16px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pr-p-agregar { justify-self: start; display: inline-flex; align-items: center; gap: .45rem; min-height: 36px; padding: .25rem .75rem .25rem .3rem; border: 1px dashed var(--celeste); border-radius: 999px; background: transparent; color: var(--celeste-texto); font: 600 .85rem var(--sans); cursor: pointer; }
+.pr-p-agregar:hover { background: rgba(48, 133, 172, .08); }
+.pr-p-mas { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--marino); color: #fff; font-size: 1.05rem; line-height: 1; }
+
+/* Médicos de un centro */
+.cm-cuerpo { display: grid; gap: 1rem; }
+.cm-lista { display: grid; gap: .9rem; max-height: 46vh; overflow-y: auto; padding-right: .25rem; }
+.cm-lista h3, .cm-agregar h3 { margin: 0 0 .35rem; font: 600 .98rem var(--serif); color: var(--marino); }
+.cm-lista ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .2rem; }
+.cm-agregar { border-top: 1px solid var(--linea); padding-top: 1rem; display: grid; gap: .5rem; }
+.cm-prev { margin: 0; padding-left: 1.1rem; max-height: 30vh; overflow-y: auto; display: grid; gap: .15rem; }
+.cm-prev li.ya { color: var(--texto-2); }
