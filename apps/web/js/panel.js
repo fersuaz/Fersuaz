@@ -7445,10 +7445,15 @@ V.planRuta = async () => {
   const [{ items }, { items: feriados }] = await Promise.all([api('GET', `/api/planes-ruta?mes=${mes}`), api('GET', '/api/planes-ruta/feriados')]);
   const filtro = h('div', { class: 'form-fila' }, filtroMes(mes, 'planRuta', null, { futuro: true }));
   const conPlan = items.filter((x) => x.plan);
+  // Nombres escritos a medias en mayúsculas ("Eduard silverio cuevas diaz"): se muestran con mayúscula inicial.
+  const nombreBonito = (t) => String(t ?? '').toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/(?!^)\b(De|La|Las|Los|Del|Y)\b/g, (w) => w.toLowerCase());
+  // La zona del archivo a veces es el nombre del representante (título "NOMBRE - MES"): eso no es una zona.
+  const palabras = (t) => sinTilde(t).split(/[^a-z0-9]+/).filter(Boolean);
+  const zonaDe = (x) => { const z = palabras(x.zona); const n = new Set(palabras(x.nombre)); return z.length && !(z.length >= 2 && z.every((w) => n.has(w))) ? x.zona : null; };
   const tarjeta = (x) => h('li', { class: 'tarjeta pr-rep' },
     h('div', { class: 'pr-rep-cab' }, fotoPersona(x.foto, x.nombre),
-      h('div', {}, h('strong', {}, x.nombre), h('span', {}, x.posicion ?? 'Representante')), chipPlan(x.plan?.estado)),
-    h('p', { class: 'pr-rep-zona' }, x.zona ? `Zona ${x.zona}` : x.plan ? 'Zona sin nombre' : 'Aún sin plan de ruta'),
+      h('div', {}, h('strong', {}, nombreBonito(x.nombre)), h('span', {}, x.posicion ?? 'Representante')), chipPlan(x.plan?.estado)),
+    h('p', { class: 'pr-rep-zona' }, zonaDe(x) ? `Zona ${zonaDe(x)}` : x.plan ? `${fmtN.format(x.provincias.length)} provincia(s) en su ruta` : 'Aún sin plan de ruta'),
     x.plan ? h('p', { class: 'pr-rep-rige' }, `Rige desde ${mesLargo(x.plan.vigenteDesde)}; se repite cada mes`) : null,
     x.provincias.length ? h('ul', { class: 'pr-chips' }, x.provincias.slice(0, 6).map((p) => h('li', {}, p)), x.provincias.length > 6 ? h('li', {}, `+${x.provincias.length - 6}`) : null) : null,
     x.plan ? h('dl', { class: 'pr-rep-datos' }, h('div', {}, h('dt', {}, 'Días'), h('dd', {}, fmtN.format(x.plan.dias))), h('div', {}, h('dt', {}, 'Feriados'), h('dd', {}, fmtN.format(x.plan.feriados))),
@@ -7458,10 +7463,15 @@ V.planRuta = async () => {
       x.plan ? h('a', { class: 'btn btn-peq', href: `#planRep?rep=${x.representanteId}&mes=${mes}` }, 'Abrir plan') : null,
       esAdmin ? h('button', { class: `${x.plan ? 'btn-sec' : 'btn'} btn-peq`, type: 'button', onclick: () => importarPlan({ id: x.representanteId, nombre: x.nombre }, mes, (p) => irA('planRep', { rep: x.representanteId, mes: p.mes })) }, x.plan ? 'Importar de nuevo' : 'Importar archivo') : null));
   const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
-    h('p', { class: 'hint' }, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)} con plan en ${mesLargo(mes)}; ${fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length)} aprobado(s).${esAdmin ? ' La ruta se importa una vez y se repite cada mes; la puedes cambiar cuando quieras.' : ''}`),
-    esAdmin ? h('p', { class: 'hint pr-falta-rep' }, 'Aquí salen los representantes con cuenta activa. ¿Falta alguno? ', h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante')) : null,
-    items.length ? listaFiltrable(items, tarjeta, { clase: 'pr-reps', buscar: 'Buscar por nombre, zona o provincia…', texto: (x) => [x.nombre, x.zona, x.posicion, ...x.provincias].join(' '),
-      filtros: [['Posición', (x) => x.posicion ?? 'Sin posición'], ['Estado', (x) => (x.plan ? (x.plan.estado === 'aprobado' ? 'Aprobado' : 'Borrador') : 'Sin plan')], ['Provincia', (x) => x.provincias, true]] })
+    h('div', { class: 'pr-resumen' },
+      h('dl', { class: 'pr-resumen-datos' },
+        h('div', {}, h('dt', {}, 'Con plan'), h('dd', {}, `${fmtN.format(conPlan.length)} de ${fmtN.format(items.length)}`)),
+        h('div', {}, h('dt', {}, 'Aprobados'), h('dd', {}, fmtN.format(conPlan.filter((x) => x.plan.estado === 'aprobado').length))),
+        h('div', {}, h('dt', {}, 'Sin plan'), h('dd', {}, fmtN.format(items.length - conPlan.length)))),
+      esAdmin ? h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante') : null),
+    esAdmin ? h('p', { class: 'hint pr-resumen-nota' }, 'La ruta se importa una vez y se repite cada mes; la puedes cambiar cuando quieras. Aquí salen los representantes con cuenta activa.') : null,
+    items.length ? h('div', { class: 'pr-lista' }, listaFiltrable(items, tarjeta, { clase: 'pr-reps', buscar: 'Buscar por nombre, zona o provincia…', texto: (x) => [x.nombre, x.zona, x.posicion, ...x.provincias].join(' '),
+      filtros: [['Posición', (x) => x.posicion ?? 'Sin posición'], ['Estado', (x) => (x.plan ? (x.plan.estado === 'aprobado' ? 'Aprobado' : 'Borrador') : 'Sin plan')], ['Provincia', (x) => x.provincias, true]] }))
       : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
   const fila = (x) => ({ ...x, t: x.plan?.totales ?? {} });
   const cols = [{ t: 'Representante', v: (x) => x.nombre }, { t: 'Zona', v: (x) => x.zona ?? '' }, { t: 'Provincias', clase: 'pr-col-prov', v: (x) => x.provincias.join(', ') }, { t: 'Estado', v: (x) => chipPlan(x.plan?.estado) },
