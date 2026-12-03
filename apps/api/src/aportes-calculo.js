@@ -141,9 +141,19 @@ export function evaluarMesRango({ config, recetas = [] }) {
   return { recetas: n, recetaIds: validas.map((r) => r.id), valorPorReceta: valor, minRecetas: min, generado, logrado: generado > 0, pagable: generado, diferido: 0 };
 }
 
-/** Desde qué fecha se puede pagar un mes (mensual y rango): el día configurado del mes siguiente. */
-export function fechaPagoMes(mes, diaPago) {
-  const d = Math.max(1, Math.min(28, Number(diaPago) || 1));
+/** Los aportes mensual y por rango se pagan la 4.ª semana del mes siguiente: del día 22 al 28. */
+export const SEMANA_PAGO = { desde: 22, hasta: 28 };
+/**
+ * Desde qué fecha se puede pagar un mes (mensual y rango). Regla general: la 4.ª semana del mes siguiente
+ * (lo de noviembre se paga del 22 al 28 de diciembre). `diaPersonal` (1 a 28) es el día de un médico en particular.
+ */
+export function fechaPagoMes(mes, diaPersonal = null) {
+  const d = diaPersonal ? Math.max(1, Math.min(28, Number(diaPersonal))) : SEMANA_PAGO.desde;
+  return `${sumarMeses(mes, 1)}-${String(d).padStart(2, '0')}`;
+}
+/** Último día de la semana de pago de un mes (después de esa fecha, el pago está atrasado). */
+export function fechaPagoHasta(mes, diaPersonal = null) {
+  const d = diaPersonal ? Math.min(28, Math.max(1, Number(diaPersonal)) + 6) : SEMANA_PAGO.hasta;
   return `${sumarMeses(mes, 1)}-${String(d).padStart(2, '0')}`;
 }
 
@@ -208,7 +218,8 @@ export function validarConfig(tipo, x = {}) {
     });
   }
   if (tipo === 'anual') config.metaMeses = num(x.metaMeses, 'metaMeses', { min: 1, max: 60, entero: true, requerido: true }) ?? 12;
-  if (tipo === 'mensual' || tipo === 'rango') config.diaPago = num(x.diaPago, 'diaPago', { min: 1, max: 28, entero: true, requerido: true }) ?? 1;
+  // Día de pago fijo para todos: la 4.ª semana del mes siguiente (ya no se configura).
+  if (tipo === 'mensual' || tipo === 'rango') config.diaPago = SEMANA_PAGO.desde;
   if (tipo === 'rango') {
     // Tabla de rangos: de N a M recetas válidas en el mes = monto fijo. El último puede no tener tope ("o más").
     const filas = Array.isArray(x.tabla) ? x.tabla : [];

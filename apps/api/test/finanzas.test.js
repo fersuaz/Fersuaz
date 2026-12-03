@@ -9,7 +9,7 @@ import { hashPassword } from '../src/security.js';
 
 test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos y trazabilidad', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
-  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-10T16:00:00Z') })).listen(0);
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-23T16:00:00Z') })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
@@ -32,7 +32,7 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     assert.equal(p1.porPagar.length, 3, JSON.stringify(p1.porPagar.map((x) => x.concepto)));
     const oct = p1.porPagar.find((x) => x.clave === '2026-10');
     assert.deepEqual([oct.tipo, oct.listo, oct.monto, oct.isr, oct.neto, oct.conCuenta], ['medico', true, 5000, 500, 4500, false]);
-    assert.equal(p1.totales.listoCantidad, 3, 'octubre, noviembre (desde el 5 dic) y el reporte');
+    assert.equal(p1.totales.listoCantidad, 3, 'octubre, noviembre (4.ª semana: desde el 22 dic) y el reporte');
     assert.equal(p1.totales.listoFarmacias, 21900);
     assert.equal(p1.totales.sinCuenta, 3);
     assert.ok(p1.tareas.every((t) => t.clase === 'cuenta'), 'sin cuentas: la tarea es pedirlas');

@@ -111,3 +111,18 @@ test('médico de la base existente: al registrarse se reconoce por nombre o por 
   await data.insert('cuentasBanco', { medicoId: otro.id, banco: 'popular', tipo: 'ahorro', numero: '5555555555' });
   assert.equal(await medicos.unirPorCuenta({ id: 'u3', role: 'medico' }, otro.id), null);
 });
+
+test('pago de mensual y rango: 4.ª semana del mes siguiente (22 al 28), igual para todos', async () => {
+  const { fechaPagoMes, fechaPagoHasta, validarConfig } = await import('../src/aportes-calculo.js');
+  assert.equal(fechaPagoMes('2026-12'), '2027-01-22');
+  assert.equal(fechaPagoHasta('2026-12'), '2027-01-28');
+  assert.equal(fechaPagoMes('2026-01'), '2026-02-22');
+  assert.equal(validarConfig('rango', { diaPago: 5, tabla: [{ min: 1, max: null, monto: 100 }] }).config.diaPago, 22, 'el día de pago ya no se configura');
+});
+
+test('día de pago personalizado por médico: lo de noviembre se paga ese día de diciembre', async () => {
+  const { fechaPagoMes, fechaPagoHasta } = await import('../src/aportes-calculo.js');
+  assert.deepEqual([fechaPagoMes('2026-11'), fechaPagoHasta('2026-11')], ['2026-12-22', '2026-12-28'], 'regla general');
+  assert.deepEqual([fechaPagoMes('2026-11', 5), fechaPagoHasta('2026-11', 5)], ['2026-12-05', '2026-12-11']);
+  assert.deepEqual([fechaPagoMes('2026-11', 25), fechaPagoHasta('2026-11', 25)], ['2026-12-25', '2026-12-28'], 'la semana no pasa del 28');
+});

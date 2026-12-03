@@ -1565,11 +1565,13 @@ async function editarParticipacion(tipo, p = null, medicoId = null) {
   const err = h('div', { role: 'alert' });
   const monto = h('input', { id: 'ap-monto', inputmode: 'decimal', value: p?.montoMensual ?? '' });
   const meta = h('input', { id: 'ap-meta', inputmode: 'numeric', value: p?.metaMeses ?? '', placeholder: String(cfg.vigente?.config.metaMeses ?? 12) });
+  const diaPago = h('input', { id: 'ap-dia-pago', type: 'number', min: 1, max: 28, inputmode: 'numeric', value: p?.diaPago ?? '', placeholder: '4.ª semana (22 al 28)' });
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = p ? `Editar ${APORTE_NOMBRE[tipo].toLowerCase()}: ${p.medico}` : `Agregar médico al ${APORTE_NOMBRE[tipo].toLowerCase()}`;
   $('#dialogo-cuerpo').replaceChildren(...[
     h('div', { class: 'field' }, h('label', { for: 'ap-medico' }, 'Médico'), selMed),
     h('div', { class: 'ap-fechas' }, fecha('ap-acept', 'Aceptación', p?.fechaAceptacion, 'acepta las condiciones'), fecha('ap-inicio', 'Inicio', p?.fechaInicio, 'primer mes que participa'), fecha('ap-activ', 'Activación', p?.fechaActivacion, 'se pone sola al primer aporte')),
     tipo === 'mensual' ? h('div', { class: 'field' }, h('label', { for: 'ap-monto' }, 'Monto mensual RD$'), monto, h('p', { class: 'hint' }, 'Proyección anual = monto × 12 (informativa).')) : null,
+    tipo !== 'anual' ? h('div', { class: 'field' }, h('label', { for: 'ap-dia-pago' }, 'Día de pago de este médico', h('span', { class: 'hint' }, ' (opcional)')), diaPago, h('p', { class: 'hint' }, 'Vacío: como todos, la 4.ª semana del mes siguiente (lo de noviembre se paga del 22 al 28 de diciembre). Pon un día del 1 al 28 solo si este médico cobra en otra fecha.')) : null,
     tipo === 'anual' ? h('div', { class: 'field' }, h('label', { for: 'ap-meta' }, 'Meta de meses del ciclo', h('span', { class: 'hint' }, ' (vacío = la de la configuración)')), meta) : null,
     tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Medicamentos FERSUAZ que participan'), lineas, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => linea() }, 'Agregar medicamento')] : h('p', { class: 'hint' }, 'El aporte rango cuenta las recetas aprobadas del médico con los medicamentos elegibles de la configuración.'),
     h('p', { class: 'hint' }, 'Los meses ya cerrados no cambian: guardaron lo que usaron.'), err].flat().filter(Boolean));
@@ -1579,7 +1581,7 @@ async function editarParticipacion(tipo, p = null, medicoId = null) {
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return false;
     const body = { id: p?.id, tipo, medicoId: selMed.value, fechaAceptacion: $('#ap-acept').value || null, fechaInicio: $('#ap-inicio').value || null, fechaActivacion: $('#ap-activ').value || null,
-      ...(tipo === 'mensual' ? { montoMensual: monto.value.replace(/,/g, '') } : {}), ...(tipo === 'anual' ? { metaMeses: meta.value || null } : {}),
+      ...(tipo === 'mensual' ? { montoMensual: monto.value.replace(/,/g, '') } : {}), ...(tipo === 'anual' ? { metaMeses: meta.value || null } : { diaPago: diaPago.value || null }),
       medicamentos: [...lineas.querySelectorAll('.ap-med')].map((l) => ({ medicamentoId: l.querySelector('[data-m]').value, categoria: l.querySelector('[data-c]').value, mesesMinimos: l.querySelector('[data-mm]').value || null })).filter((x) => x.medicamentoId) };
     err.replaceChildren();
     try { await api('POST', '/api/aportes/participaciones', body); return true; }
@@ -1625,9 +1627,9 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     h('h2', {}, `${APORTE_NOMBRE[tipo]}: configuración`, cfg.vigente ? h('span', { class: 'chip ok', style: 'margin-left:.5rem' }, `Versión ${cfg.vigente.version}`) : h('span', { class: 'chip pendiente', style: 'margin-left:.5rem' }, 'Sin configurar')),
     h('div', { class: 'form-fila' }, ...[
       tipo === 'anual' ? num('metaMeses', 'Meta de meses del ciclo', c.metaMeses ?? 12, '(se paga al completarla)') : null,
-      tipo !== 'anual' ? num('diaPago', 'Día de pago del mes siguiente', c.diaPago ?? '', '(1 a 28)') : null,
       num('isrPct', 'Retención ISR %', c.isrPct ?? 15, '(15 % por defecto; 0 = no se retiene)'),
     ].filter(Boolean)),
+    tipo !== 'anual' ? h('p', { class: 'hint' }, 'Día de pago: la 4.ª semana del mes siguiente (del 22 al 28), igual para todos. Solo se paga si el aporte está activo' + (tipo === 'rango' ? ' y cumplió la meta de recetas.' : '.')) : null,
     tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
       ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Monto fijo: todo el monto. Por rangos: de 2 a 7 tramos según el % de prescripción (cajas recetadas entre las cajas requeridas al mes; sin cajas requeridas, cualquier receta cuenta 100 %). Una categoría con monto 0 cuenta como apoyo, no como logro.'
       : 'El médico recibe su monto mensual si al menos un medicamento de una categoría elegible tuvo actividad y ya cumple sus meses mínimos; si no, se difiere hasta cumplirlos.'), cats,
@@ -1649,7 +1651,7 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
         elegible: g('elegible') ? g('elegible').checked : true, unidadesRequeridas: g('unidadesRequeridas').value, pctMinimo: g('pctMinimo').value, mesesMinimos: g('mesesMinimos').value };
     });
     enviar(form, form.querySelector('button[type=submit]'), async () => {
-      await api('POST', `/api/aportes/config/${tipo}`, { metaMeses: val('metaMeses'), diaPago: val('diaPago'), tabla: [...tablaEl.querySelectorAll('.ap-rango-fila')].map((el) => ({ min: el.querySelector('[data-k=min]').value.replace(/,/g, ''), max: el.querySelector('[data-k=max]').value.replace(/,/g, ''), monto: el.querySelector('[data-k=monto]').value.replace(/,/g, '') })), isrPct: val('isrPct'), nota: val('nota'), categorias, medicamentos: elegidosRango });
+      await api('POST', `/api/aportes/config/${tipo}`, { metaMeses: val('metaMeses'), tabla: [...tablaEl.querySelectorAll('.ap-rango-fila')].map((el) => ({ min: el.querySelector('[data-k=min]').value.replace(/,/g, ''), max: el.querySelector('[data-k=max]').value.replace(/,/g, ''), monto: el.querySelector('[data-k=monto]').value.replace(/,/g, '') })), isrPct: val('isrPct'), nota: val('nota'), categorias, medicamentos: elegidosRango });
       recargar();
     });
   });
@@ -1810,7 +1812,7 @@ function seccionImportarAportes() {
     usarCfgR = h('input', { type: 'checkbox', id: 'ap-usar-cfg-r', checked: true });
     return h('section', { class: 'tarjeta' }, h('h3', { class: 'rev-sub' }, 'Tabla de rangos del portal anterior (aporte por rango)'),
       h('ul', { class: 'ap-cfg-vieja' }, v.configRango.tabla.map((r) => h('li', {}, h('strong', {}, `${fmtN.format(r.min)}${r.max == null ? ' o más' : ` a ${fmtN.format(r.max)}`} recetas`), `: ${RD(r.monto)} al mes`))),
-      h('p', { class: 'hint' }, `ISR ${fmtN.format(v.configRango.isrPct)} %. Día de pago: ${v.configRango.diaPago} del mes siguiente (el portal anterior pagaba la 4.ª semana); cámbialo en Configuración si hace falta.`),
+      h('p', { class: 'hint' }, `ISR ${fmtN.format(v.configRango.isrPct)} %. Se paga la 4.ª semana del mes siguiente (del 22 al 28), si cumplió la meta de recetas.`),
       h('label', { class: 'check' }, usarCfgR, h('span', {}, 'Guardarla como versión 1 de la configuración del aporte por rango')));
   };
   const seccionConfig = (v) => {
@@ -1902,7 +1904,7 @@ V.aportes = async () => {
       : tipo === 'mensual' ? [RD(p.montoMensual), sub(`Proyección anual ${RD(p.proyeccionAnual)}`)] : p.ultimoMes ?? 'Sin meses cerrados') },
     { t: 'Generado', num: true, v: (p) => RD(p.totales.generado) },
     { t: 'Pendiente', num: true, v: (p) => (p.totales.pendiente ? RD(p.totales.pendiente) : '') },
-    { t: 'Por pagar', num: true, v: (p) => [p.totales.porPagar ? RD(p.totales.porPagar) : '', ...p.porPagar.filter((x) => !x.listo).slice(0, 1).map((x) => sub(`desde ${fecha(x.desde)}`))] },
+    { t: 'Por pagar', num: true, v: (p) => [p.totales.porPagar ? RD(p.totales.porPagar) : '', ...p.porPagar.filter((x) => !x.listo).slice(0, 1).map((x) => sub(`4.ª semana: desde el ${fecha(x.desde)}`))] },
     { t: '', clase: 'td-acciones', v: (p) => h('span', { class: 'acciones', style: 'margin:0;justify-content:flex-end' },
       ...(puedePagarAportes() ? p.porPagar.filter((x) => x.listo).slice(0, 1).map((x) => h('button', { class: 'btn btn-peq', type: 'button', 'aria-label': `Pagar ${x.titulo} a ${p.medico}`, onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, p.porPagar.filter((y) => y.listo).length > 1 ? `Pagar ${x.titulo}` : 'Pagar')) : []),
       h('a', { class: 'btn-sec btn-peq', href: `#aporte?id=${p.id}`, 'aria-label': `Ver el aporte de ${p.medico}` }, puedeGestionAportes() ? 'Ver o editar' : 'Ver')) },
@@ -2096,7 +2098,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     kpi('Pagado', RD(p.totales.pagado), `${fmtN.format(p.pagos.length)} pago(s)`));
   // Por pagar como tarjetas
   const porPagar = p.porPagar.length ? h('div', { class: 'pm-pagos' }, p.porPagar.map((x) => h('article', { class: `pm-pago${x.listo ? ' listo' : ''}` },
-    h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.listo ? (x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %: neto ${RD(x.monto - Math.round(x.monto * x.isrPct) / 100)}` : 'Listo para pagar') : `Se puede pagar desde el ${fecha(x.desde)}`)),
+    h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.listo ? (x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %: neto ${RD(x.monto - Math.round(x.monto * x.isrPct) / 100)}` : x.atrasado ? `Atrasado: tocaba del ${fecha(x.desde)} al ${fecha(x.hasta)}` : `Listo para pagar (4.ª semana: hasta el ${fecha(x.hasta)})`) : `Se paga la 4.ª semana: del ${fecha(x.desde)} al ${fecha(x.hasta)}`)),
     !soloLectura && puedePagarAportes() && x.listo && p.estadoManual !== 'suspendido' ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : null)))
     : h('p', { class: 'hint pm-vacio' }, 'Nada por pagar todavía.');
   const nombreMed2 = (mid) => { for (const x of p.periodos) for (const m of x.resultado.meds ?? []) if (m.medicamentoId === mid && m.medicamento) return m.medicamento; return (p.medicamentos ?? []).find((m) => m.medicamentoId === mid)?.medicamento ?? 'Medicamento'; };
