@@ -1,3 +1,5 @@
+/** Tienda y pedidos retirados de la web por ahora (diciembre 2026). Cambiar a true para volver a mostrarlos. */
+export const TIENDA_ACTIVA = false;
 // Tienda en línea para farmacias: catálogo con fotos y ficha, y pedidos sin pago en línea.
 // - El catálogo es público (nombre, fotos, ficha); el precio solo lo ve una cuenta activa
 //   (la dependiente ligada a su farmacia, el equipo y la gestión).

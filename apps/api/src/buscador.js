@@ -3,6 +3,8 @@
  * funciones (y permisos) de cada pantalla, nunca leyendo las colecciones directamente. Cada resultado dice a qué
  * pantalla lleva y con qué texto se filtra allí.
  */
+import { TIENDA_ACTIVA } from './tienda.js';
+
 export const normalizar = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 const GESTION = ['administrador', 'gerencia', 'supervisor'];
@@ -45,7 +47,7 @@ function fuentesPara(me, f) {
       item: (x) => ({ titulo: unir(x.farmacia || x.establecimiento, x.referencia && `Ref. ${x.referencia}`), detalle: unir(x.medico, x.dependiente, x.fecha), ruta: 'revisar', params: { buscar: x.referencia || x.farmacia || '' } }) });
     out.push({ tipo: 'Hoteles', cargar: f.hoteles, campos: (x) => [x.nombre, x.municipio, x.provincia],
       item: (x) => ({ titulo: x.nombre, detalle: lugar(x), ruta: 'hoteles', params: { buscar: x.nombre } }) });
-    out.push({ tipo: 'Pedidos', cargar: f.pedidos, campos: (x) => [x.numero, x.codigo, x.farmacia, x.cliente, x.estado],
+    if (TIENDA_ACTIVA) out.push({ tipo: 'Pedidos', cargar: f.pedidos, campos: (x) => [x.numero, x.codigo, x.farmacia, x.cliente, x.estado],
       item: (x) => ({ titulo: unir(x.farmacia || x.cliente, x.numero || x.codigo), detalle: x.estado, ruta: 'pedidos', params: { buscar: x.numero || x.codigo || x.farmacia || '' } }) });
   } else if (r === 'finanzas') {
     out.push({ tipo: 'Reportes de farmacia', cargar: f.reportesFarmacia, campos: (x) => [x.farmacia, x.municipio, x.provincia],
@@ -65,7 +67,7 @@ function fuentesPara(me, f) {
   } else if (r === 'dependiente') {
     out.push({ tipo: 'Mis vouchers', cargar: f.vouchers, campos: (x) => [x.referencia, x.farmacia, x.medico, x.establecimiento],
       item: (x) => ({ titulo: unir(x.medico || x.farmacia, x.referencia && `Ref. ${x.referencia}`), detalle: unir(x.fecha, x.estado), ruta: 'misVouchers', params: { buscar: x.referencia || x.medico || x.farmacia || x.establecimiento || '' } }) });
-    out.push({ tipo: 'Mis pedidos', cargar: f.pedidos, campos: (x) => [x.numero, x.codigo, x.estado],
+    if (TIENDA_ACTIVA) out.push({ tipo: 'Mis pedidos', cargar: f.pedidos, campos: (x) => [x.numero, x.codigo, x.estado],
       item: (x) => ({ titulo: `Pedido ${x.numero || x.codigo || ''}`.trim(), detalle: x.estado, ruta: 'pedidos', params: { buscar: x.numero || x.codigo || '' } }) });
   }
   // El médico (y cualquier otro rol) busca solo en las pantallas de su menú, que se buscan en el navegador.
