@@ -7205,8 +7205,8 @@ function gastosPlan(plan) {
   ];
 }
 
-/** Ficha imprimible: foto, nombre, posición, zona, provincias, horario, gastos y la ruta por semana. */
-async function exportarFicha(plan) {
+/** Ficha imprimible: foto, nombre, posición, zona, provincias, horario, gastos y la ruta por semana (HTML completo). */
+async function fichaHtml(plan) {
   const e = escaparHtml; const r = plan.representante ?? {}; const t = plan.costos?.totales; const hr = plan.horario ?? HORARIO_PR;
   let foto = '';
   if (r.foto) {
@@ -7240,9 +7240,20 @@ async function exportarFicha(plan) {
   <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
   <table><thead><tr><th>Día</th><th>Mañana</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
   <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
-  imprimirDocumento(html);
+  return html;
+}
+/** Una ficha o varias en un solo documento (cada representante en su página), para imprimir o guardar en PDF. */
+async function exportarFichas(planes) {
+  const docs = await Promise.all(planes.map(fichaHtml));
+  if (!docs.length) return;
+  const estilo = docs[0].match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const cuerpo = (d) => d.match(/<body>([\s\S]*?)<\/body>/)?.[1] ?? '';
+  const titulo = planes.length === 1 ? `Ficha de ruta: ${escaparHtml(planes[0].representante?.nombre ?? '')}` : `Planes de ruta (${planes.length})`;
+  imprimirDocumento(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title><style>${estilo}
+    .ficha + .ficha { break-before: page; page-break-before: always; }</style></head><body>${docs.map((d) => `<section class="ficha">${cuerpo(d)}</section>`).join('')}</body></html>`);
   aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info');
 }
+async function exportarFicha(plan) { return exportarFichas([plan]); }
 
 /** Plan completo: encabezado del representante, plan por semana, gastos y ficha. Editable solo por el administrador. */
 function detallePlan(plan, { editable = false, div = null } = {}) {
@@ -7450,6 +7461,37 @@ V.planRuta = async () => {
   // La zona del archivo a veces es el nombre del representante (título "NOMBRE - MES"): eso no es una zona.
   const palabras = (t) => sinTilde(t).split(/[^a-z0-9]+/).filter(Boolean);
   const zonaDe = (x) => { const z = palabras(x.zona); const n = new Set(palabras(x.nombre)); return z.length && !(z.length >= 2 && z.every((w) => n.has(w))) ? x.zona : null; };
+  // Selección para imprimir o guardar en PDF (uno por uno o todos).
+  const elegidos = new Set();
+  const imprimibles = items.filter((x) => x.plan);
+  const todos = h('input', { type: 'checkbox', id: 'pr-sel-todos' });
+  const cuenta = h('span', { class: 'pr-sel-cuenta', 'aria-live': 'polite' });
+  const btnPdf = h('button', { class: 'btn btn-peq', type: 'button', disabled: true }, 'Imprimir o guardar PDF');
+  const actualizar = () => {
+    cuenta.textContent = elegidos.size ? `${fmtN.format(elegidos.size)} seleccionado(s)` : 'Ninguno seleccionado';
+    todos.checked = imprimibles.length > 0 && elegidos.size === imprimibles.length; todos.indeterminate = elegidos.size > 0 && !todos.checked;
+    btnPdf.disabled = !elegidos.size;
+    document.querySelectorAll('.pr-sel-uno').forEach((c) => { c.checked = elegidos.has(c.value); });
+  };
+  todos.addEventListener('change', () => { if (todos.checked) imprimibles.forEach((x) => elegidos.add(x.representanteId)); else elegidos.clear(); actualizar(); });
+  btnPdf.addEventListener('click', async () => {
+    const sel = imprimibles.filter((x) => elegidos.has(x.representanteId));
+    btnPdf.disabled = true; const txt = btnPdf.textContent; btnPdf.textContent = `Preparando ${fmtN.format(sel.length)}…`;
+    try {
+      const planes = [];
+      for (const x of sel) planes.push((await api('GET', `/api/planes-ruta/${x.plan.id}?mes=${mes}`)).item);
+      await exportarFichas(planes);
+    } catch (e) { aviso(e.message, 'error'); } finally { btnPdf.textContent = txt; btnPdf.disabled = !elegidos.size; }
+  });
+  const barraSel = imprimibles.length ? h('div', { class: 'pr-sel-barra' },
+    h('label', { class: 'pr-sel', for: todos.id }, todos, ` Seleccionar todos los que tienen plan (${fmtN.format(imprimibles.length)})`), cuenta, btnPdf) : null;
+  const casilla = (x) => {
+    if (!x.plan) return null;
+    const c = h('input', { type: 'checkbox', class: 'pr-sel-uno', id: `pr-sel-${x.representanteId}`, value: x.representanteId, checked: elegidos.has(x.representanteId) });
+    c.addEventListener('change', () => { if (c.checked) elegidos.add(x.representanteId); else elegidos.delete(x.representanteId); actualizar(); });
+    return h('label', { class: 'pr-sel pr-sel-tarjeta', for: c.id }, c, ' Seleccionar');
+  };
+  actualizar();
   const tarjeta = (x) => h('li', { class: 'tarjeta pr-rep' },
     h('div', { class: 'pr-rep-cab' }, fotoPersona(x.foto, x.nombre),
       h('div', {}, h('strong', {}, nombreBonito(x.nombre)), h('span', {}, x.posicion ?? 'Representante')), chipPlan(x.plan?.estado)),
@@ -7460,6 +7502,7 @@ V.planRuta = async () => {
       h('div', {}, h('dt', {}, 'Viáticos'), h('dd', {}, x.plan.totales ? RD(x.plan.totales.total) : 'Sin calcular'))) : null,
     x.plan?.avisos ? h('p', { class: 'pr-rep-aviso' }, `${x.plan.avisos} aviso(s) por revisar`) : null,
     h('div', { class: 'acciones' },
+      casilla(x),
       x.plan ? h('a', { class: 'btn btn-peq', href: `#planRep?rep=${x.representanteId}&mes=${mes}` }, 'Abrir plan') : null,
       esAdmin ? h('button', { class: `${x.plan ? 'btn-sec' : 'btn'} btn-peq`, type: 'button', onclick: () => importarPlan({ id: x.representanteId, nombre: x.nombre }, mes, (p) => irA('planRep', { rep: x.representanteId, mes: p.mes })) }, x.plan ? 'Importar de nuevo' : 'Importar archivo') : null));
   const reps = S('reps', `Representantes (${fmtN.format(items.length)})`,
@@ -7470,6 +7513,7 @@ V.planRuta = async () => {
         h('div', {}, h('dt', {}, 'Sin plan'), h('dd', {}, fmtN.format(items.length - conPlan.length)))),
       esAdmin ? h('a', { class: 'btn-sec btn-peq', href: '#representantes' }, 'Agregar representante') : null),
     esAdmin ? h('p', { class: 'hint pr-resumen-nota' }, 'La ruta se importa una vez y se repite cada mes; la puedes cambiar cuando quieras. Aquí salen los representantes con cuenta activa.') : null,
+    barraSel,
     items.length ? h('div', { class: 'pr-lista' }, listaFiltrable(items, tarjeta, { clase: 'pr-reps', buscar: 'Buscar por nombre, zona o provincia…', texto: (x) => [x.nombre, x.zona, x.posicion, ...x.provincias].join(' '),
       filtros: [['Posición', (x) => x.posicion ?? 'Sin posición'], ['Estado', (x) => (x.plan ? (x.plan.estado === 'aprobado' ? 'Aprobado' : 'Borrador') : 'Sin plan')], ['Provincia', (x) => x.provincias, true]] }))
       : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay representantes activos'), 'Regístralos en Representantes.'));
