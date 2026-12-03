@@ -856,60 +856,97 @@ async function pagarReporte(r) {
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
   }
 }
-function tarjetaRevisarReporte(r, meds = []) {
+/**
+ * Panel de revisión de un reporte de farmacia, para ir AL LADO de sus páginas en el visor (como los vouchers):
+ * medicamentos que movió (los lee del PDF si tiene texto), suma contra el monto del reporte, monto aprobado y motivo.
+ */
+function panelReporte(r, meds = [], { alDecidir = () => {} } = {}) {
   const monto = h('input', { inputmode: 'decimal', value: Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }), disabled: true, 'aria-label': `Monto aprobado de ${r.farmacia}` });
-  const motivo = h('textarea', { rows: 2, maxlength: 500, 'aria-label': 'Motivo' });
-  const lblMotivo = h('span', {}, 'Motivo o nota', h('span', { class: 'hint' }, ' (obligatorio si cambias el monto o lo rechazas)'));
-  const err = h('div', { role: 'alert' });
+  const motivo = h('textarea', { rows: 2, maxlength: 500, 'aria-label': 'Motivo o nota' });
+  const err = h('div', { role: 'alert' }); const estado = h('p', { class: 'hint rev-estado', 'aria-live': 'polite' });
   const bEditar = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Editar monto');
-  const bAprobar = h('button', { class: 'btn', type: 'button' }); const bRechazar = h('button', { class: 'btn-sec btn-peligro', type: 'button' }, 'Rechazar');
-  // Medicamentos que movió la farmacia: la farmacia sube un total; la revisión los agrega para que sumen a los rankings.
   const suma = h('strong', {}); const dif = h('span', {});
-  let total = 0; let bUsar = null;
+  let total = 0;
+  const bUsar = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Usar la suma como monto aprobado');
+  const sincronizarUsar = () => { bUsar.disabled = !total || Math.abs(total - (montoRD(monto.value) ?? 0)) < 0.01; };
   const comparar = (t) => {
     total = Math.round((t || 0) * 100) / 100; suma.textContent = RD(total);
     const d = Math.round((total - Number(r.montoDeclarado)) * 100) / 100;
     dif.className = `rf-dif ${!total ? '' : Math.abs(d) < 0.01 ? 'igual' : 'distinto'}`;
     dif.textContent = !total ? 'Agrega los medicamentos del reporte.' : Math.abs(d) < 0.01 ? '✓ Igual al monto del reporte.' : `${d > 0 ? 'Supera' : 'Es menor que'} el monto del reporte por ${RD(Math.abs(d))}.`;
-    if (bUsar) bUsar.disabled = !total || Math.abs(total - (montoRD(monto.value) ?? 0)) < 0.01;
+    sincronizarUsar();
   };
-  const pintar = () => { const m = montoRD(monto.value); bAprobar.textContent = `Aprobar ${m ? RD(m) : ''}`.trim(); bAprobar.disabled = !m; if (bUsar) bUsar.disabled = !total || Math.abs(total - (m ?? 0)) < 0.01; };
-  bUsar = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { monto.disabled = false; bEditar.textContent = 'Volver al monto de la farmacia'; monto.value = total.toLocaleString('en-US', { minimumFractionDigits: 2 }); pintar(); } }, 'Usar la suma como monto aprobado');
-  const lm = lineasMeds({ meds, conPrecio: true, items: r.items ?? [], alCambiar: (t) => comparar(t) });
+  const caja = h('div', {});
+  let lm = null;
+  const poner = (items) => { lm = lineasMeds({ meds, conPrecio: true, items, alCambiar: (t) => comparar(t) }); caja.replaceChildren(lm.el); };
+  poner(r.items ?? []);
   const itemsValidos = () => lm.valores().filter((i) => i.medicamentoId);
-  const bGuardarMeds = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
-    err.replaceChildren();
-    try { await api('POST', `/api/reportes-farmacia/${r.id}/medicamentos`, { items: itemsValidos() }); aviso('Medicamentos guardados.', 'ok'); }
-    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
-  } }, 'Guardar medicamentos');
   bEditar.addEventListener('click', () => {
     monto.disabled = !monto.disabled;
     if (monto.disabled) { monto.value = Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }); bEditar.textContent = 'Editar monto'; } else { monto.focus(); monto.select(); bEditar.textContent = 'Volver al monto de la farmacia'; }
-    pintar();
+    sincronizarUsar();
   });
-  monto.addEventListener('input', pintar);
+  bUsar.addEventListener('click', () => { monto.disabled = false; bEditar.textContent = 'Volver al monto de la farmacia'; monto.value = total.toLocaleString('en-US', { minimumFractionDigits: 2 }); sincronizarUsar(); });
+  monto.addEventListener('input', sincronizarUsar);
+  const mostrarError = (e) => { err.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); };
+  const bGuardar = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { err.replaceChildren(); try { await api('POST', `/api/reportes-farmacia/${r.id}/medicamentos`, { items: itemsValidos() }); estado.textContent = 'Medicamentos guardados.'; } catch (e) { mostrarError(e); } } }, 'Guardar medicamentos');
+  // Lectura del reporte: si es un PDF con texto, el sistema propone los medicamentos FERSUAZ que encuentra.
+  const bLeer = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Leer el reporte otra vez');
+  const leer = async () => {
+    estado.textContent = 'Leyendo el reporte…'; bLeer.disabled = true;
+    try {
+      const x = await api('GET', `/api/reportes-farmacia/${r.id}/leer`);
+      if (x.items.length) { poner(x.items); estado.textContent = `Leí ${x.items.length} medicamento(s) FERSUAZ del reporte${x.conIA ? ' con la lectura inteligente' : ''}. Revísalos con la página y confirma.`; }
+      else estado.textContent = x.conTexto ? 'El PDF tiene texto, pero no encontré medicamentos FERSUAZ. Agrégalos a mano.' : x.ia ? 'No pude leer las páginas. Agrega los medicamentos a mano.' : 'Las páginas son fotos o PDF escaneado: agrega los medicamentos a mano. (Solo los PDF con texto se leen solos.)';
+    } catch (e) { estado.textContent = e.message; } finally { bLeer.disabled = false; }
+  };
+  bLeer.addEventListener('click', leer);
+  const hayPdf = (r.paginas ?? []).some((p) => p.tipo === 'application/pdf');
+  if (!(r.items ?? []).length && hayPdf) setTimeout(leer, 0);
+  /** Aprobar o rechazar; devuelve el texto del resultado (para el visor) o null si faltó algo. */
   const decidir = async (aprobar) => {
     err.replaceChildren();
     const m = montoRD(monto.value); const cambia = aprobar && m !== Number(r.montoDeclarado);
-    if ((!aprobar || cambia) && motivo.value.trim().length < 3) { err.append(h('div', { class: 'aviso error' }, aprobar ? 'Explica por qué cambia el monto: la farmacia lo verá.' : 'Escribe el motivo del rechazo.')); motivo.focus(); return; }
-    if (!(await confirmar(aprobar ? 'Aprobar reporte' : 'Rechazar reporte', aprobar ? `${r.farmacia}, ${periodoTxt(r)}: se aprueba por ${RD(m)}${cambia ? ` (la farmacia puso ${RD(r.montoDeclarado)})` : ''} y queda pendiente de pago a la farmacia.` : `${r.farmacia}, ${periodoTxt(r)}: se rechaza. La farmacia verá el motivo.`, { okTexto: aprobar ? 'Aprobar' : 'Rechazar' }))) return;
-    try { accionPendiente = aprobar ? 'aprobar reporte' : 'rechazar reporte'; await api('POST', `/api/reportes-farmacia/${r.id}/${aprobar ? 'aprobar' : 'rechazar'}`, aprobar ? { monto: String(m), motivo: motivo.value, items: itemsValidos() } : { motivo: motivo.value }); router(); }
-    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+    if (aprobar && !m) { mostrarError({ message: 'Escribe el monto aprobado.' }); return null; }
+    if ((!aprobar || cambia) && motivo.value.trim().length < 3) { mostrarError({ message: aprobar ? 'Explica por qué cambia el monto: la farmacia lo verá.' : 'Escribe el motivo del rechazo.' }); motivo.focus(); return null; }
+    if (!(await confirmar(aprobar ? 'Aprobar reporte' : 'Rechazar reporte', aprobar ? `${r.farmacia}, ${periodoTxt(r)}: se aprueba por ${RD(m)}${cambia ? ` (la farmacia puso ${RD(r.montoDeclarado)})` : ''}${itemsValidos().length ? `, con ${itemsValidos().length} medicamento(s)` : ', sin medicamentos'}, y queda pendiente de pago a la farmacia.` : `Se rechaza el reporte de ${r.farmacia}. La farmacia verá el motivo.`, { okTexto: aprobar ? 'Aprobar' : 'Rechazar' }))) return null;
+    try {
+      accionPendiente = aprobar ? 'aprobar reporte' : 'rechazar reporte';
+      await api('POST', `/api/reportes-farmacia/${r.id}/${aprobar ? 'aprobar' : 'rechazar'}`, aprobar ? { monto: String(m), motivo: motivo.value, items: itemsValidos() } : { motivo: motivo.value });
+      alDecidir(); return aprobar ? `Aprobado por ${RD(m)}` : 'Rechazado';
+    } catch (e) { mostrarError(e); return null; } finally { accionPendiente = null; }
   };
-  bAprobar.addEventListener('click', () => decidir(true)); bRechazar.addEventListener('click', () => decidir(false));
-  pintar();
-  const dato = (t, v) => h('div', {}, h('dt', {}, t), h('dd', {}, v));
-  return h('article', { class: 'tarjeta rf-revisar' },
-    h('header', { class: 'rf-rev-cab' }, h('div', {}, h('h2', {}, r.farmacia), h('p', { class: 'hint' }, [r.municipio, r.provincia].filter(Boolean).join(', '))), verPaginas(r)),
-    h('dl', { class: 'rf-datos' }, dato('Período', periodoTxt(r)), dato('Cargado por', `${r.cargadoPorNombre}, ${fecha(r.createdAt)}`), dato('Monto que puso la farmacia', RD(r.montoDeclarado)), r.nota ? dato('Nota de la farmacia', r.nota) : null),
-    ...r.avisos.map((a) => h('div', { class: 'aviso rf-aviso', role: 'note' }, a.texto)),
-    h('section', { class: 'rf-meds' }, h('h3', {}, 'Medicamentos que movió la farmacia'),
-      h('p', { class: 'hint' }, 'El reporte trae el total. Agrega cada medicamento FERSUAZ con su cantidad: así suma a los rankings y al inventario de la farmacia cuando apruebes.'),
-      lm.el, h('div', { class: 'acciones', style: 'margin:.5rem 0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => lm.agregar() }, 'Agregar medicamento'), bGuardarMeds),
-      h('p', { class: 'rf-comparar' }, 'Suma de los medicamentos: ', suma, '. Monto del reporte: ', h('strong', {}, RD(r.montoDeclarado)), '. ', dif), h('div', { class: 'acciones', style: 'margin:0' }, bUsar)),
+  const panel = h('div', { class: 'rev-panel rf-meds' },
+    h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, `${r.farmacia}. ${periodoTxt(r)}. La farmacia puso ${RD(r.montoDeclarado)}.`),
+    ...(r.avisos ?? []).map((a) => h('div', { class: 'aviso rf-aviso', role: 'note' }, a.texto)),
+    h('h3', {}, 'Medicamentos que movió la farmacia'),
+    h('p', { class: 'hint' }, 'Compáralos con la página. Así suman a los rankings y al inventario de la farmacia cuando apruebes.'),
+    caja, h('div', { class: 'acciones', style: 'margin:.5rem 0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => lm.agregar() }, 'Agregar medicamento'), bGuardar, hayPdf ? bLeer : null), estado,
+    h('p', { class: 'rf-comparar' }, 'Suma de los medicamentos: ', suma, '. Monto del reporte: ', h('strong', {}, RD(r.montoDeclarado)), '. ', dif), h('div', { class: 'acciones', style: 'margin:0' }, bUsar),
     h('div', { class: 'rf-decidir' }, h('label', { class: 'field rf-monto' }, h('span', {}, 'Monto aprobado RD$'), monto), bEditar),
-    h('label', { class: 'field' }, lblMotivo, motivo), err,
-    h('div', { class: 'acciones' }, bAprobar, bRechazar));
+    h('label', { class: 'field' }, h('span', {}, 'Motivo o nota', h('span', { class: 'hint' }, ' (obligatorio si cambias el monto o lo rechazas)')), motivo), err);
+  comparar(total);
+  return { panel, decidir };
+}
+/** Abre las páginas del reporte con el panel de revisión al lado; aprobar o rechazar sin cerrar. */
+function revisarEnPaginas(r, meds) {
+  let cambios = false;
+  const pr = panelReporte(r, meds, { alDecidir: () => { cambios = true; } });
+  const ps = r.paginas.filter((p) => p.clave);
+  verAdjunto(ps[0].clave, ps.map((p, i) => ({ clave: p.clave, nombre: `Página ${i + 1} de ${ps.length}`, detalle: `${r.farmacia}: ${periodoTxt(r)}`, panel: { nodo: () => pr.panel, devolver: () => {} },
+    acciones: [{ texto: 'Aprobar', clase: 'ok', accion: () => pr.decidir(true) }, { texto: 'Rechazar', clase: 'no', accion: () => pr.decidir(false) }] })), { onClose: () => { if (cambios) router(); } });
+}
+function tarjetaRevisarReporte(r, meds = []) {
+  const dato = (t, v) => h('div', {}, h('dt', {}, t), h('dd', {}, v));
+  const conPaginas = r.paginas.some((p) => p.clave);
+  const pdf = r.paginas.some((p) => p.tipo === 'application/pdf');
+  return h('article', { class: 'tarjeta rf-revisar' },
+    h('header', { class: 'rf-rev-cab' }, h('div', {}, h('h2', {}, r.farmacia), h('p', { class: 'hint' }, [r.municipio, r.provincia].filter(Boolean).join(', ')))),
+    h('dl', { class: 'rf-datos' }, dato('Período', periodoTxt(r)), dato('Cargado por', `${r.cargadoPorNombre}, ${fecha(r.createdAt)}`), dato('Monto que puso la farmacia', RD(r.montoDeclarado)),
+      dato('Medicamentos', (r.items ?? []).length ? `${r.items.length} agregado(s), ${RD(r.itemsTotal ?? 0)}` : pdf ? 'Se leen del PDF al abrirlo' : 'Por agregar'), r.nota ? dato('Nota de la farmacia', r.nota) : null),
+    ...r.avisos.map((a) => h('div', { class: 'aviso rf-aviso', role: 'note' }, a.texto)),
+    conPaginas ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => revisarEnPaginas(r, meds) }, `Revisar en ${r.paginas.length === 1 ? 'la página' : `las ${r.paginas.length} páginas`}`))
+      : (() => { const pr = panelReporte(r, meds, { alDecidir: () => router() }); return [pr.panel, h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => pr.decidir(true) }, 'Aprobar'), h('button', { class: 'btn-sec btn-peligro', type: 'button', onclick: () => pr.decidir(false) }, 'Rechazar'))]; })());
 }
 V.reportesFarmacia = async () => {
   if (!puedeRevisarReportes()) return vista('Reportes de farmacia', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Esta sección es de la revisión'), 'La revisan supervisión, finanzas, gerencia y administración.'));

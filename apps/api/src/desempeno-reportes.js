@@ -31,7 +31,7 @@ export function numero(v) {
 }
 
 /** Filas de texto del PDF: une las líneas a la misma altura y los trozos de una misma celda. */
-function filasPdf(buf) {
+export function filasPdf(buf) {
   const filas = [];
   for (const ls of lineasPdf(buf)) {
     const inicio = filas.length;

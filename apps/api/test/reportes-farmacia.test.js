@@ -109,3 +109,46 @@ test('reporte de farmacia: la revisión agrega los medicamentos que movió; al a
     assert.equal(mov.medicamentosTop.find((m) => m.medicamentoId === ser.id).unidades, 5, 'ranking de medicamentos');
   } finally { server.close(); }
 });
+
+// PDF de ejemplo con texto (como el que exporta el sistema de una farmacia).
+function pdfTexto(lineas) {
+  const cuerpo = lineas.map((l, i) => `BT /F1 10 Tf 40 ${780 - i * 14} Td (${l.replace(/[()\\]/g, '')}) Tj ET`).join('\n');
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${cuerpo.length} >>\nstream\n${cuerpo}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let out = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = out.length; out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+test('lectura de medicamentos: nombre del catálogo, cantidad, precio e importe (también en el renglón siguiente)', async () => {
+  const { medicamentosEnFilas, numerosDe, juntarLineas } = await import('../src/lectura-medicamentos.js');
+  const cat = [{ id: 'a', nombre: 'Acetafer', presentacion: '750 mg x100' }, { id: 'a5', nombre: 'Acetafer', presentacion: '500 mg' }, { id: 'k', nombre: 'Ketoflax Clin', presentacion: 'C/7 Óvulos' }];
+  assert.deepEqual(numerosDe('Acetafer 750mg x100 4.00 1,190.00 RD$39'), [4, 1190, 39]);
+  const filas = [['Acetafer 750mg x100 CAPSULA'], ['4.00', '39.00', '0.00', '156.00'], ['Acetaminofen Mk 500mg x100'], ['2.00', '8.03', '0.00', '16.06'], ['KETOFLAX CLIN C/7 OVULOS   3   396.67   1,190.00']];
+  const r = medicamentosEnFilas(filas, cat);
+  assert.deepEqual(r.map((x) => [x.medicamentoId, x.cantidad, x.precio, x.importe]), [['a', 4, 39, 156], ['k', 3, 396.67, 1190]], 'Acetaminofén no es Acetafer; la presentación 750 elige la correcta');
+  assert.deepEqual(juntarLineas([...r, { ...r[0] }]).find((x) => x.medicamentoId === 'a').cantidad, 8);
+});
+
+test('reporte de farmacia en PDF con texto: el sistema propone los medicamentos', async () => {
+  const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
+  const server = createServer(createApp({ store, data, files, sessionSecret: 'x'.repeat(40), now: () => new Date('2026-11-20T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
+    const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor');
+    const acet = await data.insert('medicamentos', { nombre: 'Acetafer', presentacion: '750 mg x100', precio: 39, activo: true, estado: 'activo' });
+    const ser = await data.insert('medicamentos', { nombre: 'Serenus', presentacion: '25 mg x30', precio: 26.33, activo: true, estado: 'activo' });
+    const pdf = pdfTexto(['FARMACIA EJEMPLO, VENTAS DEL PERIODO', 'Acetafer 750mg x100 CAPSULA', '4.00 39.00 0.00 156.00', 'Enalapril 20mg x100 TABLETA', '10.00 12.60 0.00 126.00', 'Serenus 25mg x30 COMPRIMIDO', '5.00 26.33 0.00 131.65', 'Total a Pagar: 413.65']);
+    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '413.65', paginas: [{ foto: { tipo: 'application/pdf', nombre: 'reporte.pdf', base64: pdf.toString('base64') } }] }, dep.t)).body.item.id;
+    assert.equal((await call('GET', `/api/reportes-farmacia/${id}/leer`, null, dep.t)).status, 403, 'solo la revisión');
+    const l = (await call('GET', `/api/reportes-farmacia/${id}/leer`, null, sup.t)).body;
+    assert.deepEqual(l.items.map((x) => [x.medicamentoId, x.cantidad, x.precio]), [[acet.id, 4, 39], [ser.id, 5, 26.33]], 'solo los de FERSUAZ (Enalapril no está en el catálogo)');
+    assert.deepEqual([l.total, l.conTexto, l.sinLeer, l.ia], [287.65, 1, 0, false]);
+    // Con lo leído se guarda como siempre
+    const g = await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items: l.items }, sup.t);
+    assert.equal(g.body.item.itemsTotal, 287.65);
+  } finally { server.close(); }
+});

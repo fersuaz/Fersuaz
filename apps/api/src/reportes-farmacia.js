@@ -11,6 +11,8 @@ import { guardarAdjunto } from './adjuntos.js';
 import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
 import { esFechaISO, hoyRD } from './periodos.js';
 import { enmascarar, BANCOS_MEDICO, TIPOS_CUENTA } from './banco.js';
+import { filasPdf } from './desempeno-reportes.js';
+import { medicamentosEnFilas, medicamentoEnTexto, juntarLineas } from './lectura-medicamentos.js';
 
 export const MAX_PAGINAS = 10;
 export const MAX_DIAS = 93;
@@ -42,7 +44,7 @@ export function diasCruzados(a, b) {
   return ini <= fin ? dias(ini, fin) : 0;
 }
 
-export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, lineasVenta = null, now = () => new Date() }) {
+export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, lineasVenta = null, lector = null, now = () => new Date() }) {
   const hoy = () => hoyRD(now());
   const activo = (u) => u?.status === STATUS.ACTIVO;
   const revisa = (u) => activo(u) && REVISAN.includes(u.role);
@@ -150,6 +152,39 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (Object.keys(errores).length) invalido(errores, 'Revisa los medicamentos marcados.');
     return { lineas, total: r2(lineas.reduce((s, l) => s + Number(l.monto || 0), 0)) };
   }
+  /**
+   * Lee las páginas del reporte y propone los medicamentos FERSUAZ que encuentra: los PDF con texto se leen aquí;
+   * las fotos (o PDF escaneados) solo si la lectura con IA está activa. No guarda nada: la revisión confirma.
+   */
+  async function leerMedicamentos(actor, id) {
+    permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
+    const r = await data.get('reportesFarmacia', String(id));
+    if (!r) throw new HttpError(404, 'El reporte no existe.');
+    const catalogo = (await data.list('medicamentos')).filter((m) => m.activo !== false && m.estado !== 'inactivo' && m.estado !== 'rechazado');
+    const lineas = []; let conTexto = 0; let sinLeer = 0; let conIA = 0;
+    for (const p of r.paginas ?? []) {
+      const f = p.adjunto?.clave ? await files.get(p.adjunto.clave) : null;
+      if (!f) { sinLeer++; continue; }
+      let encontradas = [];
+      if (p.adjunto.tipo === 'application/pdf') {
+        try { const filas = filasPdf(f.buf); if (filas.some((x) => x.celdas.length)) { conTexto++; encontradas = medicamentosEnFilas(filas, catalogo); } } catch { /* PDF escaneado o dañado */ }
+      }
+      if (!encontradas.length && lector?.activo) {
+        try {
+          const leido = await lector.leerVentas({ tipo: p.adjunto.tipo, base64: f.buf.toString('base64'), medicamentos: catalogo.map((m) => (m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre)) });
+          for (const x of leido.filas ?? []) {
+            const m = medicamentoEnTexto(x.medicamento, catalogo); const cant = Math.round(Number(x.unidades));
+            if (m && cant > 0) encontradas.push({ medicamentoId: m.id, medicamento: m.nombre, texto: String(x.medicamento).slice(0, 160), cantidad: cant, precio: Number(x.precioUnitario) > 0 ? r2(x.precioUnitario) : null, importe: Number(x.precioUnitario) > 0 ? r2(x.precioUnitario * cant) : null });
+          }
+          if (encontradas.length) conIA++;
+        } catch { /* la IA no pudo leerla */ }
+      }
+      if (!encontradas.length) sinLeer++;
+      lineas.push(...encontradas);
+    }
+    const items = juntarLineas(lineas).map((l) => ({ ...l, forma: 'caja' }));
+    return { items, total: r2(items.reduce((s2, l) => s2 + (l.importe ?? (l.precio ?? 0) * l.cantidad), 0)), paginas: (r.paginas ?? []).length, conTexto, conIA, sinLeer, ia: Boolean(lector?.activo) };
+  }
   async function guardarMedicamentos(actor, id, items) {
     permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
     const r = await data.get('reportesFarmacia', String(id));
@@ -215,5 +250,5 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     return out;
   }
 
-  return { crear, listar, decidir, guardarMedicamentos, paraPagar, pagar };
+  return { crear, listar, decidir, guardarMedicamentos, leerMedicamentos, paraPagar, pagar };
 }
