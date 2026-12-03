@@ -202,7 +202,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     for (const x of previos) for (const m of x.resultado.meds ?? []) if (m.elegible) meses[m.medicamentoId] = (meses[m.medicamentoId] ?? 0) + 1;
     // Diferido sin liberar: lo diferido desde el último mes que pagó.
     let diferidoPrevio = 0;
-    for (const x of previos) { if (x.pagable > 0) diferidoPrevio = 0; diferidoPrevio += Number(x.diferido) || 0; }
+    // Lo diferido antes del corte quedó saldado: no se libera después.
+    for (const x of previos.filter((y) => !(p.corteMes && y.mes < p.corteMes))) { if (x.pagable > 0) diferidoPrevio = 0; diferidoPrevio += Number(x.diferido) || 0; }
     const r = evaluarMesMensual({ config: cfg.config, montoMensual: p.montoMensual, medicamentos: p.medicamentos, actividad, meses, ajustes, diferidoPrevio });
     return { entrada: { actividad, recetaIds: recetas.map((x) => x.id), medicamentos: p.medicamentos, montoMensual: p.montoMensual, ajustes }, resultado: r, generado: r.generado, pagable: r.pagable, diferido: r.diferido, logrado: r.logrado, ciclo: null };
   }
@@ -302,7 +303,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       return out;
     }
     const porId = new Map(cfgs.map((c) => [c.id, c]));
-    for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes))) {
+    // Corte ("empezar desde cero"): lo de antes del mes de corte quedó saldado y no se paga.
+    for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes) && !(p.corteMes && y.mes < p.corteMes))) {
       const cfg = porId.get(x.configId) ?? cfgs[0];
       const desde = fechaPagoMes(x.mes, cfg?.config.diaPago);
       out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, listo: hoy() >= desde, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
@@ -320,7 +322,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const pagado = r2(pagos.reduce((s, x) => s + x.monto, 0));
     const pendiente = p.tipo === 'anual'
       ? r2(Object.values(ciclos.at(-1)?.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0) + (ciclos.at(-1)?.completo ? 0 : ciclos.at(-1)?.generado ?? 0))
-      : r2(periodos.reduce((d, x) => (x.pagable > 0 ? 0 : d) + (Number(x.diferido) || 0), 0));
+      : r2(periodos.filter((x) => !(p.corteMes && x.mes < p.corteMes)).reduce((d, x) => (x.pagable > 0 ? 0 : d) + (Number(x.diferido) || 0), 0));
     const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
     const m = medicos.get(p.medicoId);
     const cicloActual = ciclos?.at(-1) ?? null;
@@ -356,7 +358,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const sug = ultimo ? sugerencias({ tipo: p.tipo, periodo: ultimo, ciclo: ciclos?.find((c) => c.ciclo === ultimo.ciclo) ?? null, config: cfgUlt?.config ?? {}, nombres: await nombresMeds(p, periodos) }) : [];
     // Las demás modalidades del mismo médico, para cambiar de pestaña en su perfil.
     const otras = (await data.list('aporteParticipaciones', { medicoId: p.medicoId })).map((x) => ({ id: x.id, tipo: x.tipo })).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo));
-    return { ...r, medicoCentro: medico.centro ?? null, medicoProvincia: medico.provincia ?? null, medicoMunicipio: medico.municipio ?? null, periodos: periodos.map((x) => ({ ...x, configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug, otras };
+    return { ...r, medicoCentro: medico.centro ?? null, medicoProvincia: medico.provincia ?? null, medicoMunicipio: medico.municipio ?? null, corte: p.corteMes ? { mes: p.corteMes, motivo: p.corteMotivo ?? null, fecha: p.corteAt ? String(p.corteAt).slice(0, 10) : null } : null, periodos: periodos.map((x) => ({ ...x, saldadoCorte: !!(p.corteMes && p.tipo !== 'anual' && x.mes < p.corteMes), configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug, otras };
   }
   /**
    * Paga lo que está listo. Recalcula en el servidor qué se puede pagar; el índice único impide pagar dos veces
@@ -572,5 +574,35 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     } finally { importando = false; }
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje };
+  /**
+   * Corte "empezar desde cero" para los aportes mensuales y por rango: lo de antes de `mes` queda saldado.
+   * Con aplicar=false solo muestra cuántos médicos y cuánto deja de figurar como pendiente. No borra nada.
+   */
+  async function corte(actor, { mes, motivo, aplicar = false, tipos = ['mensual', 'rango'] } = {}) {
+    permitir(activo(actor) && ['administrador', 'gerencia'].includes(actor.role), 'Solo la administración o la gerencia hacen el corte de aportes.');
+    if (!MES.test(String(mes ?? ''))) invalido({ mes: 'Elige el mes desde el que se empieza de cero.' });
+    const ts = (Array.isArray(tipos) ? tipos : []).filter((t) => t === 'mensual' || t === 'rango');
+    if (!ts.length) invalido({ tipos: 'Elige mensual, por rango o ambos.' });
+    const cfgs = await cfgsTodas(); const medicos = new Map((await data.list('medicos')).map((m) => [m.id, m]));
+    const parts = (await data.list('aporteParticipaciones')).filter((p) => ts.includes(p.tipo));
+    const filas = [];
+    for (const p of parts) {
+      const antes = await resumen(p, cfgs, medicos);
+      const despues = await resumen({ ...p, corteMes: mes }, cfgs, medicos);
+      const quita = r2(antes.totales.porPagar + antes.totales.pendiente - despues.totales.porPagar - despues.totales.pendiente);
+      filas.push({ participacionId: p.id, medico: antes.medico, tipo: p.tipo, antes: r2(antes.totales.porPagar + antes.totales.pendiente), despues: r2(despues.totales.porPagar + despues.totales.pendiente), quita, corteActual: p.corteMes ?? null });
+    }
+    const resumenCorte = { mes, tipos: ts, medicos: filas.length, conSaldo: filas.filter((f) => f.quita > 0).length, totalQuita: r2(filas.reduce((s2, f) => s2 + f.quita, 0)), filas: filas.sort((a2, b2) => b2.quita - a2.quita) };
+    if (!aplicar) return resumenCorte;
+    const m = String(motivo ?? '').trim();
+    if (m.length < 5) invalido({ motivo: 'Escribe el motivo del corte (queda en el historial).' });
+    const at = new Date().toISOString();
+    for (const p of parts) {
+      await data.update('aporteParticipaciones', p.id, { corteMes: mes, corteMotivo: m.slice(0, 300), cortePor: actor.id, corteAt: at });
+      await audit({ actorId: actor.id, action: 'aporte_corte', entity: 'aporte_participacion', entityId: p.id, before: { corteMes: p.corteMes ?? null }, after: { corteMes: mes, motivo: m.slice(0, 300) } });
+    }
+    return { ...resumenCorte, aplicado: true };
+  }
+
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte };
 }
