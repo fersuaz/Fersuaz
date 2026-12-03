@@ -3014,6 +3014,44 @@ V.desMetas = async () => {
   return vista('Configuración de metas', 'Meta general del mes y la de cada territorio. Cada cambio queda en el historial con su motivo.', form);
 };
 
+/** Calendario del mes: recetas por día contra la meta diaria (lunes a viernes, sin feriados). */
+async function calendarioRecetasVista(mes, filas, cols) {
+  const c = await api('GET', `/api/recetas/calendario?mes=${mes}`);
+  const DOW = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+  const detalle = h('div', { class: 'rc-detalle', 'aria-live': 'polite' });
+  const estadoTxt = { cumplido: 'Meta del día cumplida', parcial: 'Por debajo de la meta del día', sin: 'Sin recetas aprobadas' };
+  const verDia = (d, boton) => {
+    grid.querySelectorAll('.rc-dia[aria-pressed="true"]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    boton?.setAttribute('aria-pressed', 'true');
+    const xs = filas.filter((r) => String(r.fecha).slice(0, 10) === d.fecha);
+    detalle.replaceChildren(h('h2', {}, `Recetas del ${fecha(d.fecha)}`), xs.length ? tabla(cols, xs, ['', ''], { porPagina: 10 }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Ningún registro este día'), d.laborable ? 'Las recetas que cargues este día aparecerán aquí.' : d.feriado ? `Feriado: ${d.feriado}.` : 'Fin de semana.'));
+  };
+  const vacios = (c.dias[0].dow + 6) % 7; // lunes primero
+  const grid = h('div', { class: 'rc-cal', role: 'grid', 'aria-label': `Calendario de recetas de ${nombreMesRep(mes)}` },
+    h('div', { class: 'rc-fila rc-cab', role: 'row' }, DOW.map((x) => h('span', { role: 'columnheader' }, x))),
+    h('div', { class: 'rc-fila', role: 'row' }, ...Array.from({ length: vacios }, () => h('span', { class: 'rc-vacio', 'aria-hidden': 'true' })),
+      ...c.dias.map((d) => {
+        const n = Number(d.fecha.slice(8));
+        const etiqueta = `${fecha(d.fecha)}: ${d.aprobadas} aprobada(s)${d.pendientes ? `, ${d.pendientes} pendiente(s)` : ''}${d.feriado ? `. Feriado: ${d.feriado}` : !d.laborable ? '. Fin de semana' : ''}${d.estadoMeta ? `. ${estadoTxt[d.estadoMeta]}` : ''}`;
+        const b = h('button', { type: 'button', role: 'gridcell', class: `rc-dia${d.laborable ? '' : ' libre'}${d.hoy ? ' hoy' : ''}${d.estadoMeta ? ` ${d.estadoMeta}` : ''}${d.futuro ? ' futuro' : ''}`, 'aria-pressed': 'false', 'aria-label': etiqueta, title: etiqueta },
+          h('span', { class: 'rc-num' }, String(n)),
+          d.aprobadas || d.pendientes ? h('span', { class: 'rc-cuenta' }, h('strong', {}, String(d.aprobadas)), c.metaDiaria && d.laborable ? h('small', {}, ` / ${c.metaDiaria}`) : null) : c.metaDiaria && d.laborable && !d.futuro ? h('span', { class: 'rc-cuenta' }, h('strong', {}, '0'), h('small', {}, ` / ${c.metaDiaria}`)) : null,
+          d.pendientes ? h('span', { class: 'rc-pend' }, `${d.pendientes} pend.`) : null,
+          d.feriado ? h('span', { class: 'rc-fer' }, d.feriado) : null);
+        b.addEventListener('click', () => verDia(d, b));
+        return b;
+      })));
+  const sinMeta = !c.metaDiaria;
+  const kpis = h('dl', { class: 'rejilla kpis' },
+    kpi('Aprobadas del mes', fmtN.format(c.aprobadas), c.pendientes ? `${fmtN.format(c.pendientes)} pendiente(s) de revisión` : 'Ninguna pendiente', { destacada: true }),
+    kpi('Meta del mes', c.meta != null ? fmtN.format(c.meta) : 'Sin meta', c.meta != null ? `${c.diasLaborables} días de trabajo` : 'La gerencia la fija en Metas'),
+    kpi('Meta diaria', c.metaDiaria != null ? fmtN.format(c.metaDiaria) : 'Sin meta', 'Lunes a viernes, sin feriados'),
+    kpi('Esperado a hoy', c.esperado != null ? fmtN.format(c.esperado) : 'Sin meta', c.diferencia == null ? `${fmtN.format(c.diasTranscurridos)} días de trabajo transcurridos` : c.diferencia >= 0 ? `▲ ${fmtN.format(c.diferencia)} por encima` : `▼ ${fmtN.format(-c.diferencia)} por debajo`),
+    kpi('Te faltan', c.faltan != null ? fmtN.format(c.faltan) : 'Sin meta', c.porDiaRestante != null && c.faltan ? `${fmtN.format(c.porDiaRestante)} por día en los días que quedan` : c.faltan === 0 ? 'Meta del mes cumplida' : `Promedio: ${c.promedioDiario} por día`));
+  const leyenda = h('ul', { class: 'rc-leyenda', 'aria-label': 'Qué significa cada color' }, ...(sinMeta ? [] : [h('li', {}, h('span', { class: 'rc-m cumplido' }), 'Meta del día cumplida'), h('li', {}, h('span', { class: 'rc-m parcial' }), 'Por debajo'), h('li', {}, h('span', { class: 'rc-m sin' }), 'Sin aprobadas')]), h('li', {}, h('span', { class: 'rc-m libre' }), 'Fin de semana o feriado'));
+  return [kpis, sinMeta ? h('p', { class: 'hint' }, 'Todavía no tienes meta de recetas este mes: el calendario cuenta tus recetas igual. Cuando la gerencia la active, verás tu meta de cada día.') : h('p', { class: 'hint' }, 'Cada día muestra tus recetas aprobadas sobre la meta del día. Las pendientes aún no cuentan. Toca un día para ver sus recetas.'),
+    h('section', { class: 'tarjeta rc-tarjeta' }, grid, leyenda), detalle];
+}
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
   const { items } = await api('GET', `/api/recetas?mes=${mes}`);
@@ -3042,8 +3080,12 @@ V.misRecetas = async () => {
     { t: 'Foto', v: (r) => r.adjunto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => ({ clave: x.adjunto.clave, nombre: `Receta del ${fecha(x.fecha)}`, detalle: `${x.medico} · ${meds(x)} · ${ESTADO_RECETA[x.estado] ?? x.estado}` }))) }, 'Ver foto') : 'Sin foto' },
   ];
   const resumen = (vs) => Object.entries(ESTADO_RECETA).map(([k, l]) => `${fmtN.format(vs.filter((r) => r.estado === k).length)} ${l.toLowerCase()}(s)`).join(' · ');
-  return vista(propio ? 'Mis recetas' : 'Recetas', propio ? 'Cada receta pasa por revisión. Solo las aprobadas cuentan en metas y reportes.' : null, filtroMes(mes, 'misRecetas'),
-    listaFiltrada(`recetas-${mes}`, filas, campos, (vs, activos) => { vistos = vs; return tabla(cols, vs, activos ? ['Ninguna receta con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay recetas en este mes', 'Las recetas que se carguen aparecerán aquí.'], { porPagina: 25 }); }, resumen));
+  const lista = () => listaFiltrada(`recetas-${mes}`, filas, campos, (vs, activos) => { vistos = vs; return tabla(cols, vs, activos ? ['Ninguna receta con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay recetas en este mes', 'Las recetas que se carguen aparecerán aquí.'], { porPagina: 25 }); }, resumen);
+  // Quien carga sus propias recetas elige: la lista o el calendario del mes con su meta diaria.
+  const modo = propio && param('ver') === 'calendario' ? 'calendario' : 'lista';
+  const seg = propio ? segmentos('Cómo ver mis recetas', [['lista', 'Lista'], ['calendario', 'Calendario']], modo, (id) => irA('misRecetas', { mes, ...(id === 'calendario' ? { ver: 'calendario' } : {}) })) : null;
+  const cuerpo = modo === 'calendario' ? await calendarioRecetasVista(mes, filas, cols) : lista();
+  return vista(propio ? 'Mis recetas' : 'Recetas', propio ? 'Cada receta pasa por revisión. Solo las aprobadas cuentan en metas y reportes.' : null, filtroMes(mes, 'misRecetas', modo === 'calendario' ? () => 'ver=calendario' : undefined), seg ? h('div', { class: 'rc-seg' }, seg) : null, ...[cuerpo].flat());
 };
 
 /** Recetas por revisar: las de promotoras y médicos. Aprobar o rechazar, una por una, desde la foto o todas. */
