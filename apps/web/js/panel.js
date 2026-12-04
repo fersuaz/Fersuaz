@@ -1037,7 +1037,8 @@ V.voucher = async () => {
     arriba: selDep ? h('div', { class: 'form-fila' }, selDep) : null,
     despues: yo.role === 'dependiente' ? ({ ok }) => avisoComisionCuenta(ok) : null,
     antes: async (n) => { if (selDep && !selDep.querySelector('select').value) { aviso('Elige la dependiente de la farmacia.', 'error'); selDep.querySelector('select').focus(); return false; } return true; },
-    enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, medicoId: await extras.medico.valor(), establecimientoId: extras.establecimientoId }),
+    enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, // La dependiente no elige médico ni lugar: su farmacia va por defecto en el servidor.
+      ...(extras?.medico ? { medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined } : {}) }),
   });
   return vista('Cargar vouchers', `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, segCarga, cm.el);
 };
