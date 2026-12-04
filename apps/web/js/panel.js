@@ -6800,47 +6800,133 @@ async function mapaProvincias(r) {
   return h('section', { class: 'tg tg-3 mapa-tg', 'aria-labelledby': 'mapa-t' }, h('header', {}, h('h2', { id: 'mapa-t' }, '¿Dónde se mueve?'), h('p', {}, `Más oscuro, más movimiento en ${nombreMesLargo(r.mes)}. Toca una provincia para ver su detalle.`)), seg, caja, tabla);
 }
 
+/** Anillo de avance (0 a 100 %) con el porcentaje al centro y el estado en palabras debajo (no solo color). */
+function anillo({ titulo, porcentaje, texto, enlace }) {
+  const p = porcentaje == null ? null : Math.max(0, Math.round(porcentaje));
+  const e = estadoDe(p); const [et, simb] = ESTADO_AVANCE[e];
+  const R = 34; const C = 2 * Math.PI * R; const lleno = p == null ? 0 : Math.min(100, p);
+  const svg = `<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="${R}" class="an-pista"/>${lleno > 0 ? `<circle cx="42" cy="42" r="${R}" class="an-fill ${e}" stroke-dasharray="${(lleno / 100) * C} ${C}" transform="rotate(-90 42 42)"/>` : ''}</svg>`;
+  const graf = h('span', { class: 'an-graf' }); graf.innerHTML = svg;
+  graf.append(h('span', { class: 'an-num' }, p == null ? '–' : `${fmtN.format(p)} %`));
+  const cuerpo = [graf, h('span', { class: 'an-tit' }, titulo), h('span', { class: `av-estado ${e}` }, h('span', { 'aria-hidden': 'true', class: 'av-simb' }, simb), et), texto ? h('span', { class: 'an-texto' }, texto) : null];
+  const attrs = { class: 'anillo', role: 'group', 'aria-label': `${titulo}: ${p == null ? 'sin meta' : `${p} %`}, ${et}` };
+  return h('li', {}, enlace ? h('a', { ...attrs, href: enlace }, cuerpo) : h('div', attrs, cuerpo));
+}
+/** Dona de partes de un total, con leyenda que dice cantidad y porcentaje (el color no carga solo el dato). */
+const TONOS = ['#003463', '#3085AC', '#246C8E', '#7FB0CC', '#0F2A44', '#A9C7DE', '#52677A', '#C7D6E3'];
+function dona(items, { fmt = fmtN.format, centro = 'en total' } = {}) {
+  const xs = items.filter((x) => x.valor > 0);
+  if (!xs.length) return h('p', { class: 'tg-vacio' }, 'Sin datos todavía.');
+  const total = xs.reduce((n, x) => n + x.valor, 0);
+  const lista = xs.length > TONOS.length ? [...xs.slice(0, TONOS.length - 1), { nombre: 'Otros', valor: xs.slice(TONOS.length - 1).reduce((n, x) => n + x.valor, 0) }] : xs;
+  const R = 40; const C = 2 * Math.PI * R; let acum = 0;
+  const arcos = lista.map((x, i) => { const largo = (x.valor / total) * C; const gap = lista.length > 1 ? Math.min(2, largo / 3) : 0;
+    const a = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${TONOS[i]}" stroke-width="18" stroke-dasharray="${Math.max(0, largo - gap)} ${C}" stroke-dashoffset="${-acum}" transform="rotate(-90 60 60)"/>`; acum += largo; return a; }).join('');
+  const graf = h('div', { class: 'dona-graf', role: 'img', 'aria-label': lista.map((x) => `${x.nombre}: ${fmt(x.valor)}`).join('; ') });
+  graf.innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true">${arcos}</svg>`;
+  graf.append(h('span', { class: 'dona-centro' }, h('strong', {}, fmt(total)), h('span', {}, centro)));
+  return h('div', { class: 'dona' }, h('div', { class: 'dona-in' }, graf,
+    h('ul', { class: 'dona-ley' }, lista.map((x, i) => h('li', {}, h('span', { class: 'sw', style: `background:${TONOS[i]}` }), h('span', { class: 'dona-n' }, x.nombre), h('strong', {}, fmt(x.valor)), h('span', { class: 'dona-p' }, `${fmtN.format(Math.round((x.valor / total) * 100))} %`))))));
+}
+/** Tarjeta de cifra estilo tablero: título, número grande, comparación corta y enlace. */
+function cartaBI({ titulo, valor, nota, cambio, mesAnt, enlace, destacada, ico }) {
+  const cuerpo = [h('span', { class: 'bi-cab' }, ico ? iconoPulso(ico) : null, h('span', { class: 'bi-tit' }, titulo)), h('strong', { class: 'bi-num' }, valor),
+    cambio !== undefined ? comparacion(cambio, mesAnt) : null, nota ? h('span', { class: 'bi-nota' }, nota) : null];
+  return h('li', {}, enlace ? h('a', { class: `bi-carta${destacada ? ' destacada' : ''}`, href: enlace }, cuerpo) : h('div', { class: `bi-carta${destacada ? ' destacada' : ''}` }, cuerpo));
+}
+
+const VISTAS_GESTION = [['resumen', 'Resumen'], ['ventas', 'Ventas y recetas'], ['equipo', 'Equipo'], ['lugares', 'Lugares']];
 async function inicioGestion(r) {
-  const k = r.catalogo; const e = r.equipo; const v = r.viaticos;
+  const k = r.catalogo; const e = r.equipo; const v = r.viaticos; const c = r.comercial; const m = r.metas;
+  const vistaAct = VISTAS_GESTION.some(([id]) => id === param('vista')) ? param('vista') : 'resumen';
+  const kq = `#kpis?desde=${r.mes}&hasta=${r.mes}`;
   const alertas = [
-    e.solicitudes ? h('a', { href: '#solicitudes?sec=pendientes' }, `${fmtN.format(e.solicitudes)} solicitud(es) de cuenta por decidir`) : null,
-    e.sinZona ? h('a', { href: '#representantes' }, `${fmtN.format(e.sinZona)} representante(s) sin zona asignada`) : null,
-    e.dependientesSinFarmacia ? h('a', { href: '#solicitudes?sec=dependientes' }, `${fmtN.format(e.dependientesSinFarmacia)} dependiente(s) sin farmacia ligada`) : null,
-    r.vouchersPendientes ? h('a', { href: '#revisar' }, `${fmtN.format(r.vouchersPendientes)} voucher(s) por revisar`) : null,
-    k.sinUbicacion ? h('a', { href: '#establecimientos?sec=auto' }, `${fmtN.format(k.sinUbicacion)} lugar(es) sin ubicación en el mapa`) : null,
+    e.solicitudes ? ['#solicitudes?sec=pendientes', e.solicitudes, 'solicitud(es) de cuenta'] : null,
+    r.vouchersPendientes ? ['#revisar', r.vouchersPendientes, 'voucher(s) por revisar'] : null,
+    e.sinZona ? ['#representantes', e.sinZona, 'representante(s) sin zona'] : null,
+    e.dependientesSinFarmacia ? ['#solicitudes?sec=dependientes', e.dependientesSinFarmacia, 'dependiente(s) sin farmacia'] : null,
+    k.sinUbicacion ? ['#establecimientos?sec=auto', k.sinUbicacion, 'lugar(es) sin ubicación'] : null,
   ].filter(Boolean);
-  const viajes = v ? v.porRepresentante.filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor) : [];
+  const atender = alertas.length ? h('section', { class: 'bi-atender', 'aria-label': 'Para atender' }, h('strong', {}, 'Para atender'),
+    h('ul', {}, alertas.map(([href, n, t]) => h('li', {}, h('a', { href }, h('span', { class: 'bi-atender-n' }, fmtN.format(n)), ` ${t}`))))) : null;
+  const lugares = r.cobertura.reduce((s, x) => s + x.lugares, 0); const prog = r.cobertura.reduce((s, x) => s + x.programados, 0);
+  const repsTot = e.porPosicion.reduce((s, x) => s + x.valor, 0); const ubic = k.farmacias + k.centros;
+  const pctDe = (a, b) => (b ? (a / b) * 100 : null);
+  const anillos = () => tg('¿Vamos bien?', '80 % o más: vamos bien. De 50 a 79 %: atención. Menos de 50 %: hay que empujar.', h('ul', { class: 'anillos' },
+    anillo({ titulo: 'Ventas contra la meta', porcentaje: m?.ventasEquipos ? pctDe(m.ventasEquipos.total, m.ventasEquipos.meta) : null, texto: m?.ventasEquipos ? `${RD(m.ventasEquipos.total)} de ${RD(m.ventasEquipos.meta)}` : 'Pon la meta en Metas', enlace: '#metas' }),
+    anillo({ titulo: 'Metas de los representantes', porcentaje: m?.promedio ?? null, texto: 'Promedio del equipo', enlace: `#metas?mes=${r.mes}` }),
+    anillo({ titulo: 'Lugares con visita', porcentaje: pctDe(prog, lugares), texto: `${fmtN.format(prog)} de ${fmtN.format(lugares)}`, enlace: `#cronogramas?mes=${r.mes}` }),
+    anillo({ titulo: 'Lugares en el mapa', porcentaje: pctDe(ubic - k.sinUbicacion, ubic), texto: `${fmtN.format(ubic - k.sinUbicacion)} de ${fmtN.format(ubic)}`, enlace: '#establecimientos?sec=auto' })), null, { ancho: 2 });
+  const medsTop = c ? tg('Medicamentos que más se mueven', 'Cajas recetadas y vendidas este mes', barrasDobles(c.medicamentos.slice(0, 8), [['recetadas', 'Recetadas'], ['vendidas', 'Vendidas']], { enlace: () => kq }),
+    c.medicamentos.map((x) => [x.nombre, fmtN.format(x.recetadas), fmtN.format(x.vendidas)]), { ancho: 2, cols: ['Medicamento', 'Recetadas', 'Vendidas'] }) : null;
+  const porRep = m?.representantes?.length ? h('section', { class: 'tg tg-2 avance', 'aria-labelledby': 'rep-t' }, h('header', {}, h('h2', { id: 'rep-t' }, 'Cómo va cada representante'), h('p', {}, 'Promedio de sus metas del mes')),
+    h('ul', { class: 'av-lista' }, m.representantes.map((x) => filaAvance({ titulo: `${x.nombre}${x.posicion ? `, ${x.posicion}` : ''}`, porcentaje: x.promedio, texto: x.promedio == null ? 'Sin meta definida' : 'De sus metas', enlace: `#metas?rep=${x.id}&mes=${r.mes}` })))) : null;
+  const tarjetas = (xs) => h('ul', { class: 'bi-cartas' }, xs.filter(Boolean));
+  const provinciasBar = (campo, fmt) => (c?.provincias ?? []).map((x) => ({ nombre: x.nombre, valor: x[campo] ?? 0 })).filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor).slice(0, 10);
+  const vistas = {
+    resumen: async () => [
+      tarjetas([
+        c ? cartaBI({ ico: 'receta', titulo: 'Recetas aprobadas', valor: fmtN.format(c.recetas), cambio: c.cambios.recetas, mesAnt: r.mesAnterior, enlace: `${kq}&fuente=recetas`, destacada: true }) : null,
+        c ? cartaBI({ ico: 'venta', titulo: 'Vendido en farmacias', valor: RD(c.ventas), cambio: c.cambios.ventas, mesAnt: r.mesAnterior, enlace: `${kq}&fuente=vouchers` }) : null,
+        c ? cartaBI({ ico: 'medico', titulo: 'Médicos que recetaron', valor: fmtN.format(c.medicos), cambio: c.cambios.medicos, mesAnt: r.mesAnterior, enlace: kq }) : null,
+        cartaBI({ ico: 'caja', titulo: 'Representantes activos', valor: fmtN.format(repsTot), nota: e.sinZona ? `${fmtN.format(e.sinZona)} sin zona` : 'Todos con zona', enlace: '#representantes' }),
+      ]),
+      atender,
+      h('div', { class: 'tablero' }, anillos(), medsTop ?? tg('Medicamentos que más se mueven', null, h('p', { class: 'tg-vacio' }, 'Sin datos de este mes.'), null, { ancho: 2 }), await mapaProvincias(r)),
+    ],
+    ventas: async () => [
+      tarjetas([
+        c ? cartaBI({ ico: 'receta', titulo: 'Recetas aprobadas', valor: fmtN.format(c.recetas), cambio: c.cambios.recetas, mesAnt: r.mesAnterior, enlace: `${kq}&fuente=recetas`, destacada: true }) : null,
+        c ? cartaBI({ ico: 'caja', titulo: 'Cajas recetadas', valor: fmtN.format(c.cajasRecetadas), cambio: c.cambios.cajasRecetadas, mesAnt: r.mesAnterior, nota: `${RD(c.volumenRecetado)} en volumen`, enlace: `${kq}&fuente=recetas` }) : null,
+        c ? cartaBI({ ico: 'venta', titulo: 'Vendido en farmacias', valor: RD(c.ventas), cambio: c.cambios.ventas, mesAnt: r.mesAnterior, nota: `${fmtN.format(c.cajasVendidas)} cajas`, enlace: `${kq}&fuente=vouchers` }) : null,
+        c ? cartaBI({ ico: 'medico', titulo: 'Médicos que recetaron', valor: fmtN.format(c.medicos), cambio: c.cambios.medicos, mesAnt: r.mesAnterior, enlace: kq }) : null,
+      ]),
+      c ? null : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Aún no hay ventas ni recetas este mes'), 'Aparecen cuando se aprueben vouchers y recetas.'),
+      c ? h('div', { class: 'tablero' },
+        medsTop,
+        tg('Ventas por provincia', 'Las 10 que más venden', barras(provinciasBar('ventas'), { fmt: RD, enlace: (x) => `${kq}&provincia=${encodeURIComponent(x.nombre)}`, vacio: 'Sin ventas este mes.' }), null, { ancho: 1 }),
+        tg('Cajas recetadas por provincia', 'Las 10 con más recetas', barras(provinciasBar('cajasRecetadas'), { enlace: (x) => `${kq}&provincia=${encodeURIComponent(x.nombre)}`, vacio: 'Sin recetas este mes.' }), null, { ancho: 1 }),
+        await mapaProvincias(r)) : null,
+    ],
+    equipo: async () => {
+      const viajes = v ? v.porRepresentante.filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor) : [];
+      return [
+        tarjetas([
+          cartaBI({ ico: 'medico', titulo: 'Cuentas activas', valor: fmtN.format(e.activos), nota: `${fmtN.format(repsTot)} representantes`, enlace: '#usuarios', destacada: true }),
+          cartaBI({ ico: 'caja', titulo: 'Días programados', valor: fmtN.format(r.cronogramas.dias), nota: `${fmtN.format(r.cronogramas.representantesConDias)} representante(s)`, enlace: `#cronogramas?mes=${r.mes}` }),
+          cartaBI({ ico: 'receta', titulo: 'Metas (promedio)', valor: m?.promedio != null ? `${fmtN.format(m.promedio)} %` : 'Sin meta', nota: 'De los representantes', enlace: `#metas?mes=${r.mes}` }),
+          v ? cartaBI({ ico: 'venta', titulo: 'Viáticos solicitados', valor: RD(v.totales.total), nota: `${RD(v.totales.entregado)} entregados`, enlace: `#viaticos?mes=${r.mes}` }) : null,
+        ]),
+        atender,
+        h('div', { class: 'tablero' },
+          porRep ?? tg('Cómo va cada representante', null, h('p', { class: 'tg-vacio' }, 'Aún no hay metas este mes.'), null, { ancho: 2 }),
+          tg('Equipo por posición', 'Representantes activos', dona(e.porPosicion, { centro: 'representantes' }), e.porPosicion.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
+          tg('Cuentas por rol', `${fmtN.format(e.activos)} cuentas activas`, dona(e.porRol.map((x) => ({ nombre: ROLES[x.nombre] ?? x.nombre, valor: x.valor })), { centro: 'cuentas' }), null, { ancho: 1 }),
+          tg('Cobertura por representante', 'Lugares de su zona con día este mes', r.cobertura.length ? h('ul', { class: 'av-lista' }, r.cobertura.map((x) => filaAvance({ titulo: `${x.nombre}${x.posicion ? `, ${x.posicion}` : ''}`, valor: x.programados, total: x.lugares, porcentaje: x.lugares ? undefined : null, texto: x.lugares ? `${fmtN.format(x.programados)} de ${fmtN.format(x.lugares)} lugares` : 'Sin lugares en su zona', enlace: `#cronogramas?rep=${x.id}&mes=${r.mes}` })))
+            : h('p', { class: 'tg-vacio' }, 'Aún no hay representantes activos.'), null, { ancho: 2 }),
+          tg('Viáticos por representante', v ? `Presupuestos de ${nombreMes(r.mes)}` : 'Solo para gestión y finanzas', v ? barras(viajes, { fmt: RD, enlace: () => `#viaticos?mes=${r.mes}`, vacio: 'Nadie ha solicitado viáticos este mes.' }) : h('p', { class: 'tg-vacio' }, 'Sin acceso.'), null, { ancho: 2 })),
+      ];
+    },
+    lugares: async () => [
+      tarjetas([
+        cartaBI({ ico: 'caja', titulo: 'Farmacias', valor: fmtN.format(k.farmacias), enlace: '#catalogo?ver=farmacias', destacada: true }),
+        cartaBI({ ico: 'medico', titulo: 'Centros de salud', valor: fmtN.format(k.centros), nota: 'Hospitales, clínicas, UNAP y más', enlace: '#establecimientos' }),
+        cartaBI({ ico: 'receta', titulo: 'Hoteles verificados', valor: `${fmtN.format(k.hotelesVerificados)} de ${fmtN.format(k.hoteles)}`, enlace: '#hoteles' }),
+        cartaBI({ ico: 'venta', titulo: 'Sin ubicación en el mapa', valor: fmtN.format(k.sinUbicacion), nota: k.sinUbicacion ? 'Ubícalos para planificar rutas' : 'Todos ubicados', enlace: '#establecimientos?sec=auto' }),
+      ]),
+      h('div', { class: 'tablero' },
+        tg('Lugares por provincia', 'Toca una provincia para ver sus farmacias', barrasDobles(k.provincias.slice(0, 12), [['farmacias', 'Farmacias'], ['centros', 'Centros de salud']], { enlace: (x) => `#catalogo?ver=farmacias&provincia=${encodeURIComponent(x.nombre)}` }),
+          k.provincias.map((x) => [x.nombre, fmtN.format(x.farmacias), fmtN.format(x.centros)]), { ancho: 2, cols: ['Provincia', 'Farmacias', 'Centros'] }),
+        tg('Centros de salud por tipo', `${fmtN.format(k.centros)} en total`, dona(k.porTipo, { centro: 'lugares' }), k.porTipo.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 2 }),
+        h('section', { class: 'tg tg-3 tg-accion' }, h('h2', {}, 'Accesos rápidos'),
+          h('div', { class: 'accesos' }, [['#cronogramas', 'Programar cronogramas'], ['#representantes', 'Zonas de representantes'], ['#establecimientos?sec=auto', 'Registrar centros de salud'], ['#hoteles', 'Verificar hoteles'], [`#viaticos?mes=${r.mes}`, 'Presupuestos de viáticos']].map(([href, t]) => h('a', { class: 'btn-sec', href }, t))))),
+    ],
+  };
+  const seg = segmentos('Qué ver en el panel', VISTAS_GESTION, vistaAct, (id) => irA('inicio', { mes: r.mes, ...(id === 'resumen' ? {} : { vista: id }) }));
   return [
-    encabezadoInicio(r, filtroMes(r.mes, 'inicio', null, { futuro: true })),
-    r.comercial ? pulsoDelMes(r.comercial, r.mes, r.mesAnterior) : null,
-    alertas.length ? h('div', { class: 'aviso alertas-inicio' }, h('strong', {}, 'Para atender: '), h('ul', {}, alertas.map((a) => h('li', {}, a)))) : null,
-    h('div', { class: 'tablero' },
-      vamosBien(r),
-      r.comercial ? tg('Medicamentos que más se mueven', 'Cajas recetadas y vendidas este mes', barrasDobles(r.comercial.medicamentos, [['recetadas', 'Recetadas'], ['vendidas', 'Vendidas']], { enlace: () => `#kpis?desde=${r.mes}&hasta=${r.mes}` }),
-        r.comercial.medicamentos.map((x) => [x.nombre, fmtN.format(x.recetadas), fmtN.format(x.vendidas)]), { ancho: 2, cols: ['Medicamento', 'Recetadas', 'Vendidas'] }) : null,
-      await mapaProvincias(r),
-      r.metas?.representantes?.length ? h('section', { class: 'tg tg-2 avance', 'aria-labelledby': 'rep-t' }, h('header', {}, h('h2', { id: 'rep-t' }, 'Cómo va cada representante'), h('p', {}, 'Promedio de sus metas del mes')),
-        h('ul', { class: 'av-lista' }, r.metas.representantes.map((x) => filaAvance({ titulo: `${x.nombre}${x.posicion ? `, ${x.posicion}` : ''}`, porcentaje: x.promedio, texto: x.promedio == null ? 'Sin meta definida' : 'De sus metas', enlace: `#metas?rep=${x.id}` })))) : null),
-    h('h2', { class: 'inicio-seccion' }, 'Tu equipo y tus lugares'),
-    h('dl', { class: 'rejilla kpis' },
-      kpi('Equipo activo', fmtN.format(e.activos), `${fmtN.format(e.porPosicion.reduce((s, x) => s + x.valor, 0))} representantes`),
-      kpi('Farmacias', fmtN.format(k.farmacias), null, { enlace: '#catalogo?ver=farmacias' }),
-      kpi('Centros de salud', fmtN.format(k.centros), 'Hospitales, clínicas, UNAP y más', { enlace: '#establecimientos' }),
-      kpi('Hoteles verificados', `${fmtN.format(k.hotelesVerificados)} de ${fmtN.format(k.hoteles)}`, null, { enlace: '#hoteles' }),
-      kpi('Días programados', fmtN.format(r.cronogramas.dias), `${fmtN.format(r.cronogramas.representantesConDias)} representante(s)`, { enlace: '#cronogramas' }),
-      v ? kpi('Viáticos solicitados', RD(v.totales.total), `${RD(v.totales.entregado)} entregados`, { destacada: true, enlace: `#viaticos?mes=${r.mes}` }) : null),
-    h('div', { class: 'tablero' },
-      tg('Lugares por provincia', 'Toca una provincia para ver sus farmacias', barrasDobles(k.provincias.slice(0, 12), [['farmacias', 'Farmacias'], ['centros', 'Centros de salud']], { enlace: (x) => `#catalogo?ver=farmacias&provincia=${encodeURIComponent(x.nombre)}` }),
-        k.provincias.map((x) => [x.nombre, fmtN.format(x.farmacias), fmtN.format(x.centros)]), { ancho: 2, cols: ['Provincia', 'Farmacias', 'Centros'] }),
-      tg('Centros de salud por tipo', `${fmtN.format(k.centros)} en total`, barras(k.porTipo), k.porTipo.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      tg('Equipo por posición', 'Representantes activos', barras(e.porPosicion), e.porPosicion.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      tg('Cobertura por representante', 'Lugares de su zona con día este mes', r.cobertura.length ? h('div', { class: 'medidores' }, r.cobertura.map((x) => h('a', { href: `#cronogramas?rep=${x.id}&mes=${r.mes}`, class: 'medidor-enlace' },
-        medidor(x.programados, x.lugares, { etiqueta: `${x.nombre}${x.posicion ? `, ${x.posicion}` : ''}`, fmt: () => (x.lugares ? `${fmtN.format(x.programados)} de ${fmtN.format(x.lugares)} (${pct(x.cobertura)})` : 'Sin lugares en su zona') }))))
-        : h('p', { class: 'tg-vacio' }, 'Aún no hay representantes activos.'), r.cobertura.map((x) => [x.nombre, `${fmtN.format(x.programados)} de ${fmtN.format(x.lugares)}`, pct(x.cobertura)]), { ancho: 2, cols: ['Representante', 'Programados', 'Cobertura'] }),
-      tg('Viáticos por representante', v ? `Presupuestos de ${nombreMes(r.mes)}` : 'Solo para gestión y finanzas', v ? barras(viajes, { fmt: RD, enlace: () => `#viaticos?mes=${r.mes}`, vacio: 'Nadie ha solicitado viáticos este mes.' }) : h('p', { class: 'tg-vacio' }, 'Sin acceso.'), viajes.map((x) => [x.nombre, RD(x.valor), EST_P[x.estado] ?? x.estado]), { ancho: 2, cols: ['Representante', 'Presupuesto', 'Estado'] }),
-      tg('Equipo por rol', `${fmtN.format(e.activos)} cuentas activas`, barras(e.porRol.map((x) => ({ nombre: ROLES[x.nombre] ?? x.nombre, valor: x.valor }))), e.porRol.map((x) => [ROLES[x.nombre] ?? x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, 'Accesos rápidos'), h('p', {}, 'Lo que más se usa para mover el trabajo del mes.'),
-        h('div', { class: 'accesos' }, [['#cronogramas', 'Programar cronogramas'], ['#representantes', 'Zonas de representantes'], ['#establecimientos?sec=auto', 'Registrar centros de salud'], ['#hoteles', 'Verificar hoteles'], [`#viaticos?mes=${r.mes}`, 'Presupuestos de viáticos']].map(([href, t]) => h('a', { class: 'btn', href }, t))))),
+    encabezadoInicio(r, filtroMes(r.mes, 'inicio', vistaAct === 'resumen' ? null : () => `vista=${vistaAct}`, { futuro: true })),
+    h('div', { class: 'bi-seg' }, seg),
+    ...(await vistas[vistaAct]()),
   ];
 }
 
