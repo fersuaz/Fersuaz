@@ -7047,7 +7047,37 @@ async function inicioMedico(r) {
       cartaBI({ ico: 'receta', titulo: 'Pagado', valor: RD(tot.pagado) }),
       cartaBI({ ico: 'medico', titulo: 'Aportes activos', valor: fmtN.format(items.filter((p) => p.estado !== 'cerrado').length), nota: items.map((p) => APORTE_NOMBRE[p.tipo]).join(', ') })),
     tot.generado ? h('div', { class: 'tablero' }, tg('Tu aporte en una mirada', 'De lo generado, cuánto ya se pagó', dona([{ nombre: 'Pagado', valor: tot.pagado }, { nombre: 'Por pagar', valor: tot.porPagar }, { nombre: 'Pendiente', valor: Math.max(0, tot.generado - tot.pagado - tot.porPagar) }], { fmt: RD, centro: 'generado' }), null, { ancho: 3 })) : null,
+    mapaDePagos(items),
+    instalada() ? null : h('section', { class: 'tarjeta mp-instalar' }, h('span', { class: 'lateral-instalar-f', 'aria-hidden': 'true' }, 'F'),
+      h('div', {}, h('h2', {}, 'Lleva FERSUAZ en tu celular o tu PC'), h('p', {}, 'Instala la app: abres tus recetas, tus indicadores y tus pagos con un toque, y te llegan los avisos al momento.')),
+      h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app')),
     h('div', { class: 'ap-mios' }, ...tarjetas));
+}
+/** Mapa de pagos del médico: una línea de tiempo con lo pagado, lo por pagar y lo que viene, de todas sus modalidades. */
+const MAPA_ESTADO = {
+  pagado: ['Pagado', 'mp-pagado'], atrasado: ['En proceso de pago', 'mp-listo'], listo: ['Listo para pagar', 'mp-listo'], programado: ['Programado', 'mp-prog'],
+  sin_pago: ['Sin pago este mes', 'mp-sin'], evaluando: ['Evaluando el mes', 'mp-prog'], en_curso: ['Mes en curso', 'mp-curso'],
+};
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const fechaCorta = (f) => `${Number(f.slice(8, 10))} ${MESES_CORTOS[Number(f.slice(5, 7)) - 1]} ${f.slice(0, 4)}`;
+const rangoPago = (x) => (x.hasta && x.hasta.slice(0, 7) === x.fecha.slice(0, 7) ? `Del ${Number(x.fecha.slice(8, 10))} al ${fechaCorta(x.hasta)}` : fechaCorta(x.fecha));
+function mapaDePagos(items) {
+  const hitos = items.flatMap((p) => (p.mapa ?? []).map((x) => ({ ...x, modalidad: APORTE_NOMBRE[p.tipo] })))
+    .sort((a, b) => (a.estado !== 'pagado') - (b.estado !== 'pagado') || a.fecha.localeCompare(b.fecha));
+  const cab = h('header', { class: 'mp-cab' }, h('h2', {}, 'Mapa de tus pagos'), h('p', {}, 'Lo que hiciste en un mes se paga la 4.ª semana del mes siguiente, si estás activo y cumples la meta.'));
+  if (!hitos.length) return h('section', { class: 'tarjeta mp' }, cab, h('p', { class: 'hint' }, 'Todavía no hay pagos ni meses en evaluación. Cuando cierre tu primer mes, aquí verás cuándo se te paga.'));
+  const primeroPorVenir = hitos.findIndex((x) => x.estado !== 'pagado');
+  return h('section', { class: 'tarjeta mp', 'aria-labelledby': 'mp-t' }, (cab.querySelector('h2').id = 'mp-t', cab),
+    h('ol', { class: 'mp-linea' }, ...hitos.map((x, i) => {
+      const [txt0, cls] = MAPA_ESTADO[x.estado] ?? [x.estado, 'mp-prog']; const txt = x.estado === 'en_curso' && String(x.clave).startsWith('ciclo') ? 'Ciclo en curso' : txt0;
+      return h('li', { class: `mp-hito ${cls}${i === primeroPorVenir ? ' mp-proximo' : ''}`, 'aria-current': i === primeroPorVenir ? 'step' : null },
+        h('span', { class: 'mp-punto', 'aria-hidden': 'true' }, x.estado === 'pagado' ? '✓' : ''),
+        h('div', { class: 'mp-txt' },
+          h('span', { class: 'mp-fecha' }, x.estado === 'pagado' ? `Pagado el ${fechaCorta(x.fecha)}` : rangoPago(x)),
+          h('strong', {}, `${x.titulo[0].toUpperCase()}${x.titulo.slice(1)}`), h('span', { class: 'mp-mod' }, x.modalidad),
+          h('span', { class: 'mp-estado' }, txt, x.monto ? ` · ${RD(x.monto)}${x.estado === 'pagado' ? ' neto' : ' neto estimado'}` : ''),
+          x.nota ? h('small', {}, x.nota) : null));
+    })));
 }
 // ---------------------------------------------------------------- finanzas
 // Solo pagos: aportes a médicos y reportes a farmacias. Lo que toca hoy, lo que está por pagar, lo que viene,

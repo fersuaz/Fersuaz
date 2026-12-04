@@ -238,3 +238,43 @@ export function validarConfig(tipo, x = {}) {
   }
   return { config, errores: e };
 }
+
+/**
+ * Mapa de pagos del médico: lo ya pagado, lo que está por pagar y lo que viene, en orden de fecha.
+ * Puro: recibe lo calculado y la fecha de hoy. Cada hito: { estado, clave, titulo, fecha, hasta, monto, nota }.
+ * Estados: pagado, atrasado, listo, programado, evaluando (mes cerrado sin evaluar), en_curso (mes o ciclo actual)
+ * y sin_pago (mes evaluado sin monto: no cumplió la meta). Montos de lo por pagar: neto (después de ISR).
+ */
+export function mapaPagos({ tipo, periodos = [], pagos = [], porPagar = [], hoy, diaPago = null, corteMes = null, fechaInicio = null, activa = true, cicloActual = null, ultimosPagados = 3 }) {
+  const mesHoy = mesDeFecha(hoy);
+  const hitos = [];
+  // Fecha del pago en hora de Santo Domingo (UTC-4, sin horario de verano); la base puede entregar Date o texto.
+  const diaRD = (t) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? String(t).slice(0, 10) : new Date(d.getTime() - 4 * 3600e3).toISOString().slice(0, 10); };
+  for (const x of [...pagos].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).slice(-ultimosPagados)) {
+    hitos.push({ estado: 'pagado', clave: x.clave, titulo: x.detalle?.titulo ?? x.clave, fecha: diaRD(x.createdAt), hasta: null, monto: r2(x.neto ?? x.monto), nota: x.referencia ? `Ref. ${x.referencia}` : null });
+  }
+  const pagadas = new Set(pagos.map((x) => x.clave));
+  for (const x of porPagar) {
+    hitos.push({ estado: x.atrasado ? 'atrasado' : x.listo ? 'listo' : 'programado', clave: x.clave, titulo: x.titulo, fecha: x.desde, hasta: x.hasta ?? null, monto: retencion(x.monto, x.isrPct).neto, nota: null });
+  }
+  if (tipo !== 'anual') {
+    const enLista = new Set([...pagadas, ...porPagar.map((x) => x.clave)]);
+    const vistos = new Set(periodos.map((x) => x.mes));
+    // Los dos últimos meses evaluados sin pago, para que el médico sepa por qué no cobró.
+    for (const x of periodos.filter((y) => !(Number(y.pagable) > 0) && !enLista.has(y.mes) && !(corteMes && y.mes < corteMes)).slice(-2)) {
+      hitos.push({ estado: 'sin_pago', clave: x.mes, titulo: x.mes, fecha: fechaPagoMes(x.mes, diaPago), hasta: null, monto: 0, nota: Number(x.diferido) > 0 ? 'Queda diferido hasta cumplir los meses mínimos' : 'No alcanzó la meta del mes' });
+    }
+    if (activa && mesHoy) {
+      const inicio = mesDeFecha(fechaInicio);
+      const anterior = sumarMeses(mesHoy, -1);
+      const cuenta = (m) => (!inicio || m >= inicio) && !(corteMes && m < corteMes);
+      if (cuenta(anterior) && !vistos.has(anterior) && !enLista.has(anterior)) hitos.push({ estado: 'evaluando', clave: anterior, titulo: anterior, fecha: fechaPagoMes(anterior, diaPago), hasta: fechaPagoHasta(anterior, diaPago), monto: null, nota: 'El mes ya cerró: se está evaluando' });
+      if (cuenta(mesHoy) && !vistos.has(mesHoy)) hitos.push({ estado: 'en_curso', clave: mesHoy, titulo: mesHoy, fecha: fechaPagoMes(mesHoy, diaPago), hasta: fechaPagoHasta(mesHoy, diaPago), monto: null, nota: tipo === 'rango' ? 'Carga tus recetas: el monto depende de cuántas sean válidas' : 'Si cumples la meta del mes, se paga en esta fecha' });
+    }
+  } else if (activa && cicloActual?.hasta && cicloActual.faltan > 0) {
+    hitos.push({ estado: 'en_curso', clave: `ciclo-${cicloActual.ciclo}`, titulo: `Ciclo ${cicloActual.ciclo}`, fecha: fechaPagoMes(cicloActual.hasta), hasta: fechaPagoHasta(cicloActual.hasta), monto: null, nota: `Faltan ${cicloActual.faltan} mes(es) para completar el ciclo` });
+  }
+  const orden = { pagado: 0, atrasado: 1, listo: 2, sin_pago: 3, programado: 4, evaluando: 5, en_curso: 6 };
+  // Primero lo ya pagado (historia) y después lo que viene, cada parte por fecha.
+  return hitos.sort((a, b) => (a.estado !== 'pagado') - (b.estado !== 'pagado') || String(a.fecha).localeCompare(String(b.fecha)) || orden[a.estado] - orden[b.estado]);
+}
