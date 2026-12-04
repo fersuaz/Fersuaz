@@ -91,7 +91,7 @@ export function createSugerencias({ data, users, movimiento, metas, hoy }) {
     if (top && top.monto > 0 && top.unidades > 0) add({ tipo: 'producto_estrella', clave: top.medicamentoId, prioridad: 'baja', impacto: top.monto, titulo: `Empujar ${top.medicamento} en más municipios`, porque: `Es el que más se vende este mes (${RD(top.monto)}, ${top.unidades} unidades) y solo se mueve en ${top.municipios} municipio(s).`, quien: 'Vendedores y promotoras', enlace: `#territorio?mes=${mes}&sec=medicamentos` });
 
     out.sort((a, b) => PRIORIDAD[a.prioridad] - PRIORIDAD[b.prioridad] || b.impacto - a.impacto);
-    return { mes, tareas: out.slice(0, 30), total: out.length };
+    return { mes, tareas: out.slice(0, 500), total: out.length };
   }
   return { tareas };
 }

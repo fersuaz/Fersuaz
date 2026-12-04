@@ -2168,3 +2168,11 @@ a.anillo:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px;
 .rep-dias em { font-style: normal; font-size: .72rem; font-weight: 600; color: #246C8E; }
 .rep-dias li.con em { color: #fff; }
 .tg-3 .chips-zona { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+/* Tareas sugeridas: barra de búsqueda y filtros alineada */
+.tareas-lista .tabla-barra { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: .75rem; }
+.tareas-lista .tabla-barra .tabla-buscar { flex: 1 1 20rem; max-width: none; }
+.tareas-lista .tabla-barra .tabla-filtro-campo { flex: 0 1 14rem; min-width: 12rem; }
+.tareas-lista .tabla-barra .tabla-filtro { width: 100%; max-width: none; }
+.tareas-lista .tabla-barra .tabla-estado { flex-basis: 100%; }
+.tarea-cabeza { flex-wrap: wrap; gap: .4rem .6rem; }
+@media (max-width: 640px) { .tareas-lista .tabla-barra .tabla-filtro-campo { flex: 1 1 100%; min-width: 0; } }
