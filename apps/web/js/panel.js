@@ -6735,22 +6735,44 @@ async function inicioDependiente(r) {
   const porEstado = [['aprobado', 'Aprobados'], ['pendiente', 'Pendientes'], ['rechazado', 'Rechazados'], ['anulado', 'Anulados']].map(([k, l]) => ({ nombre: l, valor: est[k] ?? 0 })).filter((x) => x.valor);
   const porMed = c.configurado ? Object.entries(c.porMedicamento ?? {}).map(([nombre, valor]) => ({ nombre, valor })).sort((a, b) => b.valor - a.valor) : [];
   const meses = r.vouchers.ventasPorMes.map((x) => ({ nombre: nombreMes(x.nombre), valor: x.valor }));
-  return [
-    encabezadoInicio(r, null),
-    h('dl', { class: 'rejilla kpis' },
-      kpi('Ventas aprobadas', c.configurado ? RD(c.ventasAprobadas) : 'Sin configurar', c.configurado ? `${fecha(c.periodo.desde)} al ${fecha(c.periodo.hasta)}` : null),
-      kpi('Comisión del período', c.configurado ? RD(c.comision) : 'Sin configurar', c.configurado ? `${fmtN.format(c.porcentaje)} % de las ventas aprobadas` : c.mensaje, { destacada: true, enlace: '#comision' }),
-      kpi('Vouchers por revisar', fmtN.format(c.configurado ? c.vouchers.pendientes : est.pendiente ?? 0), null, { enlace: '#misVouchers' }),
-      kpi('Vouchers aprobados', fmtN.format(c.configurado ? c.vouchers.aprobados : est.aprobado ?? 0), c.configurado && c.vouchers.rechazados ? `${fmtN.format(c.vouchers.rechazados)} rechazado(s)` : null)),
-    h('div', { class: 'tablero' },
-      tg('Tu farmacia', f ? 'Dónde trabajas' : 'Aún no está ligada al catálogo', ficha, null, { ancho: 2 }),
-      tg('Cuenta para tu comisión', cuenta ? 'Aquí se te paga' : 'Falta registrarla', cuenta ? h('div', {}, tarjetaCuenta(cuenta), h('div', { class: 'acciones' }, h('a', { class: 'btn-sec', href: '#banco' }, 'Cambiar'))) : h('div', {}, h('p', { class: 'tg-vacio' }, 'Agrega tu cuenta de BHD, Banco Popular o Banreservas para cobrar tu comisión.'), h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#banco' }, 'Agregar cuenta'))), null, { ancho: 2 }),
-      tg('Ventas aprobadas por mes', 'Últimos 6 meses, en RD$', columnas(meses, { fmt: RD, corto: (n) => fmtC.format(n) }), meses.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2, cols: ['Mes', 'Ventas'] }),
-      tg('Ventas por medicamento', 'Período actual', barras(porMed, { fmt: RD, vacio: c.configurado ? 'Aún no hay vouchers aprobados en este período.' : 'Se muestra cuando la gerencia configure la comisión.' }), porMed.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
-      tg('Tus vouchers', `${fmtN.format(r.vouchers.total)} en total`, barras(porEstado, { enlace: () => '#misVouchers', vacio: 'Aún no has cargado vouchers.' }), porEstado.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-      h('section', { class: 'tg tg-1 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y suma a tu comisión.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher')),
-      instalada() ? null : h('section', { class: 'tg tg-1 tg-accion' }, h('h2', {}, 'Instala la app'), h('p', {}, 'En el celular o en la computadora de la farmacia: abre directo en su propia ventana, sin buscar la página. En el celular cargas los vouchers con la cámara.'), h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app'))),
-  ];
+  const VISTAS_DEP = [['resumen', 'Mi comisión'], ['vouchers', 'Mis vouchers'], ['farmacia', 'Mi farmacia']];
+  const vistaAct = VISTAS_DEP.some(([id]) => id === param('vista')) ? param('vista') : 'resumen';
+  const tarjetas = (xs) => h('ul', { class: 'bi-cartas' }, xs.filter(Boolean));
+  const accion = h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y suma a tu comisión.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher'));
+  const cuentaCarta = tg('Cuenta para tu comisión', cuenta ? 'Aquí se te paga' : 'Falta registrarla', cuenta ? h('div', {}, tarjetaCuenta(cuenta), h('div', { class: 'acciones' }, h('a', { class: 'btn-sec', href: '#banco' }, 'Cambiar')))
+    : h('div', {}, h('p', { class: 'tg-vacio' }, 'Agrega tu cuenta de BHD, Banco Popular o Banreservas para cobrar tu comisión.'), h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#banco' }, 'Agregar mi cuenta'))), null, { ancho: 2 });
+  const aprob = c.configurado ? c.vouchers.aprobados : est.aprobado ?? 0; const pend = c.configurado ? c.vouchers.pendientes : est.pendiente ?? 0;
+  const vistas = {
+    resumen: () => [
+      tarjetas([
+        cartaBI({ ico: 'venta', titulo: 'Tu comisión', valor: c.configurado ? RD(c.comision) : 'Sin configurar', nota: c.configurado ? `${fmtN.format(c.porcentaje)} % de lo aprobado` : c.mensaje, enlace: '#comision', destacada: true }),
+        cartaBI({ ico: 'caja', titulo: 'Ventas aprobadas', valor: c.configurado ? RD(c.ventasAprobadas) : 'Sin configurar', nota: c.configurado ? `${fecha(c.periodo.desde)} al ${fecha(c.periodo.hasta)}` : null }),
+        cartaBI({ ico: 'receta', titulo: 'Vouchers aprobados', valor: fmtN.format(aprob), enlace: '#misVouchers' }),
+        cartaBI({ ico: 'medico', titulo: 'Por revisar', valor: fmtN.format(pend), nota: pend ? 'La gerencia los revisa' : 'Nada pendiente', enlace: '#misVouchers' }),
+      ]),
+      h('div', { class: 'tablero' },
+        tg('Tus ventas aprobadas por mes', 'Últimos 6 meses, en RD$', columnas(meses, { fmt: RD, corto: (n) => fmtC.format(n) }), meses.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2, cols: ['Mes', 'Ventas'] }),
+        cuentaCarta, accion,
+        instalada() ? null : h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, 'Instala la app'), h('p', {}, 'En el celular cargas los vouchers con la cámara, sin buscar la página.'), h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app'))),
+    ],
+    vouchers: () => [
+      tarjetas([
+        cartaBI({ ico: 'receta', titulo: 'Vouchers en total', valor: fmtN.format(r.vouchers.total), enlace: '#misVouchers', destacada: true }),
+        cartaBI({ ico: 'caja', titulo: 'Aprobados', valor: fmtN.format(est.aprobado ?? 0) }),
+        cartaBI({ ico: 'medico', titulo: 'Pendientes', valor: fmtN.format(est.pendiente ?? 0) }),
+        cartaBI({ ico: 'venta', titulo: 'Rechazados', valor: fmtN.format(est.rechazado ?? 0), nota: est.rechazado ? 'Revisa el motivo en Mis vouchers' : null, enlace: '#misVouchers' }),
+      ]),
+      h('div', { class: 'tablero' },
+        tg('Tus vouchers por estado', `${fmtN.format(r.vouchers.total)} en total`, dona(porEstado, { centro: 'vouchers' }), porEstado.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 2 }),
+        tg('Ventas por medicamento', 'Período actual', barras(porMed, { fmt: RD, vacio: c.configurado ? 'Aún no hay vouchers aprobados en este período.' : 'Se muestra cuando la gerencia configure la comisión.' }), porMed.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
+        accion),
+    ],
+    farmacia: () => [
+      h('div', { class: 'tablero' }, tg('Tu farmacia', f ? 'Dónde trabajas' : 'Aún no está ligada al catálogo', ficha, null, { ancho: 2 }), cuentaCarta),
+    ],
+  };
+  const seg = segmentos('Qué ver en tu panel', VISTAS_DEP, vistaAct, (id) => irA('inicio', id === 'resumen' ? {} : { vista: id }));
+  return [encabezadoInicio(r, null), h('div', { class: 'bi-seg' }, seg), ...vistas[vistaAct]()];
 }
 
 // ---------------------------------------------------------------- panel de gestión: pulso del mes, avance y mapa
@@ -7019,7 +7041,12 @@ async function inicioMedico(r) {
     h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
   return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
     cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
-    h('dl', { class: 'rejilla' }, kpi('Por pagar', RD(tot.porPagar), null, { destacada: true }), kpi('Generado', RD(tot.generado)), kpi('Pagado', RD(tot.pagado))),
+    h('ul', { class: 'bi-cartas' },
+      cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: tot.porPagar ? 'Se paga la 4.ª semana del mes siguiente' : 'Nada pendiente', destacada: true }),
+      cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
+      cartaBI({ ico: 'receta', titulo: 'Pagado', valor: RD(tot.pagado) }),
+      cartaBI({ ico: 'medico', titulo: 'Aportes activos', valor: fmtN.format(items.filter((p) => p.estado !== 'cerrado').length), nota: items.map((p) => APORTE_NOMBRE[p.tipo]).join(', ') })),
+    tot.generado ? h('div', { class: 'tablero' }, tg('Tu aporte en una mirada', 'De lo generado, cuánto ya se pagó', dona([{ nombre: 'Pagado', valor: tot.pagado }, { nombre: 'Por pagar', valor: tot.porPagar }, { nombre: 'Pendiente', valor: Math.max(0, tot.generado - tot.pagado - tot.porPagar) }], { fmt: RD, centro: 'generado' }), null, { ancho: 3 })) : null,
     h('div', { class: 'ap-mios' }, ...tarjetas));
 }
 // ---------------------------------------------------------------- finanzas
