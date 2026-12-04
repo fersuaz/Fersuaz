@@ -37,8 +37,6 @@ test('voucher con médico: la dependiente lo agrega una vez y después solo lo e
     assert.equal(pend.length, 2); assert.equal(pend[0].municipio, 'Moca', 'trae la zona de la farmacia');
     assert.equal((await call('POST', '/api/vouchers/decidir', { ids: pend.map((x) => x.id), aprobar: false }, tg)).status, 422);
     assert.equal((await call('POST', '/api/vouchers/decidir', { ids: pend.map((x) => x.id), aprobar: true }, t)).status, 403);
-    const sinDatos = (await call('POST', '/api/vouchers/decidir', { ids: pend.map((x) => x.id), aprobar: true }, tg)).body;
-    assert.deepEqual([sinDatos.hechos, sinDatos.errores.length], [0, 2], 'sin establecimiento no se aprueba');
     for (const x of pend) await completarRevision(data, call, tg, 'vouchers', x.id);
     const lote = (await call('POST', '/api/vouchers/decidir', { ids: [...pend.map((x) => x.id), v2.body.item.id], aprobar: true }, tg)).body;
     assert.deepEqual([lote.hechos, lote.errores.length], [2, 0]);

@@ -115,8 +115,11 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     if (!x || x.estado === 'inactivo') { e.establecimientoId = 'Ese establecimiento no está registrado. Elígelo de la lista.'; return null; }
     return x;
   }
-  /** Lo que falta para aprobar: medicamentos, médico y establecimiento (para los KPI por lugar, médico y quien cargó). */
-  const faltaParaAprobar = (x) => [!(x.items?.length) && 'los medicamentos', !x.medicoId && 'el médico', !x.establecimientoId && 'el establecimiento'].filter(Boolean);
+  /**
+   * Lo que falta para aprobar: solo los medicamentos. El médico y el establecimiento no son obligatorios para nadie
+   * (ni al cargar ni al aprobar): quien cargó los completa después y le sale como tarea pendiente.
+   */
+  const faltaParaAprobar = (x) => [!(x.items?.length) && 'los medicamentos'].filter(Boolean);
   const textoFalta = (f) => (f.length > 1 ? `${f.slice(0, -1).join(', ')} y ${f.at(-1)}` : f[0]);
   /** Costo a farmacia de una unidad: precio de la caja ÷ unidades por caja (null si no aplica). */
   const precioUnidad = (m) => precioPorUnidad(m?.precio, m?.unidadesPorCaja);
@@ -551,9 +554,13 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
      * en la llamada: lo que no se manda no cambia). Queda en la auditoría con lo que había antes.
      */
     async completar(actor, id, input = {}) {
-      permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');
       const v = await data.get('vouchers', String(id));
       if (!v) throw new HttpError(404, 'El voucher no existe.');
+      const gestion = tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']);
+      // La dependiente agrega los medicamentos (y el monto) de su voucher pendiente; médico y paciente no se le piden.
+      const propia = !gestion && esActivo(actor) && actor.role === 'dependiente' && (v.dependienteId === actor.id || v.registradoPor === actor.id);
+      permitir(gestion || propia, 'No tienes permiso para revisar vouchers.');
+      if (propia) { input = input.items !== undefined ? { items: input.items } : {}; permitir(Object.keys(input).length, 'Solo puedes agregar los medicamentos de tu voucher.'); }
       if (v.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen vouchers pendientes.');
       const e = {}; const patch = {};
       if (input.items !== undefined) {
@@ -568,7 +575,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (Object.keys(e).length) invalido(e);
       if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
       const out = await data.update('vouchers', v.id, patch);
-      await audit({ actorId: actor.id, action: 'voucher_corregido_en_revision', entity: 'voucher', entityId: v.id,
+      await audit({ actorId: actor.id, action: propia ? 'voucher_completado_por_dependiente' : 'voucher_corregido_en_revision', entity: 'voucher', entityId: v.id,
         before: { items: (v.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: v.total, medicoId: v.medicoId ?? null, establecimientoId: v.establecimientoId ?? null },
         after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: out.total, medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
       return out;
@@ -745,10 +752,17 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     },
     /** La revisión corrige o completa una receta pendiente: medicamentos, médico y establecimiento (lo que no se manda no cambia). */
     async completarReceta(actor, id, input = {}) {
-      permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor']), 'No tienes permiso para revisar recetas.');
       const r = await data.get('recetas', String(id));
       if (!r) throw new HttpError(404, 'La receta no existe.');
-      if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen recetas pendientes.');
+      const gestion = tieneRol(actor, ['administrador', 'gerencia', 'supervisor']);
+      // Quien la cargó completa después el médico y el establecimiento (aunque ya esté aprobada); no cambia otra cosa.
+      const propia = !gestion && esActivo(actor) && (r.cargadoPor ?? r.promotoraId) === actor.id;
+      permitir(gestion || propia, 'No tienes permiso para revisar recetas.');
+      if (propia) {
+        if (['rechazada', 'rechazado', 'anulada'].includes(r.estado)) throw new HttpError(409, 'Esta receta ya no se puede completar.');
+        input = { ...(input.medicoId !== undefined ? { medicoId: input.medicoId } : {}), ...(input.establecimientoId !== undefined ? { establecimientoId: input.establecimientoId } : {}) };
+        permitir(Object.keys(input).length, 'Solo puedes completar el médico y el establecimiento de tus recetas.');
+      } else if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen recetas pendientes.');
       const e = {}; const patch = {};
       if (input.items !== undefined) {
         const items = Array.isArray(input.items) ? input.items : [];
@@ -764,7 +778,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (Object.keys(e).length) invalido(e);
       if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
       const out = await data.update('recetas', r.id, patch);
-      await audit({ actorId: actor.id, action: 'receta_corregida_en_revision', entity: 'receta', entityId: r.id,
+      await audit({ actorId: actor.id, action: propia ? 'receta_completada_por_quien_cargo' : 'receta_corregida_en_revision', entity: 'receta', entityId: r.id,
         before: { items: (r.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: r.medicoId ?? null, establecimientoId: r.establecimientoId ?? null },
         after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
       return out;

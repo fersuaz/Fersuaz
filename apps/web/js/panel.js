@@ -698,7 +698,7 @@ function cargaMasiva(cfg) {
     // Las que entraron se quitan de la lista después de un momento; quedan solo las que hay que corregir.
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
-  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.') : null;
+  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
   return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
 }
 
@@ -1026,7 +1026,8 @@ V.voucher = async () => {
   cm = cargaMasiva({
     // Las promotoras registran medicamento, médico, centro y especialidad, sin precio ni margen.
     nombre: 'voucher', fechaComun: true, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
-    extras: () => {
+    // A la dependiente no se le piden datos del médico ni del paciente: solo el medicamento y el monto.
+    extras: yo.role === 'dependiente' ? null : () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
       const med = selectorMedico(catMed, { ubicacion: () => (selDep ? { dependienteId: selDep.querySelector('select').value } : {}), preferir: depElegida });
       const est = selectorEstablecimiento({ preferir: depElegida });
@@ -1343,8 +1344,44 @@ async function corregirVoucher(v) {
 }
 const finDeMes = () => { const [y, m] = hoy().split('-').map(Number); return `${y}-${String(m).padStart(2, '0')}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
 
+/** La dependiente agrega a su voucher pendiente los medicamentos y el monto (sin médico ni paciente). */
+async function agregarMedsVoucher(v) {
+  const meds = (await medicamentos()).filter((m) => m.activo !== false);
+  const lineas = h('div', { class: 'vm-lineas' });
+  const total = h('p', { class: 'vm-total', 'aria-live': 'polite' });
+  const recalcular = () => { const t = [...lineas.children].reduce((n, l) => n + (Number(l.querySelector('.vm-cant').value) || 0) * (Number(l.querySelector('.vm-prec').value) || 0), 0); total.textContent = `Total: ${RD(t)}`; };
+  const linea = () => {
+    const n = lineas.children.length + 1;
+    const sel = h('select', { class: 'vm-med', 'aria-label': `Medicamento ${n}` }, h('option', { value: '' }, 'Elige el medicamento'), ...meds.map((m) => h('option', { value: m.id }, m.nombre)));
+    const cant = h('input', { class: 'vm-cant', type: 'number', min: 1, step: 1, value: 1, inputmode: 'numeric', 'aria-label': `Cantidad ${n}` });
+    const prec = h('input', { class: 'vm-prec', type: 'number', min: 0, step: '0.01', inputmode: 'decimal', 'aria-label': `Precio RD$ por unidad ${n}` });
+    sel.addEventListener('change', () => { const m = meds.find((x) => x.id === sel.value); if (m && m.precio != null) prec.value = m.precio; recalcular(); });
+    for (const i of [cant, prec]) i.addEventListener('input', recalcular);
+    const quitar = h('button', { type: 'button', class: 'btn-enlace' }, 'Quitar');
+    const fila = h('div', { class: 'vm-linea' }, h('label', {}, h('span', {}, 'Medicamento'), sel), h('label', {}, h('span', {}, 'Cantidad'), cant), h('label', {}, h('span', {}, 'Precio RD$ c/u'), prec), quitar);
+    quitar.addEventListener('click', () => { if (lineas.children.length > 1) { fila.remove(); recalcular(); } });
+    lineas.append(fila); sel.focus();
+  };
+  const otro = h('button', { type: 'button', class: 'btn-sec btn-peq' }, 'Agregar otro medicamento');
+  otro.addEventListener('click', linea);
+  const { d, espera } = dialogoPR('Agregar medicamentos al voucher', h('div', {},
+    h('p', { class: 'hint' }, `Voucher del ${fecha(v.fecha)}. Elige cada medicamento; puedes cambiar el monto si el precio fue otro.`), lineas, otro, total), { ok: 'Guardar', ancho: true });
+  linea(); recalcular();
+  d.querySelector('form').addEventListener('submit', async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    const items = [...lineas.children].map((l) => ({ medicamentoId: l.querySelector('.vm-med').value, cantidad: Number(l.querySelector('.vm-cant').value), precio: l.querySelector('.vm-prec').value })).filter((x) => x.medicamentoId);
+    if (!items.length) { aviso('Elige al menos un medicamento.', 'error'); return; }
+    try { await api('POST', `/api/vouchers/${v.id}/completar`, { items }); d.close('ok'); } catch (err) { aviso(err.message, 'error'); }
+  });
+  if (await espera) router();
+}
+
 V.misVouchers = async () => {
-  const { items } = await api('GET', '/api/vouchers');
+  const { items: todos } = await api('GET', '/api/vouchers');
+  const soloFaltan = param('faltan') === '1' && yo.role === 'dependiente';
+  const sinMeds = (v) => v.estado === 'pendiente' && !(v.items ?? []).length;
+  const items = soloFaltan ? todos.filter(sinMeds) : todos;
   const aCorregir = param('corregir') && items.find((v) => v.id === param('corregir') && v.estado === 'rechazado' && v.corregible);
   if (aCorregir) return corregirVoucher(aCorregir);
   const pintar = async () => router();
@@ -1358,7 +1395,7 @@ V.misVouchers = async () => {
     { id: 'desde', etiqueta: 'Desde', tipo: 'desde', valor: (v) => v.fecha },
     { id: 'hasta', etiqueta: 'Hasta', tipo: 'hasta', valor: (v) => v.fecha },
     { id: 'med', etiqueta: 'Medicamento', tipo: 'opciones', opciones: unicos(items.flatMap((v) => v.items.map((i) => i.medicamento))), valor: (v) => v.items.map((i) => i.medicamento) },
-    { id: 'medico', etiqueta: 'Médico', tipo: 'opciones', opciones: [...unicos(items.map((v) => v.medico)), ...(items.some((v) => !v.medico) ? [{ value: '—', label: 'Sin médico' }] : [])], valor: (v) => v.medico ?? '—' },
+    ...(yo.role === 'dependiente' ? [] : [{ id: 'medico', etiqueta: 'Médico', tipo: 'opciones', opciones: [...unicos(items.map((v) => v.medico)), ...(items.some((v) => !v.medico) ? [{ value: '—', label: 'Sin médico' }] : [])], valor: (v) => v.medico ?? '—' }]),
     vendedor
       ? { id: 'dep', etiqueta: 'Farmacia', tipo: 'opciones', opciones: unicos(items.map((v) => v.farmacia)), valor: (v) => v.farmacia }
       : { id: 'por', etiqueta: 'Cargado por', tipo: 'opciones', opciones: unicos(items.map((v) => v.cargadoPor ?? 'Tú')), valor: (v) => v.cargadoPor ?? 'Tú' },
@@ -1370,15 +1407,16 @@ V.misVouchers = async () => {
   const cols = [
     { t: 'Foto', v: (v) => (v.foto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => galeriaV(v) }, 'Ver foto') : v.referencia ?? '') }, { t: 'Fecha', v: (v) => fecha(v.fecha) },
     ...(vendedor ? [{ t: 'Dependiente', v: (v) => [v.dependiente, v.farmacia ? h('small', { style: 'display:block;color:var(--texto-2)' }, v.farmacia) : null] }] : [{ t: 'Cargado por', v: (v) => v.cargadoPor ?? 'Tú' }]),
-    { t: 'Medicamentos', v: (v) => (v.items.length ? medsTexto(v.items) : h('span', { class: 'hint' }, 'Sin medicamentos: la revisión los agrega')) },
-    { t: 'Médico', v: (v) => v.medico ?? h('span', { style: 'color:var(--texto-2)' }, 'Sin médico') },
+    { t: 'Medicamentos', v: (v) => (v.items.length ? medsTexto(v.items) : yo.role === 'dependiente' && sinMeds(v) ? h('button', { class: 'btn btn-peq', type: 'button', onclick: () => agregarMedsVoucher(v) }, 'Agregar medicamentos') : h('span', { class: 'hint' }, 'Sin medicamentos: la revisión los agrega')) },
+    ...(yo.role === 'dependiente' ? [] : [{ t: 'Médico', v: (v) => v.medico ?? h('span', { style: 'color:var(--texto-2)' }, 'Sin médico') }]),
     { t: 'Total', num: true, v: (v) => RD(v.total) }, { t: 'Estado', v: (v) => [chip(v.estado), v.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, v.motivo) : null, v.estado === 'rechazado' && v.corregible ? h('small', { style: 'display:block;color:#C0462C;font-weight:600' }, `Corrígelo antes del ${fecha(finDeMes())}`) : null, v.nota ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Nota: ${v.nota}`) : null] },
     { t: '', v: (v) => v.estado === 'rechazado' && v.corregible ? h('button', { class: 'btn btn-peq', onclick: () => irA('misVouchers', { corregir: v.id }) }, 'Corregir') : v.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await confirmar('Anular voucher', `¿Anular el voucher del ${fecha(v.fecha)} por ${RD(v.total)}? No contará para la comisión.`, { okTexto: 'Anular voucher' })) { await api('POST', `/api/vouchers/${v.id}/anular`).catch((e) => alert(e.message)); pintar(); } } }, 'Anular') : '' },
   ];
   const resumen = (vs) => { const vivos = vs.filter((v) => v.estado !== 'anulado' && v.estado !== 'rechazado'); return `Total ${RD(vivos.reduce((n, v) => n + v.total, 0))} (sin anulados ni rechazados)`; };
   const porCorregir = items.filter((v) => v.estado === 'rechazado' && v.corregible);
   const avisoCorregir = porCorregir.length ? h('div', { class: 'aviso alerta' }, h('strong', {}, `Tienes ${fmtN.format(porCorregir.length)} voucher(s) para corregir. `), `Revisa el motivo, pulsa "Corregir" y envíalos otra vez antes del ${fecha(finDeMes())}. Si no se corrigen, se eliminan al cerrar el mes.`) : null;
-  return vista(vendedor ? 'Vouchers cargados' : 'Mis vouchers', 'Puedes anular un voucher mientras siga pendiente de revisión.', avisoCorregir,
+  const avisoFaltan = soloFaltan ? h('p', {}, h('a', { class: 'btn-enlace', href: '#misVouchers' }, 'Ver todos mis vouchers')) : null;
+  return vista(soloFaltan ? 'Vouchers sin medicamentos' : vendedor ? 'Vouchers cargados' : 'Mis vouchers', soloFaltan ? 'Agrega el medicamento y el monto de cada uno: así se revisan más rápido.' : 'Puedes anular un voucher mientras siga pendiente de revisión.', avisoFaltan, avisoCorregir,
     listaFiltrada('misVouchers', filas, campos, (vs, activos) => (vistos = vs, tabla(cols, vs, activos ? ['Ningún voucher con estos filtros', 'Cambia o limpia los filtros.'] : ['Aún no has cargado vouchers', 'Cuando cargues uno, aparecerá aquí con su estado.'], { porPagina: 15 })), resumen));
 };
 function resumenComision(r) {
@@ -3148,9 +3186,37 @@ async function calendarioRecetasVista(mes, filas, cols) {
   return [kpis, sinMeta ? h('p', { class: 'hint' }, 'Todavía no tienes meta de recetas este mes: el calendario cuenta tus recetas igual. Cuando la gerencia la active, verás tu meta de cada día.') : h('p', { class: 'hint' }, 'Cada día muestra tus recetas aprobadas sobre la meta del día. Las pendientes aún no cuentan. Toca un día para ver sus recetas.'),
     h('section', { class: 'tarjeta rc-tarjeta' }, grid, leyenda), detalle];
 }
+const faltaDatosReceta = (r) => (r.cargadoPor ?? r.promotoraId) === yo.id && r.estado !== 'rechazada' && (!r.medicoId || !r.establecimientoId);
+/** Quien cargó la receta completa después el médico y el establecimiento (no son obligatorios al subir ni al aprobar). */
+async function completarDatosReceta(r) {
+  const cat = await api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] }));
+  const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };
+  const pref = () => ({ provincia: r.provincia, municipio: r.municipio });
+  const med = selectorMedico(catMed, { preferir: pref });
+  const est = selectorEstablecimiento({ preferir: pref, valor: r.establecimientoId });
+  enlazarMedicoEst(med, est, catMed);
+  if (r.medicoId) med.poner?.(r.medicoId);
+  const { d, espera } = dialogoPR('Completar datos de la receta', h('div', { class: 'cm-extras cm-extras-med' },
+    h('p', { class: 'hint' }, `Receta del ${fecha(r.fecha)}: ${medsTexto(r.items)}. Pon el médico y el establecimiento si los sabes; ninguno es obligatorio.`), ...med.nodos, ...est.nodos), { ok: 'Guardar datos' });
+  d.querySelector('form').addEventListener('submit', async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    try {
+      const medicoId = (await med.valor()) || null; const establecimientoId = est.valor();
+      const body = { ...(medicoId ? { medicoId } : {}), ...(establecimientoId ? { establecimientoId } : {}) };
+      if (!Object.keys(body).length) { aviso('Elige el médico o el establecimiento.', 'error'); return; }
+      await api('POST', `/api/recetas/${r.id}/completar`, body);
+      d.close('ok');
+    } catch (err) { aviso(err.message, 'error'); }
+  });
+  if (await espera) router();
+}
+
 V.misRecetas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();
-  const { items } = await api('GET', `/api/recetas?mes=${mes}`);
+  const soloFaltan = param('faltan') === '1' && yo.role === 'representante';
+  const { items: todas } = await api('GET', soloFaltan ? '/api/recetas' : `/api/recetas?mes=${mes}`);
+  const items = soloFaltan ? todas.filter(faltaDatosReceta) : todas;
   const propio = ['medico', 'representante'].includes(yo.role);
   const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
   const uni = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -3175,6 +3241,12 @@ V.misRecetas = async () => {
     { t: 'Estado', v: (r) => [chip(r.estado), r.motivo ? sub(r.motivo) : null, r.nota ? sub(`Nota: ${r.nota}`) : null] },
     { t: 'Foto', v: (r) => r.adjunto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => ({ clave: x.adjunto.clave, nombre: `Receta del ${fecha(x.fecha)}`, detalle: `${x.medico} · ${meds(x)} · ${ESTADO_RECETA[x.estado] ?? x.estado}` }))) }, 'Ver foto') : 'Sin foto' },
   ];
+  if (yo.role === 'representante') cols.push({ t: '', v: (r) => (faltaDatosReceta(r) ? h('button', { class: 'btn btn-peq', type: 'button', onclick: () => completarDatosReceta(r) }, 'Completar datos') : null) });
+  if (soloFaltan) {
+    return vista('Recetas por completar', `${fmtN.format(items.length)} receta(s) sin médico o sin establecimiento. No es obligatorio, pero con esos datos tus indicadores salen completos.`,
+      h('p', {}, h('a', { class: 'btn-enlace', href: '#misRecetas' }, 'Ver todas mis recetas')),
+      tabla(cols, items, ['No tienes recetas por completar', 'Todas tienen médico y establecimiento.'], { porPagina: 20 }));
+  }
   const resumen = (vs) => Object.entries(ESTADO_RECETA).map(([k, l]) => `${fmtN.format(vs.filter((r) => r.estado === k).length)} ${l.toLowerCase()}(s)`).join(' · ');
   const lista = () => listaFiltrada(`recetas-${mes}`, filas, campos, (vs, activos) => { vistos = vs; return tabla(cols, vs, activos ? ['Ninguna receta con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay recetas en este mes', 'Las recetas que se carguen aparecerán aquí.'], { porPagina: 25 }); }, resumen);
   // Quien carga sus propias recetas elige: la lista o el calendario del mes con su meta diaria.
@@ -6950,8 +7022,36 @@ V.inicio = async () => {
   if (yo.role === 'finanzas') return [h('div', { class: 'inicio' }, inicioFinanzas(await api('GET', '/api/finanzas/panel')))];
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
+  // Tarea pendiente: datos por completar (recetas sin médico o lugar; vouchers sin medicamentos).
+  const tarea = ['representante', 'dependiente'].includes(r.tipo) ? await tareaDatosPendientes() : null;
+  if (tarea && Array.isArray(partes)) partes.splice(1, 0, tarea);
   return [h('div', { class: 'inicio' }, partes)];
 };
+
+/** Recetas propias sin médico o sin establecimiento (representantes) y vouchers propios sin medicamentos (dependientes). */
+async function datosPendientes() {
+  if (yo.role === 'dependiente') {
+    const { items } = await api('GET', '/api/vouchers');
+    return { tipo: 'vouchers', items: items.filter((v) => v.estado === 'pendiente' && !(v.items ?? []).length) };
+  }
+  if (yo.role === 'representante') {
+    const { items } = await api('GET', '/api/recetas');
+    return { tipo: 'recetas', items: items.filter((r) => (r.cargadoPor ?? r.promotoraId) === yo.id && r.estado !== 'rechazada' && (!r.medicoId || !r.establecimientoId)) };
+  }
+  return { tipo: null, items: [] };
+}
+async function tareaDatosPendientes() {
+  const p = await datosPendientes().catch(() => ({ items: [] }));
+  const n = p.items.length;
+  if (!n) return null;
+  const [txt, sub, enlace, btn] = p.tipo === 'vouchers'
+    ? [`Tienes ${fmtN.format(n)} voucher${n === 1 ? '' : 's'} sin medicamentos`, 'Agrega el medicamento y el monto de cada uno para que se revisen más rápido.', '#misVouchers?faltan=1', 'Agregar medicamentos']
+    : [`Tienes ${fmtN.format(n)} prescripci${n === 1 ? 'ón' : 'ones'} sin médico o sin establecimiento`, 'No es obligatorio, pero con esos datos tus indicadores por médico y por lugar salen completos.', '#misRecetas?faltan=1', 'Completar datos'];
+  return h('section', { class: 'tarea-datos', 'aria-label': 'Tarea pendiente' },
+    h('span', { class: 'tarea-datos-n', 'aria-hidden': 'true' }, fmtN.format(n)),
+    h('div', {}, h('strong', {}, txt), h('p', {}, sub)),
+    h('a', { class: 'btn btn-peq', href: enlace }, btn));
+}
 
 // ---------------------------------------------------------------- menú por rol
 let yo;
