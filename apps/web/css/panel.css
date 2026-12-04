@@ -2075,3 +2075,13 @@ body.visor-abierto .soporte-flotante, body:has(dialog[open]:not(.soporte-hoja)) 
 .lateral-instalar-baja.etq { flex: none; width: 26px; height: 26px; border-radius: 9px; background: #fff; border: 1px solid var(--linea); display: grid; place-items: center; }
 .lateral-instalar-baja svg { width: 16px; height: 16px; fill: none; stroke: #246C8E; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .panel.colapsado .lateral-instalar { justify-content: center; padding: .45rem 0; background: none; border-color: transparent; }
+.est-agregar { justify-self: start; align-self: start; margin: -.15rem 0 .35rem; font-size: .9rem; }
+
+/* Aviso al enviar vouchers: dónde se deposita la comisión */
+.vc-aviso p { margin: 0 0 .75rem; line-height: 1.5; }
+.vc-aviso-ok { font-weight: 600; color: var(--marino, #003463); }
+.vc-cuenta { display: grid; gap: .15rem; padding: .9rem 1rem; margin: 0 0 .85rem; background: #E9F0F6; border: 1px solid var(--linea); border-left: 4px solid #003463; border-radius: 12px; }
+.vc-cuenta-banco { font-weight: 600; color: #0F2A44; }
+.vc-cuenta-num { font-family: Poppins, system-ui, sans-serif; font-size: 1.35rem; color: #003463; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.vc-falta { padding: .85rem 1rem; margin: 0 0 .85rem; border-radius: 12px; background: #fbecea; border: 1px solid #f0c9c0; color: #0F2A44; line-height: 1.5; }
+.vc-falta strong { color: #C0462C; }

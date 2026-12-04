@@ -694,6 +694,7 @@ function cargaMasiva(cfg) {
     try { await Promise.all([trabajar(), trabajar(), trabajar()]); } finally { avisosEnPausa = false; } // tres a la vez
     recalcular();
     aviso(mal ? `Listo: ${ok} enviado(s). ${mal} con error: revisa las filas en rojo.` : `Listo: ${ok} ${cfg.nombre === 'receta' ? 'receta(s) guardada(s)' : 'voucher(s) enviado(s) a revisión'}.`, mal ? 'error' : 'ok');
+    if (ok && cfg.despues) cfg.despues({ ok, mal });
     // Las que entraron se quitan de la lista después de un momento; quedan solo las que hay que corregir.
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
@@ -971,6 +972,37 @@ V.reportesFarmacia = async () => {
     S('todos', `Todos (${fmtN.format(items.length)})`, todos));
 };
 
+/**
+ * Al terminar de enviar vouchers, la dependiente ve dónde le depositarán la comisión de cada voucher aprobado,
+ * o que le falta agregar su cuenta de banco para poder cobrar.
+ */
+async function avisoComisionCuenta(enviados) {
+  const cuenta = await api('GET', '/api/banco/mia').then((x) => x.cuenta).catch(() => undefined);
+  if (cuenta === undefined) return; // si no se pudo consultar, basta con el aviso de "Listo"
+  const n = `${fmtN.format(enviados)} voucher${enviados === 1 ? '' : 's'} enviado${enviados === 1 ? '' : 's'} a revisión`;
+  const ultimos = (num) => { const t = String(num ?? '').replace(/\s/g, ''); return t.length > 4 ? `•••• ${t.slice(-4)}` : t; };
+  if (cuenta) {
+    const { d, espera } = dialogoPR('¡Listo! Tus vouchers van en camino 🧾', h('div', { class: 'vc-aviso' },
+      h('p', { class: 'vc-aviso-ok' }, n, '.'),
+      h('p', {}, 'Cuando se apruebe cada voucher, tu comisión se depositará en esta cuenta:'),
+      h('div', { class: 'vc-cuenta' },
+        h('span', { class: 'vc-cuenta-banco' }, cuenta.bancoNombre),
+        h('strong', { class: 'vc-cuenta-num' }, ultimos(cuenta.numero)),
+        h('span', { class: 'hint' }, `Cuenta de ${String(cuenta.tipoNombre ?? '').toLowerCase()}${cuenta.titular ? ` a nombre de ${cuenta.titular}` : ''}`)),
+      h('p', { class: 'hint' }, '¿Cambió tu cuenta? Actualízala antes de que se aprueben tus vouchers.')), { ok: 'Entendido', cancelar: 'Cambiar mi cuenta' });
+    d.querySelector('.pr-dlg-pie button[value="ok"]')?.focus();
+    if (!(await espera)) irA('banco');
+    return;
+  }
+  const { d, espera } = dialogoPR('Agrega tu cuenta de banco para cobrar', h('div', { class: 'vc-aviso' },
+    h('p', { class: 'vc-aviso-ok' }, n, '.'),
+    h('div', { class: 'vc-falta', role: 'alert' }, h('strong', {}, 'Todavía no tienes una cuenta de banco registrada.'),
+      ' Tus comisiones se depositan cuando se aprueba cada voucher; sin cuenta no te podemos pagar.'),
+    h('p', {}, 'Agrégala ahora: solo toma un minuto.')), { ok: 'Agregar mi cuenta', cancelar: 'Más tarde' });
+  d.querySelector('.pr-dlg-pie button[value="ok"]')?.focus();
+  if (await espera) irA('banco');
+}
+
 V.voucher = async () => {
   // La dependiente elige: vouchers uno por uno, o el reporte de ventas de su farmacia.
   const segCarga = yo.role === 'dependiente' ? segmentos('Qué vas a cargar', [['vouchers', 'Vouchers'], ['reporte', 'Cargar reporte']], param('modo') === 'reporte' ? 'reporte' : 'vouchers', (id) => irA('voucher', id === 'reporte' ? { modo: 'reporte' } : {})) : null;
@@ -1002,6 +1034,7 @@ V.voucher = async () => {
       return { nodos: h('div', { class: 'cm-extras cm-extras-med' }, ...med.nodos, ...est.nodos), valores: () => ({ medico: med, establecimientoId: est.valor() }), valido: () => med.valido() };
     },
     arriba: selDep ? h('div', { class: 'form-fila' }, selDep) : null,
+    despues: yo.role === 'dependiente' ? ({ ok }) => avisoComisionCuenta(ok) : null,
     antes: async (n) => { if (selDep && !selDep.querySelector('select').value) { aviso('Elige la dependiente de la farmacia.', 'error'); selDep.querySelector('select').focus(); return false; } return true; },
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, medicoId: await extras.medico.valor(), establecimientoId: extras.establecimientoId }),
   });
@@ -1108,6 +1141,7 @@ const establecimientos = () => (cache.ests ??= api('GET', '/api/territorio/estab
  * Lista de establecimientos para elegir dónde se prescribió (primero los del municipio y la provincia que se
  * prefieren). `requerido` solo cambia el texto: la API decide qué es obligatorio.
  */
+const puedeAgregarEst = () => ['administrador', 'gerencia', 'supervisor', 'representante'].includes(yo.role);
 function selectorEstablecimiento({ preferir = () => ({}), valor = null, requerido = false, etiqueta = 'Establecimiento' } = {}) {
   const sel = h('select', { 'aria-label': etiqueta, 'data-est': '1' }, h('option', { value: '' }, 'Cargando establecimientos…'));
   let lista = [];
@@ -1116,8 +1150,10 @@ function selectorEstablecimiento({ preferir = () => ({}), valor = null, requerid
     const p = preferir() ?? {};
     const peso = (x) => (p.municipio && x.municipio === p.municipio ? 0 : p.provincia && x.provincia === p.provincia ? 1 : 2);
     const xs = lista.slice().sort((a, b) => peso(a) - peso(b) || a.nombre.localeCompare(b.nombre, 'es'));
-    sel.replaceChildren(h('option', { value: '' }, requerido ? 'Elige el establecimiento' : 'Elige el establecimiento (opcional)'), ...xs.map((x) => h('option', { value: x.id }, `${x.nombre} (${x.municipio})`)),
-      ...(['administrador', 'gerencia', 'supervisor', 'representante'].includes(yo.role) ? [h('option', { value: NUEVO_EST }, '+ Agregar uno que no está en la lista')] : []));
+    // "Agregar" va arriba (como con los médicos): al final de una lista larga nadie lo encontraba.
+    sel.replaceChildren(h('option', { value: '' }, requerido ? 'Elige el establecimiento' : 'Elige el establecimiento (opcional)'),
+      ...(puedeAgregarEst() ? [h('option', { value: NUEVO_EST }, '+ No está en la lista: agregar establecimiento')] : []),
+      ...xs.map((x) => h('option', { value: x.id }, `${x.nombre} (${x.municipio})`)));
     sel.value = v === NUEVO_EST ? '' : v;
   };
   establecimientos().then((xs) => { lista = xs; llenar(); });
@@ -1132,7 +1168,9 @@ function selectorEstablecimiento({ preferir = () => ({}), valor = null, requerid
     lista = [...lista, nuevo]; valor = nuevo.id; llenar(); sel.value = nuevo.id; anterior = nuevo.id;
     sel.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { nodos: [h('label', { class: 'est-elegir' }, h('span', {}, etiqueta), sel)], sel, valor: () => sel.value || null, poner: (id) => { valor = id; if (lista.some((x) => x.id === id)) sel.value = id; } };
+  const btnAgregar = puedeAgregarEst() ? h('button', { type: 'button', class: 'btn-enlace est-agregar' }, '+ Agregar establecimiento') : null;
+  btnAgregar?.addEventListener('click', () => { sel.value = NUEVO_EST; sel.dispatchEvent(new Event('change')); });
+  return { nodos: [h('label', { class: 'est-elegir' }, h('span', {}, etiqueta), sel), btnAgregar].filter(Boolean), sel, valor: () => sel.value || null, poner: (id) => { valor = id; if (lista.some((x) => x.id === id)) sel.value = id; } };
 }
 const NUEVO_EST = '__nuevo__';
 /**
