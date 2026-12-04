@@ -2143,10 +2143,12 @@ a.anillo:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px;
 .dona-in { display: grid; grid-template-columns: 1fr; justify-items: center; gap: 1rem; }
 .dona-in .dona-ley { width: 100%; }
 @container (min-width: 380px) { .dona-in { grid-template-columns: minmax(130px, 170px) 1fr; justify-items: stretch; align-items: center; } }
-.dona-graf { position: relative; width: 100%; max-width: 170px; aspect-ratio: 1; }
+.dona-graf { position: relative; width: 100%; max-width: 170px; aspect-ratio: 1; container-type: inline-size; }
 .dona-graf svg { width: 100%; height: 100%; }
 .dona-centro { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .dona-centro strong { font: 700 1.35rem var(--serif); color: var(--marino); }
+/* Montos largos (RD$ 12,000.00) caben dentro del hueco de la dona. */
+.dona-centro strong { font-size: min(1.35rem, 7.6cqi); white-space: nowrap; }
 .dona-centro span { font-size: .75rem; color: var(--texto-2); }
 .dona-ley { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
 .dona-ley li { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .55rem; font-size: .9rem; }
@@ -2176,3 +2178,40 @@ a.anillo:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px;
 .tareas-lista .tabla-barra .tabla-estado { flex-basis: 100%; }
 .tarea-cabeza { flex-wrap: wrap; gap: .4rem .6rem; }
 @media (max-width: 640px) { .tareas-lista .tabla-barra .tabla-filtro-campo { flex: 1 1 100%; min-width: 0; } }
+
+/* Mapa de pagos del médico: línea de tiempo horizontal en pantallas anchas, vertical en el celular. */
+.mp { margin-bottom: 1.1rem; }
+.mp-cab h2 { margin: 0 0 .2rem; font: 600 1.15rem/1.3 Poppins, system-ui, sans-serif; color: #003463; }
+.mp-cab p { margin: 0 0 1rem; color: #52677A; }
+.mp-linea { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 0; overflow-x: auto; padding-bottom: .4rem; }
+.mp-hito { position: relative; padding: 0 .9rem 0 0; }
+.mp-hito::before { content: ""; position: absolute; top: 13px; left: 0; right: 0; height: 2px; background: #C7D6E3; }
+.mp-hito:first-child::before { left: 13px; }
+.mp-hito:last-child::before { right: auto; width: 0; }
+.mp-pagado::before { background: #003463; }
+.mp-punto { position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #F5F8FB; border: 2px solid #C7D6E3; color: #fff; font-size: .85rem; font-weight: 700; }
+.mp-pagado .mp-punto { background: #003463; border-color: #003463; }
+.mp-listo .mp-punto { background: #3085AC; border-color: #3085AC; }
+.mp-curso .mp-punto { border-color: #3085AC; border-style: dashed; }
+.mp-sin .mp-punto { border-color: #52677A; background: #E9F0F6; }
+.mp-proximo .mp-punto { box-shadow: 0 0 0 5px rgba(48, 133, 172, .22); }
+.mp-txt { display: grid; gap: .15rem; margin-top: .6rem; }
+.mp-fecha { font-size: .82rem; font-weight: 600; color: #246C8E; }
+.mp-txt strong { color: #0F2A44; font: 600 1rem/1.25 Poppins, system-ui, sans-serif; }
+.mp-mod, .mp-txt small { color: #52677A; font-size: .82rem; }
+.mp-estado { font-size: .88rem; color: #0F2A44; }
+.mp-proximo .mp-txt { background: #E9F0F6; border-radius: 10px; padding: .5rem .6rem; margin-right: .2rem; }
+@media (max-width: 720px) {
+  .mp-linea { grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
+  .mp-hito { display: grid; grid-template-columns: 28px 1fr; gap: .8rem; padding: 0 0 1rem; }
+  .mp-hito::before { top: 0; bottom: 0; left: 13px; right: auto; width: 2px; height: auto; }
+  .mp-hito:first-child::before { top: 13px; left: 13px; }
+  .mp-hito:last-child::before { height: 13px; bottom: auto; width: 2px; }
+  .mp-txt { margin-top: 0; }
+}
+.mp-instalar { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
+.mp-instalar .lateral-instalar-f { width: 44px; height: 44px; font-size: 1.5rem; border-radius: 12px; }
+.mp-instalar > div { flex: 1 1 240px; }
+.mp-instalar h2 { margin: 0 0 .15rem; font: 600 1.05rem/1.3 Poppins, system-ui, sans-serif; color: #003463; }
+.mp-instalar p { margin: 0; color: #52677A; }
+@media (max-width: 720px) { .mp-instalar { align-items: flex-start; } }

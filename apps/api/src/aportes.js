@@ -6,7 +6,7 @@ import { esFechaISO } from './periodos.js';
 import { recetaAprobada } from './comercial.js';
 import {
   TIPOS, MES, ISR_DEFECTO, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
-  liquidarCicloAnual, fechaPagoMes, fechaPagoHasta, retencion, estadoParticipacion, validarConfig,
+  liquidarCicloAnual, fechaPagoMes, fechaPagoHasta, retencion, estadoParticipacion, validarConfig, mapaPagos,
 } from './aportes-calculo.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { POR_CONFIRMAR } from './medicos.js';
@@ -334,7 +334,10 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, medicoConCuenta: Boolean(m?.usuarioId), estado, totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
       proyeccionAnual: p.tipo === 'mensual' ? r2((p.montoMensual ?? 0) * 12) : null,
       cicloActual: cicloActual && { ciclo: cicloActual.ciclo, meta: cicloActual.meta, logrados: cicloActual.logrados, fallidos: cicloActual.fallidos, faltan: cicloActual.faltan, desde: cicloActual.desde, hasta: cicloActual.hasta, meses: cicloActual.meses },
-      porPagar, ultimoMes: periodos.at(-1)?.mes ?? null };
+      porPagar, ultimoMes: periodos.at(-1)?.mes ?? null,
+      // Mapa de pagos: lo pagado, lo por pagar y lo que viene (4.ª semana del mes siguiente o el día del médico).
+      mapa: mapaPagos({ tipo: p.tipo, periodos, pagos, porPagar, hoy: hoy(), diaPago: p.diaPago ?? null, corteMes: p.corteMes ?? null, fechaInicio: p.fechaInicio ?? null,
+        activa: !['suspendido', 'cerrado', 'pendiente_aceptacion', 'aceptado', 'pendiente_inicio'].includes(estado), cicloActual }).map((x) => (MES.test(x.titulo) ? { ...x, titulo: nombreMes(x.titulo) } : x)) };
   }
   async function cfgsTodas() { return Object.fromEntries(await Promise.all(TIPOS.map(async (t) => [t, await configs(t)]))); }
   async function listar(actor, { tipo } = {}) {
