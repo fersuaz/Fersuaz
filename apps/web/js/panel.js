@@ -1553,16 +1553,36 @@ V.tienda = async () => {
 };
 
 // ---------------------------------------------------------------- tareas sugeridas
+const TIPO_TAREA = {
+  recetado_sin_venta: 'Recetado sin venta', farmacia_sin_venta: 'Farmacia sin compras', medico_sin_recetas: 'Médico sin recetas', meta_atrasada: 'Meta atrasada',
+  equipo_atrasado: 'Equipo atrasado', equipo_incompleto: 'Equipo incompleto', producto_estrella: 'Producto estrella', vouchers_pendientes: 'Vouchers por revisar',
+  farmacias_pendientes: 'Farmacias por revisar', dependientes_sin_farmacia: 'Dependientes sin farmacia', sin_zona: 'Sin zona', pedidos_sin_confirmar: 'Pedidos sin confirmar',
+};
 V.tareas = async () => {
   const mes = mesDe();
   const r = await api('GET', `/api/tareas?mes=${mes}`);
   const ETQ = { alta: 'Alta', media: 'Media', baja: 'Baja' };
-  const lista = r.tareas.length ? h('ol', { class: 'tareas' }, r.tareas.map((t) => h('li', { class: `tarea prioridad-${t.prioridad}` },
-    h('div', { class: 'tarea-cabeza' }, h('span', { class: `chip ${t.prioridad === 'alta' ? 'alerta' : t.prioridad === 'media' ? 'pendiente' : 'ok'}` }, `Prioridad ${ETQ[t.prioridad].toLowerCase()}`), t.impacto > 0 ? h('small', {}, `En juego: ${RD(t.impacto)}`) : null),
+  const tipoDe = (t) => TIPO_TAREA[t.tipo] ?? 'Otra';
+  // Quién: el nombre antes del paréntesis ("Ana Pérez (vendedor)" → "Ana Pérez"); varias personas se separan con " y ".
+  const quienes = (t) => String(t.quien ?? '').split(/\s+y\s+/).map((x) => x.replace(/\s*\(.*$/, '').trim()).filter(Boolean);
+  const cuenta = (p) => r.tareas.filter((t) => t.prioridad === p).length;
+  const tarjeta = (t) => h('li', { class: `tarea prioridad-${t.prioridad}` },
+    h('div', { class: 'tarea-cabeza' }, h('span', { class: `chip ${t.prioridad === 'alta' ? 'alerta' : t.prioridad === 'media' ? 'pendiente' : 'ok'}` }, `Prioridad ${ETQ[t.prioridad].toLowerCase()}`),
+      h('span', { class: 'chip' }, tipoDe(t)), t.impacto > 0 ? h('small', {}, `En juego: ${RD(t.impacto)}`) : null),
     h('h3', {}, t.titulo), h('p', {}, t.porque), h('p', { class: 'tarea-quien' }, h('strong', {}, 'Quién: '), t.quien),
-    t.enlace ? h('a', { class: 'btn-sec btn-peq', href: t.enlace }, 'Ver los datos') : null)))
+    t.enlace ? h('a', { class: 'btn-sec btn-peq', href: t.enlace }, 'Ver los datos') : null);
+  const resumen = r.tareas.length ? h('ul', { class: 'bi-cartas' },
+    cartaBI({ titulo: 'Tareas del mes', valor: fmtN.format(r.tareas.length), destacada: true }),
+    cartaBI({ titulo: 'Prioridad alta', valor: fmtN.format(cuenta('alta')) }),
+    cartaBI({ titulo: 'Prioridad media', valor: fmtN.format(cuenta('media')) }),
+    cartaBI({ titulo: 'En juego', valor: RD(r.tareas.reduce((n, t) => n + (t.impacto > 0 ? t.impacto : 0), 0)) })) : null;
+  const lista = r.tareas.length ? h('div', { class: 'tareas-lista' }, listaFiltrable(r.tareas, tarjeta, {
+    clase: 'tareas', porPagina: 10, buscar: 'Buscar por tarea, farmacia, médico, municipio o persona…',
+    texto: (t) => [t.titulo, t.porque, t.quien, tipoDe(t)].join(' '),
+    filtros: [['Prioridad', (t) => ETQ[t.prioridad]], ['Tipo', tipoDe], ['Quién', quienes, true]],
+  }))
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay tareas sugeridas este mes'), 'Cuando haya recetas sin venta, farmacias que dejaron de comprar o metas atrasadas, aparecerán aquí.');
-  return vista('Tareas sugeridas', `Lo que conviene hacer para vender más, según lo que muestran las recetas, los vouchers, las ventas y las metas de ${mes}. Ordenadas por prioridad y por lo que hay en juego.`, filtroMes(mes, 'tareas'), lista);
+  return vista('Tareas sugeridas', `Lo que conviene hacer para vender más, según lo que muestran las recetas, los vouchers, las ventas y las metas de ${nombreMesLargo(mes)}. Ordenadas por prioridad y por lo que hay en juego.`, filtroMes(mes, 'tareas'), resumen, lista);
 };
 
 // ---------------------------------------------------------------- movimiento por territorio
