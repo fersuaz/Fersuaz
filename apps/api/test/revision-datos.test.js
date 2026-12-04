@@ -9,7 +9,7 @@ import { hashPassword } from '../src/security.js';
 
 const NOW = () => new Date('2026-11-20T16:00:00Z');
 
-test('al subir, medicamento, médico y establecimiento son opcionales; la revisión los corrige y no aprueba sin ellos', async () => {
+test('al subir, medicamento, médico y establecimiento son opcionales; la revisión los corrige y solo los medicamentos son obligatorios para aprobar', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
   const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: NOW })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -36,8 +36,10 @@ test('al subir, medicamento, médico y establecimiento son opcionales; la revisi
     // Voucher: la dependiente se equivoca de medicamento y no pone médico ni establecimiento
     const v = (await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(1), items: [{ medicamentoId: malo.id, cantidad: 1, precio: 300 }] }, tok.dep)).body.item;
     assert.equal(v.estado, 'pendiente');
-    const no = await call('POST', `/api/vouchers/${v.id}/aprobar`, {}, tok.sup);
-    assert.equal(no.status, 409); assert.match(no.body.error, /el médico y el establecimiento/);
+    // Médico y establecimiento no son obligatorios para aprobar: otro voucher con solo medicamentos se aprueba.
+    const v2 = (await call('POST', '/api/vouchers', { fecha: '2026-11-18', foto: jpg(97), items: [{ medicamentoId: bueno.id, cantidad: 1, precio: 300 }] }, tok.dep)).body.item;
+    const si = await call('POST', `/api/vouchers/${v2.id}/aprobar`, {}, tok.sup);
+    assert.equal(si.status, 200, JSON.stringify(si.body));
     assert.equal((await call('POST', `/api/vouchers/${v.id}/completar`, { medicoId: doc.id }, tok.dep)).status, 403);
     assert.equal((await call('POST', `/api/vouchers/${v.id}/completar`, { establecimientoId: baja.id }, tok.sup)).status, 422, 'establecimiento inactivo');
     assert.equal((await call('POST', `/api/vouchers/${v.id}/completar`, {}, tok.sup)).status, 422, 'nada que cambiar');
@@ -59,11 +61,16 @@ test('al subir, medicamento, médico y establecimiento son opcionales; la revisi
     const r = await call('POST', '/api/recetas', { operativoId: op.id, adjunto: jpg(2), paciente: { telefono: '8095550101', nombre: 'Paciente Ejemplo' } }, tok.pro);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const rid = r.body.receta.id;
-    assert.match((await call('POST', `/api/recetas/${rid}/aprobar`, {}, tok.ger)).body.error, /los medicamentos, el médico y el establecimiento/);
+    assert.match((await call('POST', `/api/recetas/${rid}/aprobar`, {}, tok.ger)).body.error, /pon los medicamentos \(/, 'solo los medicamentos son obligatorios');
     const rc = await call('POST', `/api/recetas/${rid}/completar`, { items: [{ medicamentoId: bueno.id, unidades: 1 }], medicoId: doc.id, establecimientoId: hosp.id }, tok.ger);
     assert.equal(rc.status, 200, JSON.stringify(rc.body));
     const rl = (await call('GET', '/api/recetas?estado=pendiente', null, tok.ger)).body.items.find((x) => x.id === rid);
     assert.deepEqual([rl.medico, rl.lugar], ['Dra. Ejemplo', 'Hospital Ejemplo']);
     assert.equal((await call('POST', `/api/recetas/${rid}/aprobar`, {}, tok.ger)).status, 200);
+    // Quien la cargó completa después el médico y el establecimiento, aunque ya esté aprobada; nada más.
+    assert.equal((await call('POST', `/api/recetas/${rid}/completar`, { items: [{ medicamentoId: bueno.id, unidades: 3 }] }, tok.pro)).status, 403);
+    const propia = await call('POST', `/api/recetas/${rid}/completar`, { medicoId: null, establecimientoId: hosp.id }, tok.pro);
+    assert.equal(propia.status, 200, JSON.stringify(propia.body));
+    assert.equal(propia.body.item.establecimientoId, hosp.id);
   } finally { server.close(); }
 });

@@ -108,8 +108,6 @@ test('vouchers: carga, duplicado, fecha futura, permisos y aprobación', async (
     // revisar
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.dep)).status, 403);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/rechazar`, {}, t.supervisor)).status, 422);
-    const sinDatos = await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor);
-    assert.equal(sinDatos.status, 409, 'sin médico ni establecimiento no se aprueba'); assert.match(sinDatos.body.error, /médico y el establecimiento/);
     await completarRevision(setup.data, call, t.supervisor, 'vouchers', v.body.item.id);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor)).status, 200);
     assert.equal((await call('POST', `/api/vouchers/${v.body.item.id}/aprobar`, {}, t.supervisor)).status, 409);

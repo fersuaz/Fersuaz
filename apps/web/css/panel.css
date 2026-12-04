@@ -2085,3 +2085,20 @@ body.visor-abierto .soporte-flotante, body:has(dialog[open]:not(.soporte-hoja)) 
 .vc-cuenta-num { font-family: Poppins, system-ui, sans-serif; font-size: 1.35rem; color: #003463; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
 .vc-falta { padding: .85rem 1rem; margin: 0 0 .85rem; border-radius: 12px; background: #fbecea; border: 1px solid #f0c9c0; color: #0F2A44; line-height: 1.5; }
 .vc-falta strong { color: #C0462C; }
+
+/* Tarea pendiente en el inicio: datos por completar */
+.tarea-datos { display: flex; align-items: center; gap: 1rem; padding: .9rem 1.1rem; margin: 0 0 1.25rem; background: #fff; border: 1px solid var(--linea); border-left: 4px solid #3085AC; border-radius: 14px; }
+.tarea-datos > div { flex: 1; min-width: 0; }
+.tarea-datos strong { color: #003463; }
+.tarea-datos p { margin: .15rem 0 0; color: var(--texto-2); font-size: .92rem; }
+.tarea-datos-n { flex: none; min-width: 2.6rem; height: 2.6rem; padding: 0 .5rem; border-radius: 12px; background: #003463; color: #fff; display: grid; place-items: center; font: 600 1.1rem Poppins, system-ui, sans-serif; }
+@media (max-width: 640px) { .tarea-datos { flex-wrap: wrap; } .tarea-datos .btn { width: 100%; } }
+/* Agregar medicamentos al voucher (dependiente) */
+.vm-lineas { display: grid; gap: .75rem; margin-bottom: .75rem; }
+.vm-linea { display: grid; grid-template-columns: minmax(0, 2fr) minmax(5rem, .7fr) minmax(7rem, 1fr) auto; gap: .6rem; align-items: end; padding: .75rem; border: 1px solid var(--linea); border-radius: 12px; }
+.vm-linea label { display: grid; gap: .3rem; font-size: .88rem; color: var(--texto-2); }
+.vm-total { margin: .75rem 0 0; font-weight: 600; color: #003463; }
+@media (max-width: 640px) { .vm-linea { grid-template-columns: 1fr 1fr; } .vm-linea label:first-child { grid-column: 1 / -1; } }
+.pr-dlg .est-elegir { display: grid; gap: .35rem; font-size: .9rem; color: var(--texto-2); }
+.pr-dlg .est-elegir select { width: 100%; min-height: 3rem; padding: .65rem .9rem; border: 1px solid var(--linea); border-radius: 12px; background: #fff; font: inherit; font-size: 1rem; color: var(--tinta, #0F2A44); }
+.pr-dlg .est-elegir select:focus-visible { outline: 3px solid #3085AC; outline-offset: 1px; }

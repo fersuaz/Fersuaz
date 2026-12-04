@@ -52,7 +52,7 @@ test('medicamento por caja o por unidad; la dependiente puede enviar el voucher 
     const sola = await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(3) }, td);
     assert.equal(sola.status, 201, JSON.stringify(sola.body)); assert.equal(sola.body.item.total, 0);
     assert.equal((await call('POST', `/api/vouchers/${sola.body.item.id}/aprobar`, {}, tg)).status, 409);
-    assert.equal((await call('POST', `/api/vouchers/${sola.body.item.id}/completar`, { items: [{ medicamentoId: jar.id, cantidad: 2, precio: 250 }] }, td)).status, 403);
+    assert.equal((await call('POST', `/api/vouchers/${sola.body.item.id}/completar`, { items: [{ medicamentoId: jar.id, cantidad: 2, precio: 250 }] }, td)).status, 200, 'la dependiente agrega los medicamentos de su voucher');
     const comp = await call('POST', `/api/vouchers/${sola.body.item.id}/completar`, { items: [{ medicamentoId: jar.id, cantidad: 2, precio: 250 }] }, tg);
     assert.equal(comp.status, 200, JSON.stringify(comp.body)); assert.equal(comp.body.item.total, 500);
     await completarRevision(data, call, tg, 'vouchers', sola.body.item.id);
