@@ -6613,35 +6613,88 @@ function encabezadoInicio(r, extra) {
     h('h1', {}, 'Tu panel'), h('p', { class: 'vista-sub' }, `${ROLES[r.usuario.rol]}${r.usuario.posicion ? `, ${r.usuario.posicion}` : ''}. Todo lo que pasa en tu trabajo, en una sola vista.`)), extra);
 }
 
+const VISTAS_REP = [['resumen', 'Mi mes'], ['ruta', 'Mi ruta'], ['zona', 'Mi zona'], ['viaticos', 'Mis viáticos']];
 async function inicioRepresentante(r) {
-  const v = r.viaticos; const c = r.cronograma;
+  const v = r.viaticos; const c = r.cronograma; const prox = c.proximo;
+  const vistaAct = VISTAS_REP.some(([id]) => id === param('vista')) ? param('vista') : 'resumen';
   const viat = v.detalle ? Object.entries(CAT).map(([k, l]) => ({ nombre: l, valor: v.detalle[k] ?? 0 })).filter((x) => x.valor > 0) : [];
-  const prox = c.proximo;
-  const tarjetas = [
-    tg('Tu zona', `${fmtN.format(r.lugares.total)} lugares para visitar`, chipsZona(r.zona), null, { ancho: 1 }),
-    tg('Próximo día', prox ? fecha(prox.fecha) : 'Sin días pendientes este mes', prox ? h('div', {}, h('ol', { class: 'prox-lista' }, prox.lugares.map((l) => h('li', {}, h('strong', {}, l.lugar), h('span', {}, l.municipio)))),
-      h('div', { class: 'acciones' }, prox.jornadaId ? h('a', { class: 'btn-sec', href: `#jornadas?mes=${r.mes}&sec=jornadas` }, 'Ver mi jornada') : h('a', { class: 'btn', href: `#jornadas?mes=${r.mes}&cron=${prox.id}` }, 'Crear mi jornada')))
-      : h('p', { class: 'tg-vacio' }, 'El administrador te avisará en la campana cuando programe tus días.'), null, { ancho: 1 }),
-    tg('Cobertura del mes', `${fmtN.format(c.lugaresProgramados)} de ${fmtN.format(r.lugares.total)} lugares de tu zona tienen día`, h('div', {}, medidor(c.lugaresProgramados, r.lugares.total, { etiqueta: 'Lugares programados', fmt: (n) => `${fmtN.format(n)} (${pct(c.cobertura)})` }),
-      medidor(c.conJornada, c.dias, { etiqueta: 'Días con jornada creada', fmt: (n) => `${fmtN.format(n)} de ${fmtN.format(c.dias)}` })), null, { ancho: 1 }),
-    tg('Lugares por tipo', 'Farmacias y centros de salud de tu zona', barras(r.lugares.porTipo), r.lugares.porTipo.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 1 }),
-    tg('Lugares por municipio', r.lugares.sinUbicacion ? `${fmtN.format(r.lugares.sinUbicacion)} sin ubicación en el mapa` : 'Todos con ubicación en el mapa', barras(r.lugares.porMunicipio.slice(0, 10), { detalle: (x) => `${x.nombre}, ${x.provincia}: ${fmtN.format(x.valor)} lugares` }), r.lugares.porMunicipio.map((x) => [`${x.nombre}, ${x.provincia}`, fmtN.format(x.valor)]), { ancho: 2 }),
-    tg('Viáticos del mes', v.detalle ? `Estimado: ${RD(v.total)}. Estado: ${EST_P[v.estado] ?? v.estado}.` : 'Se calcula cuando tengas jornadas y perfil de viático',
-      v.detalle ? h('div', {}, barras(viat, { fmt: RD }), v.tope != null ? medidor(v.combustibleCalculado, v.tope, { etiqueta: 'Combustible calculado frente al tope', fmt: RD, marca: v.tope, marcaTexto: `Tope ${v.topeFuente === 'representante' ? 'propio' : 'global'}: ${RD(v.tope)}${v.combustibleCalculado > v.tope ? '. Se presupuesta el tope.' : ''}` }) : null)
-        : h('div', { class: 'tg-vacio' }, v.faltan?.length ? v.faltan.join(' ') : 'Sin datos todavía.'),
-      viat.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
-  ];
+  const tarjetas = (xs) => h('ul', { class: 'bi-cartas' }, xs.filter(Boolean));
+  const pctDe = (a, b) => (b ? (a / b) * 100 : null);
+  const avisos = (v.avisos ?? []).map((a) => h('div', { class: 'aviso' }, a));
+  const proxCarta = () => tg('Tu próximo día', prox ? fecha(prox.fecha) : 'Sin días pendientes este mes', prox ? h('div', {}, h('ol', { class: 'prox-lista' }, prox.lugares.map((l) => h('li', {}, h('strong', {}, l.lugar), h('span', {}, l.municipio)))),
+    h('div', { class: 'acciones' }, prox.jornadaId ? h('a', { class: 'btn-sec', href: `#jornadas?mes=${r.mes}&sec=jornadas` }, 'Ver mi jornada') : h('a', { class: 'btn', href: `#jornadas?mes=${r.mes}&cron=${prox.id}` }, 'Crear mi jornada')))
+    : h('p', { class: 'tg-vacio' }, 'El administrador te avisará en la campana cuando programe tus días.'), null, { ancho: 2 });
+  const vistas = {
+    resumen: async () => {
+      const av = await api('GET', `/api/metas/avance?mes=${r.mes}`).catch(() => null);
+      const mias = (av?.items?.[0]?.metricas ?? []).filter((m) => m.meta != null).slice(0, 4);
+      return [
+        tarjetas([
+          cartaBI({ ico: 'caja', titulo: 'Días programados', valor: fmtN.format(c.dias), nota: `${fmtN.format(c.conJornada)} con jornada`, enlace: `#jornadas?mes=${r.mes}`, destacada: true }),
+          cartaBI({ ico: 'medico', titulo: 'Lugares con día', valor: `${fmtN.format(c.lugaresProgramados)} de ${fmtN.format(r.lugares.total)}`, nota: 'De tu zona', enlace: `#jornadas?mes=${r.mes}` }),
+          r.recetas != null ? cartaBI({ ico: 'receta', titulo: 'Recetas del mes', valor: fmtN.format(r.recetas), enlace: '#misRecetas' })
+            : cartaBI({ ico: 'receta', titulo: 'Km del mes', valor: fmtN.format(r.jornadas.km), nota: `${fmtN.format(r.jornadas.total)} jornada(s)` }),
+          cartaBI({ ico: 'venta', titulo: 'Viáticos estimados', valor: v.detalle ? RD(v.total) : 'Sin calcular', nota: EST_P[v.estado] ?? null, enlace: `#presupuesto?mes=${r.mes}` }),
+        ]),
+        ...avisos,
+        h('div', { class: 'tablero' },
+          tg('¿Cómo voy?', mias.length ? '80 % o más: vas bien. De 50 a 79 %: atención. Menos de 50 %: hay que empujar.' : 'Tus metas del mes', mias.length
+            ? h('ul', { class: 'anillos' }, mias.map((m) => anillo({ titulo: m.nombre, porcentaje: m.porcentaje, texto: `${fmtMeta(m, m.valor)} de ${fmtMeta(m, m.meta)}`, enlace: `#metas?mes=${r.mes}` })))
+            : h('ul', { class: 'anillos' }, anillo({ titulo: 'Lugares con día', porcentaje: pctDe(c.lugaresProgramados, r.lugares.total), texto: `${fmtN.format(c.lugaresProgramados)} de ${fmtN.format(r.lugares.total)}` }),
+              anillo({ titulo: 'Días con jornada', porcentaje: pctDe(c.conJornada, c.dias), texto: `${fmtN.format(c.conJornada)} de ${fmtN.format(c.dias)}` })), null, { ancho: 2 }),
+          proxCarta()),
+      ];
+    },
+    ruta: async () => {
+      const dias = (c.dias_lista ?? []).slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
+      return [
+        tarjetas([
+          cartaBI({ ico: 'caja', titulo: 'Días programados', valor: fmtN.format(c.dias), enlace: `#jornadas?mes=${r.mes}`, destacada: true }),
+          cartaBI({ ico: 'receta', titulo: 'Días con jornada', valor: `${fmtN.format(c.conJornada)} de ${fmtN.format(c.dias)}`, enlace: `#jornadas?mes=${r.mes}&sec=jornadas` }),
+          cartaBI({ ico: 'venta', titulo: 'Km del mes', valor: fmtN.format(r.jornadas.km), nota: r.jornadas.kmReales ? `${fmtN.format(r.jornadas.kmReales)} km reales` : `${fmtN.format(r.jornadas.total)} jornada(s)` }),
+          cartaBI({ ico: 'medico', titulo: 'Jornadas realizadas', valor: `${fmtN.format(r.jornadas.realizadas)} de ${fmtN.format(r.jornadas.total)}` }),
+        ]),
+        h('div', { class: 'tablero' },
+          proxCarta(),
+          tg('Cobertura del mes', 'Cuánto de tu zona ya tiene día', h('ul', { class: 'anillos' },
+            anillo({ titulo: 'Lugares con día', porcentaje: pctDe(c.lugaresProgramados, r.lugares.total), texto: `${fmtN.format(c.lugaresProgramados)} de ${fmtN.format(r.lugares.total)}` }),
+            anillo({ titulo: 'Días con jornada', porcentaje: pctDe(c.conJornada, c.dias), texto: `${fmtN.format(c.conJornada)} de ${fmtN.format(c.dias)}` })), null, { ancho: 2 }),
+          tg('Tus días del mes', 'Cada cuadro es un día con visita; el azul ya tiene jornada', dias.length ? h('ul', { class: 'rep-dias' }, dias.map((d) => h('li', { class: d.jornada ? 'con' : '' },
+            h('strong', {}, String(Number(d.fecha.slice(8, 10)))), h('span', {}, DIAS_SEM[diaPR(d.fecha).getDay()].slice(0, 3)), h('small', {}, `${fmtN.format(d.lugares)} lugar${d.lugares === 1 ? '' : 'es'}`), h('em', {}, d.jornada ? 'Con jornada' : 'Sin jornada'))))
+            : h('p', { class: 'tg-vacio' }, 'Aún no tienes días programados este mes.'), null, { ancho: 3 })),
+      ];
+    },
+    zona: async () => [
+      tarjetas([
+        cartaBI({ ico: 'medico', titulo: 'Lugares en tu zona', valor: fmtN.format(r.lugares.total), destacada: true, enlace: '#misTerritorios' }),
+        cartaBI({ ico: 'caja', titulo: 'Provincias', valor: fmtN.format(r.zona.provincias.length) }),
+        cartaBI({ ico: 'receta', titulo: 'Municipios', valor: fmtN.format(r.lugares.porMunicipio.length) }),
+        cartaBI({ ico: 'venta', titulo: 'Sin ubicación en el mapa', valor: fmtN.format(r.lugares.sinUbicacion ?? 0), nota: r.lugares.sinUbicacion ? 'Avisa para ubicarlos' : 'Todos ubicados' }),
+      ]),
+      h('div', { class: 'tablero' },
+        tg('Lugares por tipo', 'Farmacias y centros de salud de tu zona', dona(r.lugares.porTipo, { centro: 'lugares' }), r.lugares.porTipo.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 2 }),
+        tg('Lugares por municipio', 'Los 10 con más lugares', barras(r.lugares.porMunicipio.slice(0, 10), { detalle: (x) => `${x.nombre}, ${x.provincia}: ${fmtN.format(x.valor)} lugares` }), r.lugares.porMunicipio.map((x) => [`${x.nombre}, ${x.provincia}`, fmtN.format(x.valor)]), { ancho: 2 }),
+        tg('Tu zona', 'Provincias y municipios que cubres', chipsZona(r.zona), null, { ancho: 3 })),
+    ],
+    viaticos: async () => [
+      tarjetas([
+        cartaBI({ ico: 'venta', titulo: 'Viáticos estimados', valor: v.detalle ? RD(v.total) : 'Sin calcular', nota: EST_P[v.estado] ?? null, enlace: `#presupuesto?mes=${r.mes}`, destacada: true }),
+        cartaBI({ ico: 'caja', titulo: 'Galones', valor: v.galones != null ? fmtN.format(v.galones) : 'Sin calcular' }),
+        cartaBI({ ico: 'receta', titulo: 'Combustible', valor: v.combustibleCalculado != null ? RD(v.combustibleCalculado) : 'Sin calcular', nota: v.tope != null ? `Tope ${RD(v.tope)}` : null }),
+        cartaBI({ ico: 'medico', titulo: 'Entregado', valor: RD(v.entregado ?? 0), enlace: `#presupuesto?mes=${r.mes}` }),
+      ]),
+      ...avisos,
+      v.detalle ? h('div', { class: 'tablero' },
+        tg('En qué se va el viático', `Estimado del mes: ${RD(v.total)}`, dona(viat, { fmt: RD, centro: 'del mes' }), viat.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
+        tg('Combustible frente al tope', v.tope != null ? `Tope ${v.topeFuente === 'representante' ? 'propio' : 'global'}` : 'Sin tope definido', v.tope != null ? medidor(v.combustibleCalculado, v.tope, { etiqueta: 'Combustible calculado', fmt: RD, marca: v.tope, marcaTexto: `Tope: ${RD(v.tope)}${v.combustibleCalculado > v.tope ? '. Se presupuesta el tope.' : ''}` }) : h('p', { class: 'tg-vacio' }, 'La administración aún no define el tope.'), null, { ancho: 2 }))
+        : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu viático se calcula cuando tengas jornadas'), v.faltan?.length ? v.faltan.join(' ') : 'Crea tus jornadas del mes.'),
+    ],
+  };
+  const seg = segmentos('Qué ver en tu panel', VISTAS_REP, vistaAct, (id) => irA('inicio', { mes: r.mes, ...(id === 'resumen' ? {} : { vista: id }) }));
   return [
-    encabezadoInicio(r, filtroMes(r.mes, 'inicio', null, { futuro: true })),
-    h('dl', { class: 'rejilla kpis' },
-      kpi('Lugares en tu zona', fmtN.format(r.lugares.total), `${fmtN.format(r.zona.provincias.length)} provincia(s)`),
-      kpi('Días programados', fmtN.format(c.dias), `${fmtN.format(c.conJornada)} con jornada`, { enlace: `#jornadas?mes=${r.mes}` }),
-      kpi('Km del mes', fmtN.format(r.jornadas.km), r.jornadas.kmReales ? `${fmtN.format(r.jornadas.kmReales)} km reales` : `${fmtN.format(r.jornadas.total)} jornada(s)`),
-      kpi('Galones', v.galones != null ? fmtN.format(v.galones) : 'Sin calcular', v.tope != null ? `Tope ${RD(v.tope)}` : null),
-      r.recetas != null ? kpi('Recetas del mes', fmtN.format(r.recetas), null, { enlace: '#misRecetas' }) : null,
-      kpi('Viáticos estimados', v.detalle ? RD(v.total) : 'Sin calcular', EST_P[v.estado] ?? null, { destacada: true, enlace: `#presupuesto?mes=${r.mes}` })),
-    ...(v.avisos ?? []).map((a) => h('div', { class: 'aviso' }, a)),
-    h('div', { class: 'tablero' }, tarjetas),
+    encabezadoInicio(r, filtroMes(r.mes, 'inicio', vistaAct === 'resumen' ? null : () => `vista=${vistaAct}`, { futuro: true })),
+    h('div', { class: 'bi-seg' }, seg),
+    ...(await vistas[vistaAct]()),
   ];
 }
 
