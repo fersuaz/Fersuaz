@@ -342,3 +342,28 @@ select:disabled { cursor: not-allowed; }
 .pwa-pasos .btn { width: 100%; }
 .pwa-enlace { display: block; margin: 1.25rem auto 0; }
 .pwa-enlace[hidden] { display: none; }
+
+/* Guía "FERSUAZ, en todos tus equipos" (instalar la app) */
+.pwa-guia { border: 0; border-radius: 24px; padding: 0; width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; color: #0F2A44; background: #fff; box-shadow: 0 24px 60px rgba(0, 52, 99, .28); }
+.pwa-guia::backdrop { background: rgba(15, 42, 68, .55); }
+.pwa-guia-arte { background: linear-gradient(160deg, #E9F0F6, #F5F8FB); padding: 1.5rem 1.5rem .75rem; }
+.pwa-equipos { display: block; width: 100%; height: auto; }
+.pwa-guia-cuerpo { padding: 1.25rem 1.75rem 1.5rem; }
+.pwa-guia h2 { font-family: Poppins, system-ui, sans-serif; font-weight: 600; font-size: 1.4rem; line-height: 1.2; color: #003463; margin: 0 0 .5rem; }
+.pwa-guia-intro { margin: 0 0 1.1rem; color: #52677A; line-height: 1.5; }
+.pwa-guia-tabs { display: flex; gap: .25rem; padding: .25rem; background: #E9F0F6; border-radius: 12px; margin-bottom: 1rem; }
+.pwa-guia-tabs button { flex: 1 1 auto; white-space: nowrap; border: 0; background: none; font: 500 .88rem Figtree, system-ui, sans-serif; color: #52677A; padding: .55rem .4rem; border-radius: 9px; cursor: pointer; }
+.pwa-guia-tabs button[aria-selected="true"] { background: #fff; color: #003463; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 52, 99, .12); }
+.pwa-guia-tabs button:focus-visible, .pwa-guia-cerrar:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.pwa-guia-pasos { margin: 0 0 1.25rem; padding-left: 1.25rem; line-height: 1.55; min-height: 7.5rem; }
+.pwa-guia-pasos li + li { margin-top: .35rem; }
+.pwa-guia-pasos.sin-num { list-style: none; padding-left: 0; }
+.pwa-guia-pasos.sin-num li { padding-left: 1.4rem; position: relative; }
+.pwa-guia-pasos.sin-num li::before { content: ""; position: absolute; left: .2rem; top: .55em; width: .5rem; height: .5rem; border-radius: 50%; background: #3085AC; }
+.pwa-guia-btn { width: 100%; justify-content: center; font-size: 1rem; padding: .85rem 1rem; }
+.pwa-guia-btn[hidden] { display: none; }
+.pwa-guia-flecha { font-weight: 700; }
+.pwa-guia-nota { margin: 1rem 0 .5rem; font-size: .85rem; color: #52677A; line-height: 1.5; }
+.pwa-guia-cerrar { background: none; border: 0; padding: .35rem 0; font: 600 .95rem Figtree, system-ui, sans-serif; color: #246C8E; cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) { .pwa-guia[open] { animation: pwa-entra .22s ease-out; } @keyframes pwa-entra { from { opacity: 0; transform: translateY(8px) scale(.98); } } }
+@media (max-width: 440px) { .pwa-guia-tabs button { white-space: normal; flex: 1 1 0; font-size: .82rem; } .pwa-guia-cuerpo { padding: 1.1rem 1.25rem 1.25rem; } }
