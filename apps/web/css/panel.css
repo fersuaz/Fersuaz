@@ -2063,3 +2063,15 @@ body.visor-abierto .soporte-flotante, body:has(dialog[open]:not(.soporte-hoja)) 
 .pr-rep .acciones { align-items: center; }
 .pr-sel-tarjeta { width: 100%; font-size: .9rem; color: var(--texto-2); padding-bottom: .2rem; }
 @media (max-width: 640px) { .pr-sel-barra .btn { margin-left: 0; width: 100%; } }
+
+/* Barra lateral: instalar FERSUAZ (abre la guía) */
+.lateral-instalar { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .5rem .5rem; border: 1px solid var(--linea); border-radius: 14px; background: #E9F0F6; font: 600 .9rem Figtree, system-ui, sans-serif; color: #003463; cursor: pointer; text-align: left; }
+.lateral-instalar .etq { white-space: nowrap; overflow: visible; text-overflow: clip; min-width: 0; }
+.lateral-instalar[hidden] { display: none; }
+.lateral-instalar:hover { background: #dde8f1; }
+.lateral-instalar:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.lateral-instalar-f { flex: none; width: 30px; height: 30px; border-radius: 9px; background: #003463; color: #fff; display: grid; place-items: center; font: 600 1.15rem/1 Poppins, system-ui, sans-serif; }
+.lateral-instalar .etq { flex: 1; }
+.lateral-instalar-baja.etq { flex: none; width: 26px; height: 26px; border-radius: 9px; background: #fff; border: 1px solid var(--linea); display: grid; place-items: center; }
+.lateral-instalar-baja svg { width: 16px; height: 16px; fill: none; stroke: #246C8E; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.panel.colapsado .lateral-instalar { justify-content: center; padding: .45rem 0; background: none; border-color: transparent; }
