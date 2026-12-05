@@ -368,7 +368,10 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const cfgUlt = cfgs[p.tipo].find((c) => c.id === ultimo?.configId) ?? cfgs[p.tipo][0];
     const sug = ultimo ? sugerencias({ tipo: p.tipo, periodo: ultimo, ciclo: ciclos?.find((c) => c.ciclo === ultimo.ciclo) ?? null, config: cfgUlt?.config ?? {}, nombres: await nombresMeds(p, periodos) }) : [];
     // Las demás modalidades del mismo médico, para cambiar de pestaña en su perfil.
-    const otras = (await data.list('aporteParticipaciones', { medicoId: p.medicoId })).map((x) => ({ id: x.id, tipo: x.tipo })).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo));
+    const todas = await data.list('aporteParticipaciones', { medicoId: p.medicoId });
+    const visibles = [];
+    for (const x of todas) if (!propio || x.id === p.id || x.estadoManual !== 'cerrado' || await conMovimientos(x)) visibles.push(x);
+    const otras = visibles.map((x) => ({ id: x.id, tipo: x.tipo, cerrada: x.estadoManual === 'cerrado' })).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo));
     return { ...r, medicoCentro: medico.centro ?? null, medicoProvincia: medico.provincia ?? null, medicoMunicipio: medico.municipio ?? null, corte: p.corteMes ? { mes: p.corteMes, motivo: p.corteMotivo ?? null, fecha: p.corteAt ? String(p.corteAt).slice(0, 10) : null } : null, periodos: periodos.map((x) => ({ ...x, saldadoCorte: !!(p.corteMes && p.tipo !== 'anual' && x.mes < p.corteMes), configVersion: versiones.get(x.configId) ?? null })), pagos, ciclos, sugerencias: sug, otras };
   }
   /**
@@ -473,6 +476,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     await audit({ actorId: actor.id, action: 'aporte_cambio_retirado', entity: 'medico', entityId: med.id, before: solicitudDe(med) });
     return { solicitud: null };
   }
+  const conMovimientos = async (p) => (await data.list('aportePeriodos', { participacionId: p.id })).some((x) => !x.resultado?.fueraDeModalidad) || (await data.list('aportePagos', { participacionId: p.id })).length > 0;
   /** El médico ve sus propios aportes (solo lectura). Si aún no está enlazado con el que eligió, se enlaza aquí. */
   async function mios(actor) {
     permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
@@ -480,7 +484,9 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     if (!med) return { items: [] };
     await enlazarMedico(med);
     const cfgs = await cfgsTodas();
-    const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
+    // Al médico no se le muestra un aporte cerrado que nunca tuvo meses ni pagos (confunde); queda en el historial de la gestión.
+    const ps = [];
+    for (const p of await data.list('aporteParticipaciones', { medicoId: med.id })) if (p.estadoManual !== 'cerrado' || await conMovimientos(p)) ps.push(p);
     return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))), elegido: med.aporteConfirmado ?? med.aporteSolicitado ?? null, solicitud: solicitudDe(med) };
   }
 
