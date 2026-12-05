@@ -295,6 +295,17 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (!provincias.length) throw new AuthError(422, 'Elige al menos una provincia.');
     return { items: (await medicos.lugaresParaRegistro({ provincias, municipios })).slice(0, 800) };
   }, { auth: false });
+  // "No encuentro un lugar": se guarda al tocar "Agregar este lugar" (pendiente de validar) y ya sale para el
+  // siguiente médico. Público, con tope por dirección para evitar abusos.
+  const lugaresPorIp = new Map();
+  ruta('POST', '/api/publico/establecimientos', async ({ body, ip }) => {
+    const ahora = Date.now(); const k = ip || 'desconocida';
+    const hechos = (lugaresPorIp.get(k) ?? []).filter((t) => ahora - t < 3600e3);
+    if (hechos.length >= 15) throw new AuthError(429, 'Agregaste muchos lugares seguidos. Espera un rato e intenta de nuevo.');
+    const r = await medicos.agregarLugarPublico(body ?? {});
+    if (r.nuevo) { hechos.push(ahora); lugaresPorIp.set(k, hechos); }
+    return [r.nuevo ? 201 : 200, r];
+  }, { auth: false });
   ruta('GET', '/api/publico/especialidades', () => ({ items: medicos.especialidades().filter((x) => x !== 'Por confirmar') }), { auth: false });
   ruta('GET', '/api/publico/farmacias', async ({ q }) => {
     const provincia = q.get('provincia'); const municipio = q.get('municipio'); const texto = String(q.get('q') ?? '').trim();
@@ -876,7 +887,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
         if (me.debeCambiarClave && !['/api/auth/me', '/api/auth/cambiar-clave'].includes(url.pathname)) return send(res, 403, { error: 'Cambia tu contraseña temporal para continuar.', cambiarClave: true }, origin);
       }
       const body = req.method === 'POST' ? await readJson(req, o.limite ?? MAX_BODY) : {};
-      const out = await h({ me, body, q: url.searchParams, p: url.pathname.match(re) });
+      const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || null;
+      const out = await h({ me, body, q: url.searchParams, p: url.pathname.match(re), ip });
       if (out && out.raw) return send(res, 200, null, origin, out.raw);
       const [status, payload] = Array.isArray(out) ? out : [200, out];
       return send(res, status, payload, origin);

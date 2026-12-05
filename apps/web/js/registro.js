@@ -101,7 +101,7 @@ async function prepararMedico() {
 function pintarMunicipios() {
   for (const m of [...muns]) if (![...provs].some((p) => (division.municipios[p] ?? []).includes(m))) muns.delete(m);
   if (!provs.size) { mMun.replaceChildren(nodo('p', { className: 'hint', textContent: 'Elige primero la provincia.' })); return; }
-  mMun.replaceChildren(...[...provs].flatMap((p) => [nodo('strong', { className: 'grupo', textContent: p }), ...(division.municipios[p] ?? []).map((m) => marca(m, m, muns.has(m), (si) => { si ? muns.add(m) : muns.delete(m); cargarLugares(); }))]));
+  mMun.replaceChildren(...[...provs].flatMap((p) => [nodo('strong', { className: 'grupo', textContent: p }), ...(division.municipios[p] ?? []).map((m) => marca(m, m, muns.has(m), (si) => { si ? muns.add(m) : muns.delete(m); cargarLugares(); document.getElementById('med-m-prov').dispatchEvent(new Event('change')); }))]));
   const mp = document.getElementById('med-m-prov'); mp.replaceChildren(...[...provs].map((p) => opcion(p, p))); mp.dispatchEvent(new Event('change'));
 }
 async function cargarLugares() {
@@ -124,16 +124,51 @@ function pintarElegidos() {
     ...[...lugares].map(([k, l]) => { const b = nodo('button', { type: 'button', className: 'chip-quitar', textContent: `${l.nombre} ×`, ariaLabel: `Quitar ${l.nombre}` }); b.addEventListener('click', () => { lugares.delete(k); pintarElegidos(); pintarLugares(); }); return b; }));
 }
 mBuscar.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(pintarLugares, 150); });
-mNoEsta.addEventListener('change', () => { mManual.hidden = !mNoEsta.checked; });
-document.getElementById('med-m-prov').addEventListener('change', (e) => { const ms = division?.municipios?.[e.target.value] ?? []; document.getElementById('med-m-mun').replaceChildren(...ms.map((m) => opcion(m, m))); });
-document.getElementById('med-m-agregar').addEventListener('click', () => {
-  const nombre = document.getElementById('med-m-nombre').value.trim(); const err = document.getElementById('lugares-error');
-  const provincia = document.getElementById('med-m-prov').value; const municipio = document.getElementById('med-m-mun').value;
-  if (nombre.length < 3) { err.textContent = 'Escribe el nombre del lugar.'; return; }
-  if (!provincia || !municipio) { err.textContent = 'Elige primero la provincia, y luego el municipio del lugar.'; return; }
-  lugares.set(`nuevo:${sinT(nombre)}:${municipio}`, { nombre, tipo: document.getElementById('med-m-tipo').value, provincia, municipio });
-  document.getElementById('med-m-nombre').value = ''; err.textContent = ''; pintarElegidos();
+// "No encuentro un lugar": se oculta la lista y queda solo el formulario para agregar el lugar.
+function modoNoEsta() {
+  const on = mNoEsta.checked;
+  mManual.hidden = !on;
+  mBuscar.closest('.field').hidden = on; mRes.hidden = on;
+  if (on) setTimeout(() => document.getElementById('med-m-nombre').focus(), 0);
+}
+mNoEsta.addEventListener('change', modoNoEsta);
+// Municipio del lugar nuevo: primero los que el médico eligió en "Tu zona", y queda puesto el primero de ellos.
+document.getElementById('med-m-prov').addEventListener('change', (e) => {
+  const ms = division?.municipios?.[e.target.value] ?? []; const suyos = ms.filter((m) => muns.has(m));
+  const sel = document.getElementById('med-m-mun'); sel.replaceChildren(...[...suyos, ...ms.filter((m) => !muns.has(m))].map((m) => opcion(m, m)));
+  if (suyos.length) sel.value = suyos[0];
 });
+/**
+ * "Agregar este lugar": se guarda en el momento (pendiente de validar), para que salga en la lista del próximo
+ * médico. Si ya existía con ese nombre en el municipio, se usa ese. Sin conexión, se guarda al crear la cuenta.
+ */
+let agregando = null;
+async function agregarLugar() {
+  const inp = document.getElementById('med-m-nombre'); const btn = document.getElementById('med-m-agregar');
+  const nombre = inp.value.trim(); const err = document.getElementById('lugares-error');
+  const provincia = document.getElementById('med-m-prov').value; const municipio = document.getElementById('med-m-mun').value;
+  const tipo = document.getElementById('med-m-tipo').value;
+  if (nombre.length < 3) { err.textContent = 'Escribe el nombre del lugar.'; inp.focus(); return false; }
+  if (!provincia || !municipio) { err.textContent = 'Elige primero la provincia, y luego el municipio del lugar.'; return false; }
+  btn.disabled = true; const txt = btn.textContent; btn.textContent = 'Guardando…'; err.textContent = '';
+  try {
+    const r = await fetch(`${baseApi()}/api/publico/establecimientos`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nombre, tipo, provincia, municipio }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 422 || r.status === 429) { err.textContent = j.fields ? Object.values(j.fields)[0] : j.error ?? 'No se pudo agregar el lugar.'; return false; }
+    if (!r.ok || !j.item) throw new Error(j.error ?? 'sin respuesta');
+    const x = j.item;
+    lugares.set(x.id, { establecimientoId: x.id, nombre: x.nombre });
+    if (!lugaresZona.some((y) => y.id === x.id)) lugaresZona.push(x);
+    pintarLugares();
+  } catch {
+    // Sin conexión con el servidor: queda escrito y se crea al enviar el registro.
+    lugares.set(`nuevo:${sinT(nombre)}:${municipio}`, { nombre, tipo, provincia, municipio });
+  } finally { btn.disabled = false; btn.textContent = txt; }
+  inp.value = ''; pintarElegidos();
+  setStatus('ok', `Listo: agregamos "${nombre}". Puedes agregar otro o tocar Siguiente.`);
+  return true;
+}
+document.getElementById('med-m-agregar').addEventListener('click', () => { agregando ??= agregarLugar().finally(() => { agregando = null; }); });
 activarTelefono(form.elements.phone);
 activarCorreo(form.elements.email, document.getElementById('email-error'));
 
@@ -314,16 +349,15 @@ function erroresDelPaso(p) {
   return Object.fromEntries(Object.entries(todos).filter(([k]) => p.campos.includes(k)));
 }
 /** Si escribió un lugar nuevo ("No encuentro un lugar") pero no tocó "Agregar este lugar", se agrega solo. */
-function agregarLugarEscrito() {
+async function agregarLugarEscrito() {
+  if (agregando) await agregando;
   if (form.role.value !== 'medico' || !mNoEsta.checked) return true;
-  const nombre = document.getElementById('med-m-nombre').value.trim();
-  if (!nombre) return true;
-  document.getElementById('med-m-agregar').click();
-  return !document.getElementById('lugares-error').textContent;
+  if (!document.getElementById('med-m-nombre').value.trim()) return true;
+  return agregarLugar();
 }
-function siguiente() {
+async function siguiente() {
   const vis = pasosVisibles(); const p = vis[pasoActual];
-  if (p.id === 'medLugares' && !agregarLugarEscrito()) { setStatus('error', 'Revisa el lugar que escribiste.'); return; }
+  if (p.id === 'medLugares' && !(await agregarLugarEscrito())) { setStatus('error', 'Revisa el lugar que escribiste.'); return; }
   const e = erroresDelPaso(p); showErrors(e);
   if (Object.keys(e).length) { setStatus('error', `Para seguir: ${Object.values(e)[0]}`); return; }
   pasoMax = Math.max(pasoMax, pasoActual + 1);
