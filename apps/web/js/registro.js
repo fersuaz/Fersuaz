@@ -129,6 +129,8 @@ function modoNoEsta() {
   const on = mNoEsta.checked;
   mManual.hidden = !on;
   mBuscar.closest('.field').hidden = on; mRes.hidden = on;
+  const lg = mManual.closest('fieldset')?.querySelector('legend');
+  if (lg) lg.textContent = on ? 'Agrega el lugar donde trabajas' : 'Toca las clínicas u hospitales donde trabajas';
   if (on) setTimeout(() => document.getElementById('med-m-nombre').focus(), 0);
 }
 mNoEsta.addEventListener('change', modoNoEsta);

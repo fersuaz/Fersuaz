@@ -205,3 +205,8 @@
 .pasos-tramos button { position: absolute; inset: -6px 0; width: 100%; background: none; border: 0; padding: 0; cursor: pointer; }
 .pasos-tramos button:hover { background: rgba(255, 255, 255, .18); }
 .pasos-tramos button:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 4px; }
+
+/* "No encuentro un lugar": lo oculto no deja hueco (la lista tiene display propio) y lo vacío no ocupa espacio. */
+.farmacia-buscar [hidden] { display: none !important; }
+.medico-lugares .chips-elegidos:empty, .medico-lugares .error:empty { display: none; }
+.medico-lugares .check { margin-top: .25rem; }
