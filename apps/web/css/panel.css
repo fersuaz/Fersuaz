@@ -2265,3 +2265,12 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .pm-main .pm-seccion .ap-h2 { margin-top: .5rem; }
 .ap-cifras + .pm-grid, .pm-tabs + .ap-cifras { margin-top: 1rem; }
 .pm-grid { margin-top: 1.25rem; }
+
+/* Selector largo con buscador (médicos, fichas) */
+.sel-con-buscar { display: grid; gap: .4rem; }
+.sel-con-buscar .sel-buscar { width: 100%; }
+.sel-con-buscar select[size] { min-height: 12rem; }
+/* Aportes: médicos por asignar y sus posibles fichas */
+.pa-parecidos { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.pa-parecidos li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .65rem; border: 1px solid var(--linea, #C7D6E3); border-radius: 10px; background: var(--canvas, #F5F8FB); }
+.mp-tipo { margin: 0 0 .75rem; }

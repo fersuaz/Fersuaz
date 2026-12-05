@@ -13,6 +13,7 @@ import { POR_CONFIRMAR } from './medicos.js';
 import { avisoMes, avisoPago, sugerencias } from './aportes-avisos.js';
 import { planImportacion, recortarFuente, claveMedico } from './aportes-importar.js';
 import { createHash } from 'node:crypto';
+import { parecidosA } from './medicos-dup.js';
 
 const GESTION = ['administrador', 'gerencia'];
 const VER = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -23,7 +24,7 @@ const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const nombreMes = (m) => `${MESES_ES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-export function createAportes({ data, audit = async () => {}, hoy, notificar = null, correoMedico = null }) {
+export function createAportes({ data, audit = async () => {}, hoy, notificar = null, notificarRoles = null, correoMedico = null }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para los aportes a médicos.') => { if (!ok) throw new HttpError(403, msg); };
   const invalido = (fields, msg = 'Revisa los datos marcados.') => { throw new HttpError(422, msg, fields); };
@@ -168,6 +169,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       nueva = await data.update('aporteParticipaciones', nueva.id, { motivo: `Cambió desde el ${NOMBRE[p.tipo].toLowerCase()}: ${motivo}` });
     }
     await data.update('aporteParticipaciones', p.id, { estadoManual: 'cerrado', motivo: `Cambió al ${NOMBRE[destino].toLowerCase()} desde el ${input.fechaInicio}: ${motivo}`, actualizadoPor: actor.id });
+    // La solicitud del médico (si la había) queda atendida y su modalidad confirmada pasa a ser la nueva.
+    await data.update('medicos', p.medicoId, { aporteConfirmado: destino, aporteCambioTipo: null, aporteCambioMotivo: null, aporteCambioAt: null });
     await audit({ actorId: actor.id, action: 'aporte_cambio_modalidad', entity: 'aporte_participacion', entityId: p.id, before: { tipo: p.tipo, participacionId: p.id }, after: { tipo: destino, participacionId: nueva.id, fechaInicio: input.fechaInicio, motivo } });
     try { const u = await usuarioDelMedico(p); if (u && notificar) await notificar(u, { saludo: await saludoDe(p), tipo: 'aporte', titulo: 'Cambio de modalidad de tu aporte', texto: `Desde el ${input.fechaInicio} participas en el ${NOMBRE[destino].toLowerCase()} (antes: ${NOMBRE[p.tipo].toLowerCase()}). Lo que ya ganaste en la modalidad anterior se conserva.`, enlace: `#miAporte?id=${nueva.id}` }); } catch (err) { console.error('Aviso de cambio:', err.message); }
     return { origen: p.id, item: nueva };
@@ -331,7 +334,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
     const m = medicos.get(p.medicoId);
     const cicloActual = ciclos?.at(-1) ?? null;
-    return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, medicoConCuenta: Boolean(m?.usuarioId), estado, totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
+    return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, medicoConCuenta: Boolean(m?.usuarioId), estado, solicitudCambio: solicitudDe(m), totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
       proyeccionAnual: p.tipo === 'mensual' ? r2((p.montoMensual ?? 0) * 12) : null,
       cicloActual: cicloActual && { ciclo: cicloActual.ciclo, meta: cicloActual.meta, logrados: cicloActual.logrados, fallidos: cicloActual.fallidos, faltan: cicloActual.faltan, desde: cicloActual.desde, hasta: cicloActual.hasta, meses: cicloActual.meses },
       porPagar, ultimoMes: periodos.at(-1)?.mes ?? null,
@@ -400,14 +403,85 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
   }
-  /** El médico ve sus propios aportes (solo lectura). */
+  /** Solicitud de cambio de modalidad que hizo el médico desde su perfil (o null). */
+  const solicitudDe = (m) => (m?.aporteCambioTipo ? { tipo: m.aporteCambioTipo, motivo: m.aporteCambioMotivo ?? null, fecha: m.aporteCambioAt ? String(m.aporteCambioAt).slice(0, 10) : null } : null);
+  /**
+   * Enlaza al médico con el aporte que eligió al registrarse (y que la gerencia confirmó al aprobar su cuenta):
+   * crea su participación si no tiene ninguna abierta. El rango no necesita monto ni medicamentos, así que empieza
+   * a evaluarse desde hoy; el anual y el mensual quedan "Aceptado" hasta que la gerencia ponga inicio, monto y
+   * medicamentos. No reabre una participación cerrada ni crea dos (índice único médico + modalidad).
+   */
+  async function enlazarMedico(med, { actorId = null } = {}) {
+    const tipo = med?.aporteConfirmado ?? (med?.usuarioId ? med?.aporteSolicitado : null);
+    if (!med || !TIPOS.includes(tipo) || med.fusionadoCon) return null;
+    const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
+    if (ps.some((p) => p.estadoManual !== 'cerrado' || p.tipo === tipo)) return null;
+    // Si se parece a un médico que ya está en los aportes (por ejemplo, el del Excel), no se crea otro aporte:
+    // queda en "Por asignar" para que la gerencia lo una con su ficha o lo asigne.
+    const conAporte = new Set((await data.list('aporteParticipaciones')).map((p) => p.medicoId));
+    if (parecidosA(med, await data.list('medicos')).some((m) => conAporte.has(m.id))) return null;
+    const f = hoy();
+    let fila;
+    try {
+      fila = await data.insert('aporteParticipaciones', { medicoId: med.id, tipo, fechaAceptacion: f, fechaInicio: tipo === 'rango' ? f : null, medicamentos: [], motivo: 'Modalidad elegida por el médico al registrarse.', creadoPor: actorId, actualizadoPor: actorId });
+    } catch (err) { if (err?.code === '23505') return null; throw err; }
+    await audit({ actorId, action: 'aporte_participacion_enlazada', entity: 'aporte_participacion', entityId: fila.id, after: { medicoId: med.id, tipo, fechaAceptacion: f, fechaInicio: fila.fechaInicio ?? null } });
+    return fila;
+  }
+  /**
+   * Médicos que se registraron en el portal y todavía no están en ningún aporte abierto, con las fichas que
+   * podrían ser la misma persona (para unirlas en vez de duplicar).
+   */
+  async function porAsignar(actor) {
+    permitir(activo(actor) && VER.includes(actor.role));
+    const medicos = await data.list('medicos');
+    const parts = await data.list('aporteParticipaciones');
+    const abiertas = new Map();
+    for (const p of parts) if (p.estadoManual !== 'cerrado') { if (!abiertas.has(p.medicoId)) abiertas.set(p.medicoId, []); abiertas.get(p.medicoId).push(p.tipo); }
+    const lugar = (m) => [m.municipio, m.provincia].filter((x) => x && x !== POR_CONFIRMAR).join(', ') || null;
+    const items = medicos.filter((m) => m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon && !abiertas.has(m.id)).map((m) => ({
+      id: m.id, nombre: m.nombre, especialidad: m.especialidad && m.especialidad !== POR_CONFIRMAR ? m.especialidad : null, lugar: lugar(m),
+      lugares: (m.lugares ?? []).map((l) => l.nombre).filter(Boolean), cuentaPorAprobar: m.estado === 'pendiente',
+      elegido: m.aporteConfirmado ?? m.aporteSolicitado ?? null, solicitud: solicitudDe(m), registrado: m.createdAt ?? null,
+      parecidos: parecidosA(m, medicos).map((x) => ({ id: x.id, nombre: x.nombre, especialidad: x.especialidad && x.especialidad !== POR_CONFIRMAR ? x.especialidad : null, lugar: lugar(x), aportes: abiertas.get(x.id) ?? [], conCuenta: Boolean(x.usuarioId) })),
+    }));
+    return { items: items.sort((a, b) => String(b.registrado ?? '').localeCompare(String(a.registrado ?? '')) || a.nombre.localeCompare(b.nombre, 'es')) };
+  }
+  /** El médico pide cambiar su modalidad. Solo queda la solicitud: la gerencia decide y hace el cambio. */
+  async function solicitarCambio(actor, { tipo, motivo } = {}) {
+    permitir(activo(actor) && actor.role === 'medico', 'Solo el médico solicita el cambio de su aporte.');
+    const med = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
+    if (!med) throw new HttpError(404, 'No encontramos tu ficha de médico.');
+    const t = String(tipo ?? '').toLowerCase();
+    if (!TIPOS.includes(t)) invalido({ tipo: 'Elige anual, mensual o por rango.' });
+    const abiertas = (await data.list('aporteParticipaciones', { medicoId: med.id })).filter((p) => p.estadoManual !== 'cerrado');
+    const actual = abiertas[0]?.tipo ?? med.aporteConfirmado ?? med.aporteSolicitado ?? null;
+    if (t === actual) invalido({ tipo: 'Ese ya es tu tipo de aporte.' });
+    const m = String(motivo ?? '').trim().slice(0, 500);
+    const out = await data.update('medicos', med.id, { aporteCambioTipo: t, aporteCambioMotivo: m || null, aporteCambioAt: new Date().toISOString() });
+    await audit({ actorId: actor.id, action: 'aporte_cambio_solicitado', entity: 'medico', entityId: med.id, before: { tipo: actual }, after: { tipo: t, motivo: m || null } });
+    const enlace = abiertas[0] ? `#aporte?id=${abiertas[0].id}` : `#aportes?tipo=${t}&agregar=${med.id}`;
+    try { await notificarRoles?.(['administrador', 'gerencia'], { tipo: 'aporte', titulo: 'Un médico pide cambiar su aporte', texto: `${med.nombre} pide pasar ${actual ? `del ${NOMBRE[actual].toLowerCase()} ` : ''}al ${NOMBRE[t].toLowerCase()}${m ? `. Motivo: ${m}` : ''}.`, enlace }); } catch (e) { console.error('Aviso de cambio de aporte:', e.message); }
+    return { solicitud: solicitudDe(out) };
+  }
+  /** El médico retira su solicitud de cambio. */
+  async function retirarSolicitud(actor) {
+    permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
+    const med = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
+    if (!med?.aporteCambioTipo) return { solicitud: null };
+    await data.update('medicos', med.id, { aporteCambioTipo: null, aporteCambioMotivo: null, aporteCambioAt: null });
+    await audit({ actorId: actor.id, action: 'aporte_cambio_retirado', entity: 'medico', entityId: med.id, before: solicitudDe(med) });
+    return { solicitud: null };
+  }
+  /** El médico ve sus propios aportes (solo lectura). Si aún no está enlazado con el que eligió, se enlaza aquí. */
   async function mios(actor) {
     permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
     const med = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
     if (!med) return { items: [] };
+    await enlazarMedico(med);
     const cfgs = await cfgsTodas();
     const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
-    return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))) };
+    return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))), elegido: med.aporteConfirmado ?? med.aporteSolicitado ?? null, solicitud: solicitudDe(med) };
   }
 
   // ------------------------------------------------------------ avisos al médico (campana y correo)
@@ -612,5 +686,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte };
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
 }

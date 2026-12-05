@@ -90,6 +90,9 @@ test('médico: al aprobar, la gerencia puede cambiar el nombre, la especialidad 
     assert.equal((await store.findUserById(id)).fullName, 'Rosa María Ejemplo');
     await new Promise((r) => setTimeout(r, 50));
     const avisos = (await call('GET', '/api/notificaciones', null, tg)).body.items ?? [];
-    assert.ok(avisos.some((a) => a.titulo === 'Completa el aporte del médico' && a.enlace === `#aportes?tipo=rango&agregar=${m.id}`), JSON.stringify(avisos.map((a) => a.titulo)));
+    // El rango no necesita más datos: queda enlazado al aprobar y el aviso lleva a su participación.
+    const part = (await data.list('aporteParticipaciones', { medicoId: m.id }))[0];
+    assert.equal(part?.tipo, 'rango');
+    assert.ok(avisos.some((a) => a.titulo === 'Médico enlazado al aporte por rango' && a.enlace === `#aporte?id=${part.id}`), JSON.stringify(avisos.map((a) => a.titulo)));
   } finally { server.close(); }
 });
