@@ -3,9 +3,12 @@
  * - Lunes 8:00 a. m. (hora de Santo Domingo): a cada usuario activo, lo que le falta para completar su cuenta.
  * - Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.
  * - Día 18, 8:00 a. m.: aviso a la gestión de que Close Up se actualizó.
+ * - De lunes a viernes, 8:00 a. m.: a quien cargó recetas o vouchers con datos por completar, cuántos le faltan
+ *   (campana todos los días; también por correo los lunes).
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
  */
 import { STATUS } from './roles.js';
+import { faltanDatosReceta } from './comercial.js';
 
 const DIAS_SEMANA = 6; // no repetir el recordatorio de pendientes antes de 6 días
 const sinTilde = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -75,6 +78,34 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     return { enviados };
   }
 
+  /**
+   * Recordatorio de datos por completar: recetas de representantes sin médico, lugar, paciente o medicamentos,
+   * y vouchers pendientes de dependientes sin medicamentos. Nada de eso es obligatorio al subir, pero se recuerda.
+   */
+  async function datosPendientes({ conCorreo = false } = {}) {
+    const porUsuario = new Map();
+    const sumar = (id, clave) => { if (!id) return; const x = porUsuario.get(id) ?? { recetas: 0, vouchers: 0, falta: new Map() }; x[clave]++; porUsuario.set(id, x); return x; };
+    for (const r of await data.list('recetas')) {
+      if (!r.promotoraId) continue; // las de los médicos no aplican
+      const f = faltanDatosReceta(r); if (!f.length) continue;
+      const x = sumar(r.cargadoPor ?? r.promotoraId, 'recetas'); for (const k of f) x.falta.set(k, (x.falta.get(k) ?? 0) + 1);
+    }
+    for (const v of await data.list('vouchers')) if ((v.estado ?? 'pendiente') === 'pendiente' && !(v.items ?? []).length) sumar(v.dependienteId, 'vouchers');
+    let enviados = 0;
+    for (const [id, x] of porUsuario) {
+      const u = await users.findUserById(id); if (!activo(u) || !['representante', 'dependiente'].includes(u.role)) continue;
+      const partes = [];
+      if (x.recetas) partes.push(`• ${x.recetas} receta${x.recetas === 1 ? '' : 's'} con datos por completar (${[...x.falta].map(([k, n]) => `${n} sin ${k}`).join(', ')}).`);
+      if (x.vouchers) partes.push(`• ${x.vouchers} voucher${x.vouchers === 1 ? '' : 's'} sin medicamentos.`);
+      const total = x.recetas + x.vouchers;
+      await notificar(id, { tipo: 'datos_pendientes', titulo: total === 1 ? 'Tienes un registro por completar' : `Tienes ${total} registros por completar`,
+        texto: `No era obligatorio ponerlo todo al subir, pero ahora toca completarlo para que tus indicadores y tus comisiones salgan bien:\n\n${partes.join('\n')}\n\nEntra a FERSUAZ.NET y toca "Completar datos".`,
+        enlace: x.recetas ? '#misRecetas?faltan=1' : '#misVouchers?faltan=1' }, { conCorreo });
+      enviados++;
+    }
+    return { enviados };
+  }
+
   /** Resumen diario para cada médico con cuenta: recetas aprobadas el día anterior. */
   async function resumenMedicos(fecha) {
     const recetas = (await data.list('recetas')).filter((r) => r.estado === 'aprobada' && String(r.decididoAt ?? '').slice(0, 10) === fecha && r.medicoId);
@@ -110,6 +141,12 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
       await marcar('correo_pendientes', h);
       corrio.push(['pendientesSemanal', await pendientesSemanal()]);
     }
+    // De lunes a viernes: recordatorio de datos por completar (campana; el lunes también por correo).
+    const diaSemana = new Date(`${h}T12:00:00Z`).getUTCDay();
+    if (diaSemana >= 1 && diaSemana <= 5 && (await ultima('aviso_datos_pendientes'))?.valor?.fecha !== h) {
+      await marcar('aviso_datos_pendientes', h);
+      corrio.push(['datosPendientes', await datosPendientes({ conCorreo: lunes })]);
+    }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
       await marcar('aviso_closeup', h);
@@ -118,5 +155,5 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     }
     return { corrio };
   }
-  return { pendientesSemanal, resumenMedicos, revisar };
+  return { pendientesSemanal, resumenMedicos, datosPendientes, revisar };
 }

@@ -698,7 +698,7 @@ function cargaMasiva(cfg) {
     // Las que entraron se quitan de la lista después de un momento; quedan solo las que hay que corregir.
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
-  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
+  const notaOpc = cfg.medsOpcional ? h('p', { class: 'hint cm-opcional' }, cfg.notaOpcional ? cfg.notaOpcional : cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
   return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
 }
 
@@ -2651,20 +2651,21 @@ function buscadorPaciente(inTel, inNom, nota) {
 V.receta = async () => {
   if (yo.role === 'medico') return recetaMedico();
   const [ops, meds] = await Promise.all([api('GET', '/api/operativos'), api('GET', '/api/catalogo/medicos')]);
+  // Nada es obligatorio al subir: el operativo, el médico, el lugar y el paciente se pueden poner después (se le recuerda).
   const recientes = ops.items.filter((o) => o.fecha >= new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)).reverse();
-  if (!recientes.length) return vista('Cargar receta', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Primero registra tu operativo'), 'Cada receta va ligada al centro donde la registras. ', h('a', { href: '#operativo' }, 'Registrar operativo')));
+  const opcionesOp = [{ value: '', label: 'Sin operativo (lo pones después)' }, ...recientes.map((o) => ({ value: o.id, label: `${o.centro}, ${o.municipio} (${fecha(o.fecha)})` }))];
   const ed = lineasEditor({ conMonto: false }); await ed.init();
   if (!ed.hayMeds()) return vista('Cargar receta', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay medicamentos en el catálogo'), 'La gerencia debe agregarlos primero.'));
   const opcionesMedico = () => meds.items.map((m) => ({ value: m.id, label: `${m.nombre}, ${m.especialidad}${m.estado === 'pendiente' ? ' (por validar)' : ''}` }));
-  let selMedico = campo('medicoId', 'Médico que prescribió', { options: opcionesMedico(), placeholder: 'Elige el médico', required: true });
+  let selMedico = campo('medicoId', 'Médico que prescribió', { options: opcionesMedico(), placeholder: 'Elige el médico' }, '(opcional)');
   const nuevoMed = h('details', { class: 'tarjeta', style: 'background:var(--canvas)' }, h('summary', { style: 'cursor:pointer;font-weight:600;color:var(--marino)' }, '¿El médico no está en la lista? Agrégalo'),
     h('div', { class: 'form-fila', style: 'margin-top:1rem' }, campo('m_nombre', 'Nombre del médico'), campo('m_especialidad', 'Especialidad'), campo('m_centro', 'Centro', {}, '(opcional)')));
   const foto = campo('adjunto', 'Foto de la receta', { type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf', capture: 'environment' }, '(opcional, hasta 5 MB)');
   const boton = h('button', { class: 'btn', type: 'submit' }, 'Guardar receta');
   const alertas = h('div', {});
   // Paciente: el teléfono lo identifica. Si ya existe, el nombre se completa solo y no se duplica.
-  const fTel = campo('paciente.telefono', 'Teléfono del paciente', { type: 'tel', inputmode: 'tel', autocomplete: 'off', required: true });
-  const fNom = campo('paciente.nombre', 'Nombre del paciente', { autocomplete: 'off', required: true });
+  const fTel = campo('paciente.telefono', 'Teléfono del paciente', { type: 'tel', inputmode: 'tel', autocomplete: 'off' }, '(opcional)');
+  const fNom = campo('paciente.nombre', 'Nombre del paciente', { autocomplete: 'off' }, '(opcional)');
   const pacNota = h('p', { class: 'hint paciente-nota', 'aria-live': 'polite' }, 'Escribe primero el teléfono: si el paciente ya está registrado, su nombre aparece solo.');
   const inTel = fTel.querySelector('input'); const inNom = fNom.querySelector('input');
   const pac = buscadorPaciente(inTel, inNom, pacNota);
@@ -2672,7 +2673,7 @@ V.receta = async () => {
   pacNota.textContent = 'Escribe el teléfono o el nombre: si el paciente ya está registrado, sus datos aparecen solos.';
   const pacBloque = h('div', {}, h('h2', {}, 'Paciente'), h('div', { class: 'form-fila' }, fTel, fNom), pacNota);
   const form = h('form', { class: 'tarjeta', novalidate: true },
-    campo('operativoId', 'Operativo', { options: recientes.map((o) => ({ value: o.id, label: `${o.centro}, ${o.municipio} (${fecha(o.fecha)})` })), value: recientes[0].id, required: true }),
+    campo('operativoId', 'Operativo', { options: opcionesOp, value: recientes[0]?.id ?? '' }, '(opcional)'),
     selMedico, nuevoMed, pacBloque,
     h('h2', {}, 'Medicamentos recetados'), h('p', { class: 'error', dataset: { for: 'items' } }), ed.el, h('div', { class: 'acciones' }, ed.boton),
     foto, h('div', { class: 'acciones' }, boton));
@@ -2681,8 +2682,8 @@ V.receta = async () => {
     const r = await enviar(form, boton, async () => {
       let medicoId = form.medicoId.value;
       if (nuevoMed.open && form.m_nombre.value.trim()) {
-        const op = recientes.find((o) => o.id === form.operativoId.value);
-        const m = await api('POST', '/api/catalogo/medicos', { nombre: form.m_nombre.value, especialidad: form.m_especialidad.value, centro: form.m_centro.value || op.centro, provincia: op.provincia, municipio: op.municipio })
+        const op = recientes.find((o) => o.id === form.operativoId.value) ?? {};
+        const m = await api('POST', '/api/catalogo/medicos', { nombre: form.m_nombre.value, especialidad: form.m_especialidad.value, centro: form.m_centro.value || op.centro, provincia: op.provincia ?? yo.province, municipio: op.municipio })
           .catch((err) => { throw Object.assign(err, { fields: Object.fromEntries(Object.entries(err.fields ?? {}).map(([k, v]) => [`m_${k}`, v])) }); });
         medicoId = m.item.id; meds.items.push(m.item);
       }
@@ -2693,19 +2694,21 @@ V.receta = async () => {
         const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = ko; fr.readAsDataURL(file); });
         adjunto = { nombre: file.name, tipo: file.type, base64: b64 };
       }
-      return api('POST', '/api/recetas', { operativoId: form.operativoId.value, medicoId: medicoId || undefined, items: ed.valores().filter((l) => l.medicamentoId), adjunto, paciente: pac.valor() });
+      const pv = pac.valor(); const conPac = pv.id || String(pv.telefono ?? '').replace(/\D/g, '') || String(pv.nombre ?? '').trim();
+      return api('POST', '/api/recetas', { operativoId: form.operativoId.value || undefined, medicoId: medicoId || undefined, items: ed.valores().filter((l) => l.medicamentoId), adjunto, ...(conPac ? { paciente: pv } : {}) });
     });
     if (r) {
-      estado(form.querySelector('.aviso'), 'ok', r.paciente?.nuevo === false ? `Receta guardada y sumada a ${r.paciente.nombre}.` : 'Receta guardada.');
+      const faltan = faltanTexto(r.receta);
+      estado(form.querySelector('.aviso'), 'ok', `${r.paciente?.nuevo === false ? `Receta guardada y sumada a ${r.paciente.nombre}.` : 'Receta guardada.'}${faltan ? ` Te falta ${faltan}: complétalo después en Mis recetas.` : ''}`);
       reiniciarPaciente();
       alertas.replaceChildren(...r.alertas.filter((a) => a.estado !== 'ok').map((a) => h('div', { class: `aviso ${a.estado === 'alerta' ? 'error' : ''}` },
         a.estado === 'alerta' ? `Alerta: en ${a.municipio} ya se recetaron ${fmtN.format(a.recetado)} unidades de ${a.medicamento} y las farmacias de la zona tienen ${fmtN.format(a.disponible)}. Coordina compra con el vendedor.` : `${a.medicamento}: ${a.mensaje}`)));
       form.adjunto.value = ''; ed.el.replaceChildren(); ed.boton.click();
-      if (nuevoMed.open) { nuevoMed.open = false; const nuevo = campo('medicoId', 'Médico que prescribió', { options: opcionesMedico(), placeholder: 'Elige el médico', required: true }); selMedico.replaceWith(nuevo); selMedico = nuevo; }
+      if (nuevoMed.open) { nuevoMed.open = false; const nuevo = campo('medicoId', 'Médico que prescribió', { options: opcionesMedico(), placeholder: 'Elige el médico' }, '(opcional)'); selMedico.replaceWith(nuevo); selMedico = nuevo; }
     }
   });
   // Varias por foto: cada foto es una fila con su médico, su paciente y sus medicamentos.
-  const selOp = campo('opMasivo', 'Operativo de estas recetas', { options: recientes.map((o) => ({ value: o.id, label: `${o.centro}, ${o.municipio} (${fecha(o.fecha)})` })), value: recientes[0].id });
+  const selOp = campo('opMasivo', 'Operativo de estas recetas', { options: opcionesOp, value: recientes[0]?.id ?? '' }, '(opcional)');
   const listaMed = meds.items.filter((m) => m.estado !== 'inactivo').sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   const catMed = { items: meds.items.filter((m) => m.estado !== 'inactivo'), especialidades: meds.especialidades ?? [] };
   const opElegido = () => recientes.find((o) => o.id === selOp.querySelector('select').value) ?? {};
@@ -2715,22 +2718,25 @@ V.receta = async () => {
     enlazarMedicoEst(med, est, catMed);
     const tel = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'off', placeholder: '809-000-0000', 'aria-label': 'Teléfono del paciente' });
     const nom = h('input', { autocomplete: 'off', placeholder: 'Nombre del paciente', 'aria-label': 'Nombre del paciente' });
-    const nota = h('small', { class: 'hint pac-nota' });
-    const lNom = h('label', {}, h('span', {}, 'Nombre del paciente'), nom);
-    const nodos = h('div', { class: 'cm-extras' }, ...med.nodos, ...est.nodos, h('label', {}, h('span', {}, 'Teléfono del paciente'), tel), lNom, nota);
+    const nota = h('small', { class: 'hint pac-nota' }, 'Médico, lugar y paciente: opcionales. Si no los tienes ahora, ponlos después.');
+    const lNom = h('label', {}, h('span', {}, 'Nombre del paciente (opcional)'), nom);
+    const nodos = h('div', { class: 'cm-extras' }, ...med.nodos, ...est.nodos, h('label', {}, h('span', {}, 'Teléfono del paciente (opcional)'), tel), lNom, nota);
     const pac = buscadorPaciente(tel, nom, nota);
+    const conPac = () => pac.valor().id || String(tel.value).replace(/\D/g, '') || nom.value.trim();
     return {
       nodos,
-      valores: () => ({ medico: med, paciente: pac.valor(), establecimientoId: est.valor() }),
-      valido: () => med.valido() ?? (pac.valor().id ? null : String(tel.value).replace(/\D/g, '').length < 10 ? 'Escribe el teléfono del paciente o elige un paciente ya registrado por su nombre.' : !pac.conocido() && nom.value.trim().length < 3 ? 'Escribe el nombre del paciente.' : null),
+      valores: () => ({ medico: med, paciente: conPac() ? pac.valor() : null, establecimientoId: est.valor() }),
+      // Solo se revisa lo que se empezó a escribir: el paciente, si se puso, debe quedar completo.
+      valido: () => med.valido() ?? (!conPac() || pac.valor().id ? null : String(tel.value).replace(/\D/g, '').length < 10 ? 'Escribe el teléfono completo del paciente, o deja los dos campos del paciente vacíos.' : !pac.conocido() && nom.value.trim().length < 3 ? 'Escribe el nombre del paciente.' : null),
     };
   };
   const cmR = cargaMasiva({
     nombre: 'receta', meds: await medicamentos(), conPrecio: false, etiquetaCant: 'Cantidad indicada', extras: extrasReceta, medsOpcional: true,
+    notaOpcional: 'Puedes enviar solo la foto. El operativo, el médico, el lugar, el paciente y los medicamentos los completas después en Mis recetas; el sistema te lo recordará hasta que estén completos.',
     arriba: h('div', {}, h('div', { class: 'form-fila' }, selOp), h('p', { class: 'hint' }, '¿El médico no está en la lista? Elige "No está en la lista" y escribe su nombre, apellido y especialidad. Queda guardado para la próxima vez.')),
-    enviar: async ({ items, foto, huella, dhash, extras }) => api('POST', '/api/recetas', { operativoId: selOp.querySelector('select').value, medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined, paciente: extras.paciente, items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
+    enviar: async ({ items, foto, huella, dhash, extras }) => api('POST', '/api/recetas', { operativoId: selOp.querySelector('select').value || undefined, medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined, ...(extras.paciente ? { paciente: extras.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
-  return vistaS('receta', ['fotos', 'una'], 'Cargar recetas', 'Sube todas las fotos de las prescripciones de una vez, o regístralas una por una. Cada receta lleva su médico, su paciente y los medicamentos de FERSUAZ que se recetaron.',
+  return vistaS('receta', ['fotos', 'una'], 'Cargar recetas', 'Sube todas las fotos de las prescripciones de una vez, o regístralas una por una. Ningún dato es obligatorio ahora: lo que falte lo completas después.',
     S('fotos', 'Varias por foto', cmR.el), S('una', 'Una por una', alertas, form));
 };
 /**
@@ -3207,7 +3213,11 @@ async function calendarioRecetasVista(mes, filas, cols) {
   return [kpis, sinMeta ? h('p', { class: 'hint' }, 'Todavía no tienes meta de recetas este mes: el calendario cuenta tus recetas igual. Cuando la gerencia la active, verás tu meta de cada día.') : h('p', { class: 'hint' }, 'Cada día muestra tus recetas aprobadas sobre la meta del día. Las pendientes aún no cuentan. Toca un día para ver sus recetas.'),
     h('section', { class: 'tarjeta rc-tarjeta' }, grid, leyenda), detalle];
 }
-const faltaDatosReceta = (r) => (r.cargadoPor ?? r.promotoraId) === yo.id && r.estado !== 'rechazada' && (!r.medicoId || !r.establecimientoId);
+/** Lo que le falta a una receta (igual que faltanDatosReceta del servidor): médico, lugar, paciente y medicamentos. */
+const faltanDeReceta = (r) => (!r || ['rechazada', 'anulada'].includes(r.estado) ? [] : [!r.medicoId && 'médico', !r.establecimientoId && 'lugar', !(r.pacienteId || r.paciente) && 'paciente', !(r.items ?? []).length && 'medicamentos'].filter(Boolean));
+const unirY = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}` : xs[0] ?? '');
+const faltanTexto = (r) => unirY(faltanDeReceta(r).map((k) => (k === 'medicamentos' ? 'los medicamentos' : `el ${k}`)));
+const faltaDatosReceta = (r) => (r.cargadoPor ?? r.promotoraId) === yo.id && r.promotoraId && faltanDeReceta(r).length > 0;
 /** Quien cargó la receta completa después el médico y el establecimiento (no son obligatorios al subir ni al aprobar). */
 async function completarDatosReceta(r) {
   const cat = await api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] }));
@@ -3217,15 +3227,36 @@ async function completarDatosReceta(r) {
   const est = selectorEstablecimiento({ preferir: pref, valor: r.establecimientoId });
   enlazarMedicoEst(med, est, catMed);
   if (r.medicoId) med.poner?.(r.medicoId);
+  // Paciente (si falta) y medicamentos (si faltan y la receta sigue pendiente): los representantes los completan aquí.
+  const rep = yo.role === 'representante';
+  const sinPac = rep && !(r.pacienteId || r.paciente);
+  const tel = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'off', placeholder: '809-000-0000', 'aria-label': 'Teléfono del paciente' });
+  const nom = h('input', { autocomplete: 'off', placeholder: 'Nombre del paciente', 'aria-label': 'Nombre del paciente' });
+  const notaPac = h('small', { class: 'hint pac-nota' });
+  const lTel = h('label', {}, h('span', {}, 'Teléfono del paciente'), tel); const lNom = h('label', {}, h('span', {}, 'Nombre del paciente'), nom);
+  const pac = sinPac ? buscadorPaciente(tel, nom, notaPac) : null; // las cajas ya están en su etiqueta (el buscador se pega debajo)
+  const conPac = () => pac && (pac.valor().id || String(tel.value).replace(/\D/g, '') || nom.value.trim());
+  const sinMeds = rep && !(r.items ?? []).length && (!r.estado || r.estado === 'pendiente');
+  const ed = sinMeds ? lineasEditor({ conMonto: false }) : null;
+  if (ed) { await ed.init(); ed.boton.click(); }
+  const faltan = faltanTexto(r);
   const { d, espera } = dialogoPR('Completar datos de la receta', h('div', { class: 'cm-extras cm-extras-med' },
-    h('p', { class: 'hint' }, `Receta del ${fecha(r.fecha)}: ${medsTexto(r.items)}. Pon el médico y el establecimiento si los sabes; ninguno es obligatorio.`), ...med.nodos, ...est.nodos), { ok: 'Guardar datos' });
+    h('p', { class: 'hint' }, `Receta del ${fecha(r.fecha)}${(r.items ?? []).length ? `: ${medsTexto(r.items)}` : ''}. ${faltan ? `Le falta ${faltan}. ` : ''}Pon lo que sepas ahora; lo que quede, lo completas otro día.`),
+    ...med.nodos, ...est.nodos,
+    sinPac ? lTel : null, sinPac ? lNom : null, sinPac ? notaPac : null,
+    ed ? h('div', { class: 'cdr-meds' }, h('strong', {}, 'Medicamentos recetados'), ed.el, h('div', { class: 'acciones' }, ed.boton)) : null), { ok: 'Guardar datos', ancho: Boolean(ed) });
   d.querySelector('form').addEventListener('submit', async (e) => {
     if (e.submitter?.value !== 'ok') return;
     e.preventDefault();
     try {
       const medicoId = (await med.valor()) || null; const establecimientoId = est.valor();
-      const body = { ...(medicoId ? { medicoId } : {}), ...(establecimientoId ? { establecimientoId } : {}) };
-      if (!Object.keys(body).length) { aviso('Elige el médico o el establecimiento.', 'error'); return; }
+      if (conPac() && !pac.valor().id) {
+        if (String(tel.value).replace(/\D/g, '').length < 10) { aviso('Escribe el teléfono completo del paciente, o deja el paciente vacío.', 'error'); return; }
+        if (!pac.conocido() && nom.value.trim().length < 3) { aviso('Escribe el nombre del paciente.', 'error'); return; }
+      }
+      const items = ed ? ed.valores().filter((l) => l.medicamentoId) : [];
+      const body = { ...(medicoId ? { medicoId } : {}), ...(establecimientoId ? { establecimientoId } : {}), ...(conPac() ? { paciente: pac.valor() } : {}), ...(items.length ? { items } : {}) };
+      if (!Object.keys(body).length) { aviso('Pon al menos un dato: el médico, el lugar, el paciente o los medicamentos.', 'error'); return; }
       await api('POST', `/api/recetas/${r.id}/completar`, body);
       d.close('ok');
     } catch (err) { aviso(err.message, 'error'); }
@@ -3257,16 +3288,16 @@ V.misRecetas = async () => {
     { t: 'Médico', v: (r) => [r.medico, sub(r.especialidad)] },
     ...(!propio ? [{ t: 'Cargada por', v: (r) => [r.cargadoPorNombre, sub(r.cargadoPorRol)] }] : []),
     { t: 'Paciente', v: (r) => r.paciente ? [r.paciente.nombre, sub(r.paciente.telefono)] : h('span', { style: 'color:var(--texto-2)' }, 'Sin registrar') },
-    { t: 'Lugar', v: (r) => [r.lugar ?? r.municipio, sub(`${r.municipio}, ${r.provincia}`)] },
+    { t: 'Lugar', v: (r) => (r.municipio === 'Por confirmar' && !r.lugar ? h('span', { style: 'color:var(--texto-2)' }, r.provincia && r.provincia !== 'Por confirmar' ? `${r.provincia} (municipio por confirmar)` : 'Por confirmar') : [r.lugar ?? r.municipio, sub(`${r.municipio}, ${r.provincia}`)]) },
     { t: 'Medicamentos', v: (r) => meds(r) },
     { t: 'Estado', v: (r) => [chip(r.estado), r.motivo ? sub(r.motivo) : null, r.nota ? sub(`Nota: ${r.nota}`) : null] },
     { t: 'Foto', v: (r) => r.adjunto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => ({ clave: x.adjunto.clave, nombre: `Receta del ${fecha(x.fecha)}`, detalle: `${x.medico} · ${meds(x)} · ${ESTADO_RECETA[x.estado] ?? x.estado}` }))) }, 'Ver foto') : 'Sin foto' },
   ];
   if (yo.role === 'representante') cols.push({ t: '', v: (r) => (faltaDatosReceta(r) ? h('button', { class: 'btn btn-peq', type: 'button', onclick: () => completarDatosReceta(r) }, 'Completar datos') : null) });
   if (soloFaltan) {
-    return vista('Recetas por completar', `${fmtN.format(items.length)} receta(s) sin médico o sin establecimiento. No es obligatorio, pero con esos datos tus indicadores salen completos.`,
+    return vista('Recetas por completar', `${fmtN.format(items.length)} receta(s) con datos por completar: médico, lugar, paciente o medicamentos. Con esos datos tus indicadores y tus metas salen completos.`,
       h('p', {}, h('a', { class: 'btn-enlace', href: '#misRecetas' }, 'Ver todas mis recetas')),
-      tabla(cols, items, ['No tienes recetas por completar', 'Todas tienen médico y establecimiento.'], { porPagina: 20 }));
+      tabla([...cols.slice(0, -1), { t: 'Le falta', v: (r) => h('span', { class: 'chip pendiente' }, faltanDeReceta(r).join(', ')) }, cols.at(-1)], items, ['No tienes recetas por completar', 'Todas tienen sus datos completos.'], { porPagina: 20 }));
   }
   const resumen = (vs) => Object.entries(ESTADO_RECETA).map(([k, l]) => `${fmtN.format(vs.filter((r) => r.estado === k).length)} ${l.toLowerCase()}(s)`).join(' · ');
   const lista = () => listaFiltrada(`recetas-${mes}`, filas, campos, (vs, activos) => { vistos = vs; return tabla(cols, vs, activos ? ['Ninguna receta con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay recetas en este mes', 'Las recetas que se carguen aparecerán aquí.'], { porPagina: 25 }); }, resumen);
@@ -7253,7 +7284,7 @@ async function datosPendientes() {
   }
   if (yo.role === 'representante') {
     const { items } = await api('GET', '/api/recetas');
-    return { tipo: 'recetas', items: items.filter((r) => (r.cargadoPor ?? r.promotoraId) === yo.id && r.estado !== 'rechazada' && (!r.medicoId || !r.establecimientoId)) };
+    return { tipo: 'recetas', items: items.filter(faltaDatosReceta) };
   }
   return { tipo: null, items: [] };
 }
@@ -7263,7 +7294,7 @@ async function tareaDatosPendientes() {
   if (!n) return null;
   const [txt, sub, enlace, btn] = p.tipo === 'vouchers'
     ? [`Tienes ${fmtN.format(n)} voucher${n === 1 ? '' : 's'} sin medicamentos`, 'Agrega el medicamento y el monto de cada uno para que se revisen más rápido.', '#misVouchers?faltan=1', 'Agregar medicamentos']
-    : [`Tienes ${fmtN.format(n)} prescripci${n === 1 ? 'ón' : 'ones'} sin médico o sin establecimiento`, 'No es obligatorio, pero con esos datos tus indicadores por médico y por lugar salen completos.', '#misRecetas?faltan=1', 'Completar datos'];
+    : [`Tienes ${fmtN.format(n)} receta${n === 1 ? '' : 's'} con datos por completar`, (() => { const c = {}; p.items.forEach((r) => faltanDeReceta(r).forEach((k) => { c[k] = (c[k] ?? 0) + 1; })); return `Faltan: ${Object.entries(c).map(([k, v]) => `${fmtN.format(v)} sin ${k}`).join(', ')}. Complétalas para que tus indicadores y tus metas salgan bien.`; })(), '#misRecetas?faltan=1', 'Completar datos'];
   return h('section', { class: 'tarea-datos', 'aria-label': 'Tarea pendiente' },
     h('span', { class: 'tarea-datos-n', 'aria-hidden': 'true' }, fmtN.format(n)),
     h('div', {}, h('strong', {}, txt), h('p', {}, sub)),

@@ -18,6 +18,14 @@ export const esPromotora = (u) => esActivo(u) && u.role === 'representante' && u
 export const POSICIONES_RECETA = Object.freeze(['Promotora', 'Visitador', 'Vendedor', 'PVC']);
 export const cargaRecetas = (u) => esActivo(u) && u.role === 'representante' && POSICIONES_RECETA.includes(u.position);
 export const esMedico = (u) => esActivo(u) && u.role === 'medico';
+/**
+ * Datos que le faltan a una receta cargada por un representante: nada es obligatorio al subirla,
+ * pero quien la cargó debe completarlos después (le sale como tarea y se le recuerda).
+ */
+export function faltanDatosReceta(r) {
+  if (!r || ['rechazada', 'anulada'].includes(r.estado)) return [];
+  return [!r.medicoId && 'médico', !r.establecimientoId && 'lugar', !r.pacienteId && 'paciente', !(r.items ?? []).length && 'medicamentos'].filter(Boolean);
+}
 /** Solo las recetas aprobadas cuentan en metas, reportes y alertas. Las de antes de la revisión quedaron aprobadas. */
 export const recetaAprobada = (r) => (r.estado ?? 'aprobada') === 'aprobada';
 export const esVendedor = (u) => esActivo(u) && u.role === 'representante' && u.position === 'Vendedor';
@@ -679,13 +687,20 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const e = {};
       let op = null; let lugar = null; let fecha = null; let med = null;
       if (promotora) {
-        op = input.operativoId && (await data.get('operativos', input.operativoId));
-        if (!op || op.promotoraId !== actor.id) e.operativoId = 'Elige uno de tus operativos.';
-        else fecha = op.fecha;
-        // Médico, establecimiento y medicamentos son opcionales al subir: la revisión los completa antes de aprobar.
+        // Nada es obligatorio al subir (operativo, médico, lugar, paciente ni medicamentos): quien la cargó lo completa
+        // después y se le recuerda. Si hay operativo, debe ser suyo.
+        if (input.operativoId) {
+          op = await data.get('operativos', String(input.operativoId));
+          if (!op || op.promotoraId !== actor.id) { e.operativoId = 'Elige uno de tus operativos.'; op = null; }
+        }
         if (input.medicoId) { med = await data.get('medicos', String(input.medicoId)); if (!med || med.estado === 'inactivo') e.medicoId = 'Ese médico no está registrado. Elígelo de la lista o agrégalo.'; }
         const est = await establecimientoDe(e, input.establecimientoId);
-        if (est) lugar = { establecimientoId: est.id };
+        fecha = op?.fecha ?? (input.fecha || hoy());
+        if (!op) { if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha de la receta.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.'; }
+        // Ubicación para la zona: el operativo, el establecimiento, su último operativo o su provincia.
+        const ultimoOp = op || est ? null : (await data.list('operativos', { promotoraId: actor.id })).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
+        const base = op ?? est ?? ultimoOp ?? { provincia: actor.province || 'Por confirmar', municipio: 'Por confirmar' };
+        lugar = { establecimientoId: est?.id ?? null, provincia: base.provincia || 'Por confirmar', municipio: base.municipio || 'Por confirmar' };
       } else {
         const ficha = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
         if (!ficha) throw new HttpError(409, 'Tu cuenta de médico no tiene ficha. Pide a la gerencia que la revise.');
@@ -701,7 +716,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       // Paciente: el teléfono lo identifica. Si ya existe, se usa el mismo (no se duplica su contacto).
       // También se puede elegir por nombre un paciente ya registrado (su teléfono queda guardado, no se reescribe).
       let paciente = null; let tel = null;
-      const conPaciente = promotora || input.paciente?.id || String(input.paciente?.telefono ?? '').replace(/\D/g, '') || normalizeName(input.paciente?.nombre);
+      const conPaciente = input.paciente?.id || String(input.paciente?.telefono ?? '').replace(/\D/g, '') || normalizeName(input.paciente?.nombre);
       if (conPaciente && input.paciente?.id) {
         const p = await data.get('pacientes', String(input.paciente.id));
         if (!p || !(await pacientesVisibles(actor, await data.list('recetas')))(p)) e['paciente.nombre'] = 'Ese paciente no está en tu zona. Escribe su teléfono.';
@@ -732,8 +747,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         medicoId: med?.id ?? null, fecha, provincia: op?.provincia ?? lugar.provincia, municipio: op?.municipio ?? lugar.municipio,
         items: lineas, adjunto, pacienteId: paciente?.id ?? null, fotoHuella: huella, fotoDhash: dhash, estado: 'pendiente',
       });
-      await audit({ actorId: actor.id, action: 'receta_registrada', entity: 'receta', entityId: r.id, after: { items: lineas.length, pacienteNuevo, por: promotora ? 'promotora' : 'medico' } });
-      const alertas = promotora ? await promotoras.alertasZona(op.provincia, op.municipio, op.fecha.slice(0, 7), lineas.map((l) => l.medicamentoId)) : [];
+      await audit({ actorId: actor.id, action: 'receta_registrada', entity: 'receta', entityId: r.id, after: { items: lineas.length, pacienteNuevo, por: promotora ? 'promotora' : 'medico', faltan: promotora ? faltanDatosReceta(r) : [] } });
+      const alertas = promotora && lineas.length && r.municipio !== 'Por confirmar' ? await promotoras.alertasZona(r.provincia, r.municipio, String(r.fecha).slice(0, 7), lineas.map((l) => l.medicamentoId)) : [];
       return { receta: r, alertas, paciente: paciente ? { id: paciente.id, nombre: paciente.nombre, nuevo: pacienteNuevo } : null };
     },
     /** Revisión de recetas: la gestión aprueba o rechaza (con motivo). Solo las aprobadas cuentan. */
@@ -760,8 +775,12 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       permitir(gestion || propia, 'No tienes permiso para revisar recetas.');
       if (propia) {
         if (['rechazada', 'rechazado', 'anulada'].includes(r.estado)) throw new HttpError(409, 'Esta receta ya no se puede completar.');
-        input = { ...(input.medicoId !== undefined ? { medicoId: input.medicoId } : {}), ...(input.establecimientoId !== undefined ? { establecimientoId: input.establecimientoId } : {}) };
-        permitir(Object.keys(input).length, 'Solo puedes completar el médico y el establecimiento de tus recetas.');
+        // Completa lo que faltó al subir: médico, lugar y paciente (siempre); medicamentos solo mientras está pendiente.
+        // (El paciente y los medicamentos, solo los representantes; el médico completa médico y lugar.)
+        const pendiente = !r.estado || r.estado === 'pendiente'; const rep = cargaRecetas(actor);
+        input = { ...(input.medicoId !== undefined ? { medicoId: input.medicoId } : {}), ...(input.establecimientoId !== undefined ? { establecimientoId: input.establecimientoId } : {}),
+          ...(rep && input.paciente ? { paciente: input.paciente } : {}), ...(rep && pendiente && Array.isArray(input.items) && input.items.length ? { items: input.items } : {}) };
+        permitir(Object.keys(input).length, 'Solo puedes completar el médico, el lugar, el paciente y los medicamentos de tus recetas.');
       } else if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen recetas pendientes.');
       const e = {}; const patch = {};
       if (input.items !== undefined) {
@@ -775,12 +794,36 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         patch.medicoId = m?.id ?? null;
       }
       if (input.establecimientoId !== undefined) patch.establecimientoId = (await establecimientoDe(e, input.establecimientoId))?.id ?? null;
+      // Paciente: uno ya registrado (por id) o teléfono + nombre (si el teléfono ya existe, se usa ese paciente; no se duplica).
+      let pacienteNuevo = null;
+      if (input.paciente) {
+        const pin = input.paciente;
+        if (pin.id) {
+          const p = await data.get('pacientes', String(pin.id));
+          if (!p || !(await pacientesVisibles(actor, await data.list('recetas')))(p)) e['paciente.nombre'] = 'Ese paciente no está en tu zona. Escribe su teléfono.';
+          else patch.pacienteId = p.id;
+        } else {
+          const tel = telefonoRD(pin.telefono); const nombre = normalizeName(pin.nombre);
+          if (!tel) e['paciente.telefono'] = 'Escribe el teléfono del paciente (809, 829 u 849 y 7 dígitos).';
+          else {
+            const ya = (await data.list('pacientes', { telefono: tel }))[0];
+            if (ya) patch.pacienteId = ya.id;
+            else if (nombre.length < 3) e['paciente.nombre'] = 'Escribe el nombre del paciente.';
+            else pacienteNuevo = { telefono: tel, nombre };
+          }
+        }
+      }
+      if (Object.keys(e).length) invalido(e);
+      if (pacienteNuevo) {
+        try { patch.pacienteId = (await data.insert('pacientes', { ...pacienteNuevo, creadoPor: actor.id })).id; }
+        catch { patch.pacienteId = (await data.list('pacientes', { telefono: pacienteNuevo.telefono }))[0]?.id ?? null; }
+      }
       if (Object.keys(e).length) invalido(e);
       if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
       const out = await data.update('recetas', r.id, patch);
       await audit({ actorId: actor.id, action: propia ? 'receta_completada_por_quien_cargo' : 'receta_corregida_en_revision', entity: 'receta', entityId: r.id,
-        before: { items: (r.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: r.medicoId ?? null, establecimientoId: r.establecimientoId ?? null },
-        after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
+        before: { items: (r.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: r.medicoId ?? null, establecimientoId: r.establecimientoId ?? null, pacienteId: r.pacienteId ?? null },
+        after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.unidades}`), medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null, pacienteId: out.pacienteId ?? null } });
       return out;
     },
     async decidirRecetasLote(actor, { ids, aprobar, motivo, corregible } = {}) {
