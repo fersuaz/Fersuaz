@@ -709,6 +709,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         if (!lugar) e.establecimientoId = 'Elige uno de tus lugares de trabajo.';
         fecha = input.fecha ?? hoy();
         if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha de la receta.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
+        // Mes calendario cerrado: el médico ya no carga recetas de ese mes (cuentan para el mes en curso).
+        else if (fecha.slice(0, 7) < hoy().slice(0, 7)) e.fecha = 'Ese mes ya cerró. Carga la receta con una fecha de este mes.';
         if (input.medicoId && input.medicoId !== ficha.id) { med = await data.get('medicos', String(input.medicoId)); if (!med || med.estado === 'inactivo') e.medicoId = 'Ese médico no está registrado. Elígelo de la lista o agrégalo.'; }
         else med = ficha;
       }

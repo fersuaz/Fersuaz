@@ -2274,3 +2274,9 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .pa-parecidos { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .pa-parecidos li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .65rem; border: 1px solid var(--linea, #C7D6E3); border-radius: 10px; background: var(--canvas, #F5F8FB); }
 .mp-tipo { margin: 0 0 .75rem; }
+
+/* Cargar recetas (médico): su nombre fijo por defecto; "otro médico" solo si hace falta. */
+.med-yo { display: grid; gap: .2rem; padding: .6rem .75rem; border: 1px solid var(--linea); border-radius: 12px; background: var(--canvas, #F5F8FB); }
+.med-yo-etq { font-size: .8rem; color: var(--texto-2); }
+.med-yo strong { color: var(--marino); }
+.med-yo .med-otro { margin-top: .2rem; }
