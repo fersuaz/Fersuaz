@@ -293,7 +293,15 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       const ps = (porCiclo.get(c) ?? []).sort((a, b) => a.mes.localeCompare(b.mes));
       const liq = liquidarCicloAnual({ periodos: ps.map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
       const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
-      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado })), ...liq, arrastreRecibido: arrastre });
+      // Cada mes con sus medicamentos con apoyo (categoría y % de prescripción), también los que no generan monto:
+      // así el médico ve que sí apoyó, pero que esa categoría no tiene aporte (o no llegó al % mínimo).
+      const cats = new Map((cfg?.config.categorias ?? []).map((k) => [k.id, k]));
+      const medsMes = (x) => (x.resultado?.meds ?? []).filter((m) => (Number(m.pct) || 0) > 0 || (Number(m.cajas) || 0) > 0).map((m) => {
+        const k = cats.get(m.categoria);
+        return { medicamentoId: m.medicamentoId, medicamento: m.medicamento ?? null, categoria: m.categoria ?? null, categoriaNombre: k?.etiqueta ?? null, pct: Number(m.pct) || 0, monto: Number(m.monto) || 0,
+          motivo: Number(m.monto) > 0 ? null : !k || !(Number(k.monto) > 0) ? 'sin_monto' : (Number(m.pct) || 0) < (Number(k.pctMinimo) || 0) ? 'bajo_minimo' : 'sin_monto' };
+      });
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado, fuera: Boolean(x.resultado?.fueraDeModalidad), meds: medsMes(x) })), ...liq, arrastreRecibido: arrastre });
       if (liq.completo) arrastre = liq.pendienteElegibilidad;
     }
     return out;

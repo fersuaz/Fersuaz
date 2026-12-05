@@ -1652,7 +1652,7 @@ function cicloVisual(c) {
   const meses = c.meses ?? [];
   const cajas = Array.from({ length: c.meta }, (_, i) => {
     const m = meses[i];
-    return h('span', { class: `ciclo-mes${m ? (m.logrado ? ' logrado' : ' fallido') : ''}`, title: m ? `${m.mes}: ${m.logrado ? 'logrado' : 'sin logro'}` : 'Por venir' });
+    return h('span', { class: `ciclo-mes${m ? (m.logrado ? ' logrado' : ' fallido') : ''}`, title: m ? `${m.mes}: ${m.logrado ? 'logrado' : 'sin apoyo en una categoría con monto'}` : 'Por venir' });
   });
   return h('div', { class: 'ciclo-visual' }, h('div', { class: 'ciclo-cajas', role: 'img', 'aria-label': `Ciclo ${c.ciclo}: ${c.logrados} logrado(s), ${c.fallidos} sin logro, faltan ${c.faltan} de ${c.meta}` }, cajas),
     h('small', { class: 'hint' }, `Ciclo ${c.ciclo}: ${fmtN.format(c.logrados)} logrado(s) de ${fmtN.format(c.meta)}${c.faltan ? `, faltan ${fmtN.format(c.faltan)} mes(es)` : ', completo'}`));
@@ -2267,7 +2267,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   const cifras = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
     kpi('Listo para pagar', RD(listos.reduce((s, x) => s + x.monto, 0)), listos.length ? `${fmtN.format(listos.length)} período(s)` : 'Nada listo todavía', { destacada: true }),
     kpi(p.tipo === 'mensual' ? 'Proyección anual' : 'Generado', RD(p.tipo === 'mensual' ? p.proyeccionAnual : p.totales.generado), p.tipo === 'mensual' ? `${RD(p.montoMensual)} al mes` : `${fmtN.format(p.totales.mesesCerrados)} mes(es) cerrado(s)`),
-    kpi(p.tipo === 'anual' ? 'En espera del ciclo' : 'Pendiente o diferido', RD(p.totales.pendiente), p.tipo === 'anual' ? (p.ciclos?.at(-1) && !p.ciclos.at(-1).completo ? `Se paga al cerrar ${nombreMesLargo(p.ciclos.at(-1).hasta)}, si cumple` : 'Espera cumplir condiciones') : 'Espera cumplir condiciones'),
+    kpi(p.tipo === 'anual' ? 'En espera del ciclo' : 'Pendiente o diferido', RD(p.totales.pendiente), p.tipo === 'anual' ? (p.ciclos?.at(-1) && !p.ciclos.at(-1).completo ? 'Se paga al cumplir los meses mínimos de cada medicamento' : 'Espera cumplir condiciones') : 'Espera cumplir condiciones'),
     kpi('Pagado', RD(p.totales.pagado), `${fmtN.format(p.pagos.length)} pago(s)`));
   // Por pagar como tarjetas
   const porPagar = p.porPagar.length ? h('div', { class: 'pm-pagos' }, p.porPagar.map((x) => h('article', { class: `pm-pago${x.listo ? ' listo' : ''}` },
@@ -2283,15 +2283,41 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     const c = enCurso; const pct = Math.round((c.logrados / Math.max(1, c.meta)) * 100);
     const espera = Object.values(c.pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0);
     const pagoEn = (p.mapa ?? []).find((x) => x.estado === 'en_curso');
+    // Cada mes cerrado se puede tocar: muestra sus medicamentos con apoyo, su categoría y su % de prescripción.
+    // Rojo: el mes no apoyó en una categoría con monto (no cuenta), aunque haya apoyo en una categoría sin monto.
+    const detalleMes = h('div', { class: 'cd-mes-detalle', 'aria-live': 'polite' });
+    const botonesMes = [];
+    const verMes = (m, b) => {
+      botonesMes.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const meds = m.meds ?? [];
+      const linea = (x) => h('li', { class: x.monto > 0 ? 'con-monto' : 'sin-monto' },
+        h('strong', {}, x.medicamento ?? nombreMed2(x.medicamentoId)),
+        h('span', { class: 'chip' }, `${x.categoria ?? 'Sin categoría'}${x.categoriaNombre && x.categoriaNombre !== x.categoria ? `, ${x.categoriaNombre}` : ''}`),
+        h('span', {}, `${fmtN.format(x.pct)} % de prescripción`),
+        h('span', { class: 'cd-md-monto' }, x.monto > 0 ? `Vale ${RD(x.monto)} en el ciclo` : x.motivo === 'bajo_minimo' ? 'Apoya, pero no llega al % mínimo de su categoría' : 'Apoya, pero su categoría no tiene monto de aporte'));
+      detalleMes.replaceChildren(...[h('h3', {}, `${nombreMesLargo(m.mes)}: `, m.fuera ? 'en otra modalidad' : m.logrado ? 'mes logrado' : 'no cuenta como mes de apoyo'),
+        m.fuera ? null : meds.length ? h('ul', { class: 'cd-md-lista' }, meds.map(linea))
+          : h('p', { class: 'hint' }, 'Sin prescripciones de los medicamentos del aporte este mes.'),
+        !m.fuera && !m.logrado && meds.length ? h('p', { class: 'hint' }, 'Solo cuentan los meses con apoyo en una categoría que tiene monto de aporte (y que llega a su % mínimo).') : null].filter(Boolean));
+    };
     const meses = Array.from({ length: c.meta }, (_, i) => { const m = c.meses?.[i]; const mes = m?.mes ?? sumarMes(c.desde, i);
-      return h('li', { class: `cd-mes${m ? (m.logrado ? ' logrado' : ' fallido') : ''}`, title: `${nombreMesLargo(mes)}: ${m ? (m.logrado ? 'logrado' : 'sin logro') : 'por venir'}` },
-        h('span', { class: 'cd-mes-marca', 'aria-hidden': 'true' }, m ? (m.logrado ? '✓' : '–') : ''), h('span', { class: 'cd-mes-nom' }, mesCorto(mes))); });
+      const estado = m ? (m.logrado ? 'logrado' : 'sin apoyo con monto') : 'por venir';
+      const marca = h('span', { class: 'cd-mes-marca', 'aria-hidden': 'true' }, m ? (m.logrado ? '✓' : '✕') : '');
+      const b = m ? h('button', { type: 'button', class: 'cd-mes-btn', 'aria-pressed': 'false', 'aria-label': `${nombreMesLargo(mes)}: ${estado}. Ver detalle`, onclick: () => verMes(m, b) }, marca, h('span', { class: 'cd-mes-nom' }, mesCorto(mes))) : null;
+      if (b) botonesMes.push(b);
+      return h('li', { class: `cd-mes${m ? (m.logrado ? ' logrado' : ' fallido') : ''}`, title: `${nombreMesLargo(mes)}: ${estado}` },
+        b ?? [marca, h('span', { class: 'cd-mes-nom' }, mesCorto(mes))]); });
+    const ultimoMes = c.meses?.length ? c.meses[c.meses.length - 1] : null;
+    if (ultimoMes) verMes(ultimoMes, botonesMes.at(-1));
     return h('section', { class: 'tarjeta cd', 'aria-labelledby': 'cd-t' },
       h('header', { class: 'cd-cab' },
-        h('div', {}, h('h2', { id: 'cd-t' }, `Ciclo ${c.ciclo} en curso`), h('p', { class: 'hint' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)}${pagoEn ? ` · se paga ${rangoPago(pagoEn).replace(/^Del/, 'del')}` : ''}`)),
+        // Anual: se paga cada medicamento al cumplir sus meses mínimos (según su categoría en Close Up), no la 4.ª semana.
+        h('div', {}, h('h2', { id: 'cd-t' }, `Ciclo ${c.ciclo} en curso`), h('p', { class: 'hint' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)} · cada medicamento se paga al cumplir sus meses mínimos de apoyo`)),
         h('div', { class: 'cd-avance' }, h('strong', {}, `${fmtN.format(c.logrados)}`, h('small', {}, ` de ${fmtN.format(c.meta)}`)), h('span', {}, 'meses logrados'))),
       h('div', { class: 'cd-barra', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(c.meta), 'aria-valuenow': String(c.logrados), 'aria-label': `Avance del ciclo: ${c.logrados} de ${c.meta} meses` }, h('span', { style: `--w:${pct}%` })),
       h('ol', { class: 'cd-meses', style: `--n:${c.meta}`, 'aria-label': 'Meses del ciclo' }, meses),
+      h('p', { class: 'cd-leyenda hint' }, h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley logrado' }), 'Mes logrado'), h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley fallido' }), 'Sin apoyo en una categoría con monto (no cuenta)'), h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley' }), 'Por venir'), h('span', {}, 'Toca un mes para ver su detalle.')),
+      detalleMes,
       h('dl', { class: 'cd-cifras' },
         h('div', {}, h('dt', {}, 'Generado en el ciclo'), h('dd', {}, RD(c.generado))),
         h('div', {}, h('dt', {}, 'A pagar si se cerrara hoy'), h('dd', {}, RD(c.pagable))),
@@ -2348,7 +2374,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
         cicloActual,
         p.porPagar.length ? seccion('Por pagar', porPagar) : null,
         mapaDePagos([p], { titulo: soloLectura ? 'Calendario de tus pagos' : 'Calendario de pagos', conModalidad: false,
-          texto: p.tipo === 'anual' ? 'El ciclo se paga la 4.ª semana del mes siguiente a su cierre, si cumple los meses mínimos.' : 'Cada mes se paga la 4.ª semana del mes siguiente, si está activo y cumple la meta.' }),
+          texto: p.tipo === 'anual' ? 'Cada medicamento se paga cuando cumple sus meses mínimos de apoyo, según su categoría en Close Up (que se actualiza el 18 de cada mes).' : 'Cada mes se paga la 4.ª semana del mes siguiente, si está activo y cumple la meta.' }),
         ciclos ? seccion(enCurso ? 'Ciclos anteriores' : 'Ciclos', ciclos) : null, seccion('Meses cerrados', periodos), seccion('Pagos', pagos)),
       h('aside', { class: 'pm-lado' }, verBanco ? tarjetaBanco(p, cuenta, { editable: soloLectura || ['administrador', 'gerencia', 'finanzas'].includes(yo.role) }) : null, sug, fechas))].filter(Boolean);
 }
@@ -7229,7 +7255,7 @@ async function inicioMedico(r) {
     cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Mis recetas')),
     h('ul', { class: 'bi-cartas' },
-      cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: tot.porPagar ? 'Se paga la 4.ª semana del mes siguiente' : 'Nada pendiente', destacada: true }),
+      cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: !tot.porPagar ? 'Nada pendiente' : items.every((p) => p.tipo === 'anual') ? 'Al cumplir los meses mínimos de cada medicamento' : items.some((p) => p.tipo === 'anual') ? 'Mensual y rango: 4.ª semana del mes siguiente' : 'Se paga la 4.ª semana del mes siguiente', destacada: true }),
       cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
       cartaBI({ ico: 'receta', titulo: 'Pagado', valor: RD(tot.pagado) }),
       cartaBI({ ico: 'medico', titulo: 'Aportes activos', valor: fmtN.format(items.filter((p) => p.estado !== 'cerrado').length), nota: items.map((p) => APORTE_NOMBRE[p.tipo]).join(', ') })),
@@ -7249,9 +7275,14 @@ const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 's
 const fechaCorta = (f) => `${Number(f.slice(8, 10))} ${MESES_CORTOS[Number(f.slice(5, 7)) - 1]} ${f.slice(0, 4)}`;
 const rangoPago = (x) => (x.hasta && x.hasta.slice(0, 7) === x.fecha.slice(0, 7) ? `Del ${Number(x.fecha.slice(8, 10))} al ${fechaCorta(x.hasta)}` : fechaCorta(x.fecha));
 function mapaDePagos(items, { titulo = 'Mapa de tus pagos', texto = null, conModalidad = true } = {}) {
-  const hitos = items.flatMap((p) => (p.mapa ?? []).map((x) => ({ ...x, modalidad: conModalidad ? APORTE_NOMBRE[p.tipo] : null })))
+  const hitos = items.flatMap((p) => (p.mapa ?? []).map((x) => ({ ...x, tipo: p.tipo, modalidad: conModalidad ? APORTE_NOMBRE[p.tipo] : null })))
     .sort((a, b) => (a.estado !== 'pagado') - (b.estado !== 'pagado') || a.fecha.localeCompare(b.fecha));
-  const cab = h('header', { class: 'mp-cab' }, h('h2', {}, titulo), texto ? h('p', {}, texto) : h('p', {}, 'Lo que hiciste en un mes se paga la 4.ª semana del mes siguiente, si estás activo y cumples la meta.'));
+  // La 4.ª semana del mes siguiente es solo para mensual y rango; el anual se paga al cumplir los meses mínimos.
+  const tipos = new Set(items.map((p) => p.tipo)); const conAnual = tipos.has('anual'); const conMes = tipos.has('mensual') || tipos.has('rango');
+  const textoDef = conAnual && conMes ? 'Mensual y rango: lo de un mes se paga la 4.ª semana del mes siguiente, si cumples la meta. Anual: cada medicamento se paga al cumplir sus meses mínimos de apoyo.'
+    : conAnual ? 'Cada medicamento se paga cuando cumple sus meses mínimos de apoyo, según su categoría en Close Up (que se actualiza el 18 de cada mes).'
+      : 'Lo que hiciste en un mes se paga la 4.ª semana del mes siguiente, si estás activo y cumples la meta.';
+  const cab = h('header', { class: 'mp-cab' }, h('h2', {}, titulo), h('p', {}, texto ?? textoDef));
   if (!hitos.length) return h('section', { class: 'tarjeta mp' }, cab, h('p', { class: 'hint' }, 'Todavía no hay pagos ni meses en evaluación. Cuando cierre el primer mes, aquí se verá cuándo se paga.'));
   const primeroPorVenir = hitos.findIndex((x) => x.estado !== 'pagado');
   return h('section', { class: 'tarjeta mp', 'aria-labelledby': 'mp-t' }, (cab.querySelector('h2').id = 'mp-t', cab),
@@ -7260,7 +7291,7 @@ function mapaDePagos(items, { titulo = 'Mapa de tus pagos', texto = null, conMod
       return h('li', { class: `mp-hito ${cls}${i === primeroPorVenir ? ' mp-proximo' : ''}`, 'aria-current': i === primeroPorVenir ? 'step' : null },
         h('span', { class: 'mp-punto', 'aria-hidden': 'true' }, x.estado === 'pagado' ? '✓' : ''),
         h('div', { class: 'mp-txt' },
-          h('span', { class: 'mp-fecha' }, x.estado === 'pagado' ? `Pagado el ${fechaCorta(x.fecha)}` : rangoPago(x)),
+          h('span', { class: 'mp-fecha' }, x.estado === 'pagado' ? `Pagado el ${fechaCorta(x.fecha)}` : x.tipo === 'anual' ? 'Al cumplir los meses mínimos' : rangoPago(x)),
           h('strong', {}, `${x.titulo[0].toUpperCase()}${x.titulo.slice(1)}`), x.modalidad ? h('span', { class: 'mp-mod' }, x.modalidad) : null,
           h('span', { class: 'mp-estado' }, txt, x.monto ? ` · ${RD(x.monto)}${x.estado === 'pagado' ? ' neto' : ' neto estimado'}` : ''),
           x.nota ? h('small', {}, x.nota) : null));

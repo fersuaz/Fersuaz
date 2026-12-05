@@ -2274,3 +2274,25 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .pa-parecidos { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .pa-parecidos li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .65rem; border: 1px solid var(--linea, #C7D6E3); border-radius: 10px; background: var(--canvas, #F5F8FB); }
 .mp-tipo { margin: 0 0 .75rem; }
+
+/* Ciclo anual: meses sin apoyo en una categoría con monto en rojo; cada mes cerrado se toca para ver su detalle. */
+.cd-mes.fallido .cd-mes-marca { background: #C0462C; border: 1.5px solid #C0462C; color: #fff; }
+.cd-mes.fallido .cd-mes-nom { color: #C0462C; font-weight: 600; }
+.ciclo-mes.fallido { background: #C0462C; border: 1px solid #C0462C; }
+.cd-mes-btn { all: unset; display: grid; justify-items: center; gap: .3rem; width: 100%; cursor: pointer; border-radius: 10px; }
+.cd-mes-btn:focus-visible { outline: 3px solid #3085AC; outline-offset: 3px; }
+.cd-mes-btn[aria-pressed="true"] .cd-mes-marca { box-shadow: 0 0 0 3px #fff, 0 0 0 5px #3085AC; }
+.cd-leyenda { margin: -.3rem 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .5rem; font-size: .82rem; }
+.cd-ley { display: inline-block; width: .9rem; height: .9rem; border-radius: 4px; background: #F5F8FB; border: 1.5px dashed #C7D6E3; vertical-align: middle; }
+.cd-ley.logrado { background: #003463; border: 1.5px solid #003463; }
+.cd-ley.fallido { background: #C0462C; border: 1.5px solid #C0462C; }
+.cd-mes-detalle { border: 1px solid #E9F0F6; border-radius: 12px; padding: .85rem 1rem; background: #F5F8FB; }
+.cd-mes-detalle:empty { display: none; }
+.cd-mes-detalle h3 { margin: 0 0 .5rem; font: 600 1rem/1.3 Poppins, system-ui, sans-serif; color: #003463; }
+.cd-md-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
+.cd-md-lista li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; padding: .5rem .65rem; background: #fff; border-radius: 10px; border-left: 4px solid #003463; }
+.cd-md-lista li.sin-monto { border-left-color: #C0462C; }
+.cd-md-lista .cd-md-monto { color: #52677A; font-size: .9rem; }
+.cd-md-lista li.sin-monto .cd-md-monto { color: #C0462C; }
+.cd-detalle-mes p { margin: .5rem 0 0; }
+.cd-ley-i { display: inline-flex; align-items: center; gap: .35rem; margin-right: .6rem; white-space: nowrap; }
