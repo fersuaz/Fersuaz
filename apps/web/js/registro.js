@@ -270,7 +270,10 @@ const cajas = {};
   cajas.medZona.append(bloque('medico-zona', '¿En qué zona trabajas?', 'Toca tus provincias y luego tus municipios. Si trabajas en varios lugares, toca todos.', zonaFila, zonaErr));
   fs.classList.add('medico-lugares'); fs.querySelector('legend').textContent = 'Toca las clínicas u hospitales donde trabajas';
   const barra = document.createElement('div'); barra.className = 'pasos-barra';
-  barra.innerHTML = '<p class="pasos-texto" aria-live="polite"></p><div class="pasos-riel" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div><ol class="pasos-lista"></ol>';
+  // Cabecera "Paso 1 de 5 · 20 %", el nombre del paso y una barra en tramos (uno por paso).
+  barra.innerHTML = '<div class="pasos-cabeza"><span class="pasos-contador"></span><span class="pasos-pct" aria-hidden="true"></span></div>'
+    + '<p class="pasos-texto" aria-live="polite"></p>'
+    + '<div class="pasos-riel" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="pasos-relleno"></span><ol class="pasos-tramos"></ol></div>';
   const nav = document.createElement('div'); nav.className = 'pasos-nav';
   nav.innerHTML = '<button type="button" class="btn-paso atras">Atrás</button><button type="button" class="btn btn-acceso adelante">Siguiente</button>';
   for (const p of PASOS) cajas[p.id].hidden = true;
@@ -284,14 +287,17 @@ function pintarPasos() {
   const vis = pasosVisibles(); const p = vis[pasoActual];
   for (const x of PASOS) cajas[x.id].hidden = x !== p;
   const pct = Math.round(((pasoActual + 1) / vis.length) * 100);
-  form.querySelector('.pasos-texto').textContent = `Paso ${pasoActual + 1} de ${vis.length}: ${p.titulo}`;
-  const riel = form.querySelector('.pasos-riel'); riel.setAttribute('aria-valuenow', String(pct)); riel.setAttribute('aria-valuetext', `Paso ${pasoActual + 1} de ${vis.length}`); riel.querySelector('span').style.width = `${pct}%`;
-  const ol = form.querySelector('.pasos-lista'); ol.replaceChildren(...vis.map((x, i) => {
+  form.querySelector('.pasos-contador').innerHTML = `Paso <strong>${pasoActual + 1}</strong> de ${vis.length}`;
+  form.querySelector('.pasos-pct').textContent = `${pct} %`;
+  form.querySelector('.pasos-texto').textContent = p.titulo;
+  const riel = form.querySelector('.pasos-riel'); riel.setAttribute('aria-valuenow', String(pct)); riel.setAttribute('aria-valuetext', `Paso ${pasoActual + 1} de ${vis.length}, ${p.titulo}: ${pct} %`);
+  riel.querySelector('.pasos-relleno').style.width = `${pct}%`;
+  // Un tramo por paso: los completados se pueden tocar para volver; los siguientes no se abren todavía.
+  const ol = riel.querySelector('.pasos-tramos'); ol.replaceChildren(...vis.map((x, i) => {
     const li = document.createElement('li'); li.className = i < pasoActual ? 'hecho' : i === pasoActual ? 'actual' : 'pendiente';
     if (i === pasoActual) li.setAttribute('aria-current', 'step');
-    // Se puede volver a un paso ya completado; los siguientes no se abren hasta completar el actual.
-    if (i < pasoActual || (i <= pasoMax && i !== pasoActual)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = x.titulo; b.addEventListener('click', () => (i < pasoActual ? irA(i) : null)); b.disabled = i > pasoActual; li.append(b); }
-    else { const sp2 = document.createElement('span'); sp2.textContent = x.titulo; li.append(sp2); }
+    if (i < pasoActual) { const b = document.createElement('button'); b.type = 'button'; b.title = `Volver a ${x.titulo}`; b.setAttribute('aria-label', `Volver al paso ${i + 1}: ${x.titulo}`); b.addEventListener('click', () => irA(i)); li.append(b); }
+    else li.title = `Paso ${i + 1}: ${x.titulo}`;
     return li;
   }));
   const ultimo = pasoActual === vis.length - 1;
