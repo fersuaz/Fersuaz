@@ -304,6 +304,12 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado, fuera: Boolean(x.resultado?.fueraDeModalidad), meds: medsMes(x) })), ...liq, arrastreRecibido: arrastre });
       if (liq.completo) arrastre = liq.pendienteElegibilidad;
     }
+    // Si el último ciclo ya se completó, el siguiente está en curso (aunque aún no tenga meses cerrados),
+    // con lo que pasó del anterior: así se ve dónde va el médico.
+    if (out.length && out.at(-1).completo) {
+      const c = out.at(-1).ciclo + 1; const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: [], ...liquidarCicloAnual({ periodos: [], meta, arrastre }), arrastreRecibido: arrastre });
+    }
     return out;
   }
   async function porPagarDe(p, periodos, pagos, cfgs) {
@@ -337,7 +343,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const generado = p.tipo === 'anual' ? r2(ciclos.reduce((s, c) => s + c.generado - Object.values(c.arrastreRecibido ?? {}).reduce((t2, a) => t2 + a.monto, 0), 0)) : r2(periodos.reduce((s, x) => s + x.generado, 0));
     const pagado = r2(pagos.reduce((s, x) => s + x.monto, 0));
     const pendiente = p.tipo === 'anual'
-      ? r2(Object.values(ciclos.at(-1)?.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0) + (ciclos.at(-1)?.completo ? 0 : ciclos.at(-1)?.generado ?? 0))
+      // En espera: lo del ciclo en curso (ya incluye lo que pasó del anterior), o lo que pasa al siguiente si está completo.
+      ? r2(ciclos.at(-1)?.completo ? Object.values(ciclos.at(-1).pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0) : ciclos.at(-1)?.generado ?? 0)
       : r2(periodos.filter((x) => !(p.corteMes && x.mes < p.corteMes)).reduce((d, x) => (x.pagable > 0 ? 0 : d) + (Number(x.diferido) || 0), 0));
     const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
     const m = medicos.get(p.medicoId);

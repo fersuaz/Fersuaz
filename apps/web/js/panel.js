@@ -2279,8 +2279,11 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
   const enCurso = p.ciclos?.length && !p.ciclos.at(-1).completo ? p.ciclos.at(-1) : null;
   const mesCorto = (m) => `${MESES_CORTOS[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`;
   const sumarMes = (m, n) => { const d = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
-  const cicloActual = enCurso ? (() => {
-    const c = enCurso; const pct = Math.round((c.logrados / Math.max(1, c.meta)) * 100);
+  // Cada ciclo (en curso o completo) en la misma tarjeta ancha: meses en cuadros (rojo = sin apoyo con monto),
+  // detalle por mes al tocarlo, cifras y medicamentos.
+  const tarjetaCiclo = (c) => {
+    const recibido = Object.values(c.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0);
+    const pct = Math.round((c.logrados / Math.max(1, c.meta)) * 100);
     const espera = Object.values(c.pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0);
     const pagoEn = (p.mapa ?? []).find((x) => x.estado === 'en_curso');
     // Cada mes cerrado se puede tocar: muestra sus medicamentos con apoyo, su categoría y su % de prescripción.
@@ -2309,37 +2312,35 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
         b ?? [marca, h('span', { class: 'cd-mes-nom' }, mesCorto(mes))]); });
     const ultimoMes = c.meses?.length ? c.meses[c.meses.length - 1] : null;
     if (ultimoMes) verMes(ultimoMes, botonesMes.at(-1));
-    return h('section', { class: 'tarjeta cd', 'aria-labelledby': 'cd-t' },
+    return h('section', { class: `tarjeta cd${c.completo ? ' cd-completo' : ''}`, 'aria-labelledby': `cd-t-${c.ciclo}` },
       h('header', { class: 'cd-cab' },
         // Anual: se paga cada medicamento al cumplir sus meses mínimos (según su categoría en Close Up), no la 4.ª semana.
-        h('div', {}, h('h2', { id: 'cd-t' }, `Ciclo ${c.ciclo} en curso`), h('p', { class: 'hint' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)} · cada medicamento se paga al cumplir sus meses mínimos de apoyo`)),
+        h('div', {}, h('h2', { id: `cd-t-${c.ciclo}` }, c.completo ? `Ciclo ${c.ciclo} · completo` : `Ciclo ${c.ciclo} en curso`), h('p', { class: 'hint' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)} · cada medicamento se paga al cumplir sus meses mínimos de apoyo`)),
         h('div', { class: 'cd-avance' }, h('strong', {}, `${fmtN.format(c.logrados)}`, h('small', {}, ` de ${fmtN.format(c.meta)}`)), h('span', {}, 'meses logrados'))),
       h('div', { class: 'cd-barra', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(c.meta), 'aria-valuenow': String(c.logrados), 'aria-label': `Avance del ciclo: ${c.logrados} de ${c.meta} meses` }, h('span', { style: `--w:${pct}%` })),
       h('ol', { class: 'cd-meses', style: `--n:${c.meta}`, 'aria-label': 'Meses del ciclo' }, meses),
       h('p', { class: 'cd-leyenda hint' }, h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley logrado' }), 'Mes logrado'), h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley fallido' }), 'Sin apoyo en una categoría con monto (no cuenta)'), h('span', { class: 'cd-ley-i' }, h('span', { class: 'cd-ley' }), 'Por venir'), h('span', {}, 'Toca un mes para ver su detalle.')),
       detalleMes,
-      h('dl', { class: 'cd-cifras' },
+      h('dl', { class: 'cd-cifras' }, ...(c.completo ? [
         h('div', {}, h('dt', {}, 'Generado en el ciclo'), h('dd', {}, RD(c.generado))),
+        h('div', {}, h('dt', {}, 'A pagar'), h('dd', {}, RD(c.pagable))),
+        h('div', {}, h('dt', {}, 'Pasa al ciclo siguiente'), h('dd', {}, RD(Object.values(c.pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0)))),
+        h('div', {}, h('dt', {}, 'Recibido del ciclo anterior'), h('dd', {}, RD(recibido)))] : [
+        h('div', {}, h('dt', {}, recibido ? 'En el ciclo (con lo recibido)' : 'Generado en el ciclo'), h('dd', {}, RD(c.generado))),
         h('div', {}, h('dt', {}, 'A pagar si se cerrara hoy'), h('dd', {}, RD(c.pagable))),
         h('div', {}, h('dt', {}, 'Sin cumplir todavía'), h('dd', {}, RD(Math.max(espera, c.generado - c.pagable)))),
-        h('div', {}, h('dt', {}, 'Faltan'), h('dd', {}, `${fmtN.format(c.faltan)} mes(es)`))),
+        h('div', {}, h('dt', {}, 'Faltan'), h('dd', {}, `${fmtN.format(c.faltan)} mes(es)`))])),
+      recibido && !c.completo ? h('p', { class: 'hint' }, `Incluye ${RD(recibido)} que pasaron del ciclo anterior: se pagan cuando cada medicamento cumpla sus meses mínimos.`) : null,
       c.detalle?.length ? h('ul', { class: 'ap-ciclo-meds cd-meds' }, c.detalle.filter((dd) => dd.monto > 0 || dd.meses > 0).map((dd) => h('li', {},
-        h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : 'Aún no cumple')),
+        h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : c.completo ? 'Pasa al siguiente' : 'Aún no cumple')),
         h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(dd.minimos), 'aria-valuenow': String(Math.min(dd.meses, dd.minimos)), 'aria-label': `${nombreMed2(dd.medicamentoId)}: ${dd.meses} de ${dd.minimos} meses con receta` },
           h('span', { class: `av-fill ${dd.cumple ? 'bien' : 'atencion'}`, style: `--w:${Math.min(100, Math.round((dd.meses / Math.max(1, dd.minimos)) * 100))}%` })),
         h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción · vale ${RD(dd.monto)}`)))) : null);
-  })() : null;
+
+  };
+  const cicloActual = enCurso ? tarjetaCiclo(enCurso) : null;
   const anteriores = (p.ciclos ?? []).filter((c) => c !== enCurso);
-  const ciclos = anteriores.length ? h('div', { class: 'ap-ciclos' }, ...[...anteriores].reverse().map((c) => h('article', { class: 'tarjeta ap-ciclo' },
-    h('h3', {}, `Ciclo ${c.ciclo}`, h('small', { class: 'hint ap-rango' }, `${nombreMesLargo(c.desde)} a ${nombreMesLargo(c.hasta)}`)), cicloVisual(c),
-    h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(c.generado))), h('div', {}, h('dt', {}, c.completo ? 'A pagar' : 'A pagar si se completa hoy'), h('dd', {}, RD(c.pagable))),
-      Object.keys(c.pendienteElegibilidad).length ? h('div', {}, h('dt', {}, 'Pasa al ciclo siguiente'), h('dd', {}, RD(Object.values(c.pendienteElegibilidad).reduce((s, x) => s + x.monto, 0)))) : null,
-      Object.keys(c.arrastreRecibido ?? {}).length ? h('div', {}, h('dt', {}, 'Recibido del ciclo anterior'), h('dd', {}, RD(Object.values(c.arrastreRecibido).reduce((s, x) => s + x.monto, 0)))) : null),
-    c.detalle?.length ? h('ul', { class: 'ap-ciclo-meds' }, c.detalle.filter((dd) => dd.monto > 0 || dd.meses > 0).map((dd) => h('li', {},
-      h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : c.completo ? 'Pasa al siguiente' : 'Aún no cumple')),
-      h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(dd.minimos), 'aria-valuenow': String(Math.min(dd.meses, dd.minimos)), 'aria-label': `${nombreMed2(dd.medicamentoId)}: ${dd.meses} de ${dd.minimos} meses con receta` },
-        h('span', { class: `av-fill ${dd.cumple ? 'bien' : 'atencion'}`, style: `--w:${Math.min(100, Math.round((dd.meses / Math.max(1, dd.minimos)) * 100))}%` })),
-      h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción · ${RD(dd.monto)}`)))) : null))) : null;
+  const ciclos = anteriores.length ? h('div', { class: 'cd-lista' }, ...[...anteriores].reverse().map(tarjetaCiclo)) : null;
   const nombreMed = new Map([...p.periodos.flatMap((x) => (x.resultado.meds ?? []).map((m) => [m.medicamentoId, m.medicamento])), ...(p.medicamentos ?? []).map((m) => [m.medicamentoId, m.medicamento])].filter(([, n]) => n));
   const periodos = tabla([
     { t: 'Mes', v: (x) => [nombreMesLargo(x.mes), x.ciclo ? sub(`Ciclo ${x.ciclo}`) : null, x.saldadoCorte ? sub('Saldado al empezar desde cero') : null] },
