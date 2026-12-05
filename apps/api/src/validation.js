@@ -61,6 +61,10 @@ export function validateRegistration(input = {}) {
     errors.password = 'La contraseña debe combinar letras y números.';
   } else if (password.length > 200) errors.password = 'La contraseña es demasiado larga.';
 
+  // Sexo: define el saludo de los correos (Sr. o Sra.; en médicos, Dr. o Dra.). La pantalla lo pide siempre.
+  const sexo = input.sexo == null || input.sexo === '' ? null : String(input.sexo).trim().toUpperCase();
+  if (sexo !== null && !['F', 'M'].includes(sexo)) errors.sexo = 'Elige femenino o masculino.';
+
   if (input.acceptsPrivacy !== true) {
     errors.acceptsPrivacy = 'Debes aceptar la política de privacidad para continuar.';
   }
@@ -70,7 +74,7 @@ export function validateRegistration(input = {}) {
     ok,
     errors,
     data: ok
-      ? { fullName, email, phone: phone || null, role, position: role === ROLES.REPRESENTANTE ? position : null, pharmacy, province, password }
+      ? { fullName, email, phone: phone || null, role, position: role === ROLES.REPRESENTANTE ? position : null, pharmacy, province, password, sexo }
       : null,
   };
 }
@@ -97,4 +101,11 @@ export function leerCoordenadas(lat0, lng0) {
   if (lat < L.latMin || lat > L.latMax || lng < L.lngMin || lng > L.lngMax) return { error: 'Esas coordenadas no están en República Dominicana. Revisa que la latitud vaya primero (cerca de 18 o 19) y la longitud después (negativa, cerca de -70).' };
   const r6 = (n) => Math.round(n * 1e6) / 1e6;
   return { lat: r6(lat), lng: r6(lng) };
+}
+
+/** Tratamiento para el saludo según el sexo: Sr./Sra. (o Dr./Dra. si es médico). null si no se sabe. */
+export function tratamientoPorSexo(sexo, medico = false) {
+  if (sexo === 'F') return medico ? 'Dra.' : 'Sra.';
+  if (sexo === 'M') return medico ? 'Dr.' : 'Sr.';
+  return null;
 }

@@ -45,7 +45,7 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       });
       await store.addAudit({ action: pre ? 'registro_preaprobado' : data.role === 'dependiente' ? 'registro_dependiente_farmacia' : 'registro_solicitado', entity: 'user', entityId: user.id, after: { role: user.role, ...(pre ? { position: user.position } : {}), ...(farmacia ? { farmaciaId: farmacia.id, farmacia: farmacia.nombre } : {}), ...(nueva ? { farmaciaId: nueva.id, farmaciaNueva: nueva.nombre } : {}) } });
       if (pre) await preregistro.confirmar(user, pre);
-      if (medico) await registroMedico.crear(user, medico.datos);
+      if (medico) await registroMedico.crear(user, { ...medico.datos, sexo: data.sexo ?? null });
       return publicUser(user);
     },
 

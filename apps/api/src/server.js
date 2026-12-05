@@ -8,7 +8,7 @@ import { createComercial } from './comercial.js';
 import { createViaticos, COMBUSTIBLE_LABEL } from './viaticos.js';
 import { SinMapas, crearMapas } from './mapas.js';
 import { createTerritorio, provinciaOficial, municipioOficial } from './territorio.js';
-import { normalizeName, leerCoordenadas } from './validation.js';
+import { normalizeName, leerCoordenadas, tratamientoPorSexo } from './validation.js';
 import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
 import { SinCorreo, crearCorreo, bienvenida, plantilla } from './correo.js';
@@ -340,10 +340,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
       if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe un correo válido.';
       else { const otro = await store.findUserByEmail(c); if (otro && otro.id !== me.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else patch.email = c; }
     }
+    // Sexo: el saludo de los correos (Sr./Sra.; en médicos, Dr./Dra., que también queda en su ficha).
+    if (body?.sexo !== undefined) { const sx = String(body.sexo ?? '').trim().toUpperCase(); if (!['F', 'M'].includes(sx)) e.sexo = 'Elige femenino o masculino.'; else patch.sexo = sx; }
     if (Object.keys(e).length) throw new AuthError(422, 'Revisa los campos marcados.', e);
     const u = Object.keys(patch).length ? await store.updateUser(me.id, patch) : me;
-    if (Object.keys(patch).length) await store.addAudit({ actorId: me.id, action: 'mis_datos', entity: 'user', entityId: me.id, before: { phone: me.phone ?? null, email: me.email ?? null }, after: patch });
-    return { item: { fullName: u.fullName, username: u.username ?? null, email: u.email ?? null, phone: u.phone ?? null } };
+    if (Object.keys(patch).length) await store.addAudit({ actorId: me.id, action: 'mis_datos', entity: 'user', entityId: me.id, before: { phone: me.phone ?? null, email: me.email ?? null, sexo: me.sexo ?? null }, after: patch });
+    if (patch.sexo && me.role === 'medico') { const m = await medicos.deCuenta(me.id); if (m) await data.update('medicos', m.id, { tratamiento: tratamientoPorSexo(patch.sexo, true) }); }
+    return { item: { fullName: u.fullName, username: u.username ?? null, email: u.email ?? null, phone: u.phone ?? null, sexo: u.sexo ?? null, tratamiento: tratamientoPorSexo(u.sexo, u.role === 'medico') } };
   });
   ruta('POST', '/api/auth/cambiar-clave', async ({ me, body }) => ({ item: await auth.cambiarMiClave(me, body?.actual, body?.nueva) }));
   // Alta de representantes por el administrador
@@ -663,7 +666,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   }, { limite: 512 * 1024 });
   // Médico: su ficha (especialidad y lugares de trabajo)
   ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.deCuenta(me.id); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
-  ruta('POST', '/api/medico/perfil', async ({ me, body }) => ({ item: await medicos.actualizarMiPerfil(me, body ?? {}) }));
+  ruta('POST', '/api/medico/perfil', async ({ me, body }) => {
+    const item = await medicos.actualizarMiPerfil(me, body ?? {});
+    // Dr. o Dra. también deja el sexo de la cuenta (así todo saludo coincide).
+    if (['Dr.', 'Dra.'].includes(body?.tratamiento)) { const sx = body.tratamiento === 'Dra.' ? 'F' : 'M'; if (me.sexo !== sx) await store.updateUser(me.id, { sexo: sx }); }
+    return { item };
+  });
   ruta('GET', '/api/ventas/estado', async () => ({ ia: ventas.iaActiva() }));
   ruta('POST', '/api/ventas/leer', async ({ me, body }) => ventas.leer(me, body?.archivo), { limite: MAX_BODY_ADJUNTO + 1024 * 1024 });
   ruta('POST', '/api/ventas/confirmar', async ({ me, body }) => [201, await ventas.confirmar(me, body ?? {})], { limite: 4 * 1024 * 1024 });

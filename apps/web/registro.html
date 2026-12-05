@@ -86,6 +86,14 @@
             <input id="fullName" name="fullName" type="text" autocomplete="name" required aria-describedby="fullName-error">
             <p class="error" id="fullName-error"></p>
           </div>
+          <fieldset class="sexo-elegir" aria-describedby="sexo-error">
+            <legend>Sexo <span class="hint">(para saludarte en los correos)</span></legend>
+            <div class="sexo-opciones">
+              <label><input type="radio" name="sexo" value="F"> <span>Femenino <small data-trat="F">(Sra.)</small></span></label>
+              <label><input type="radio" name="sexo" value="M"> <span>Masculino <small data-trat="M">(Sr.)</small></span></label>
+            </div>
+            <p class="error" id="sexo-error"></p>
+          </fieldset>
           <div class="row2">
             <div class="field">
               <label for="email">Correo electrónico</label>

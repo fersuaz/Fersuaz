@@ -2,6 +2,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
 import { plantilla } from './correo.js';
+import { tratamientoPorSexo } from './validation.js';
 
 export function createNotificaciones({ data, users, correo, sitio = 'https://fersuaz.net', log = console }) {
   const activo = (u) => u && u.status === STATUS.ACTIVO;
@@ -13,7 +14,9 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
       (async () => {
         const u = await users.findUserById(usuarioId);
         if (!u?.email) return data.update('notificaciones', n.id, { correo: 'error' });
-        const p = plantilla({ nombre: saludo ?? u.fullName.split(' ')[0], titulo, texto, enlace, sitio });
+        // Saludo: el que se pasa (médicos: "Dra. Ana Pérez"); si no, Sr./Sra. (o Dr./Dra.) y el nombre según su sexo.
+        const t = tratamientoPorSexo(u.sexo, u.role === 'medico');
+        const p = plantilla({ nombre: saludo ?? (t ? `${t} ${u.fullName}` : u.fullName.split(' ')[0]), titulo, texto, enlace, sitio });
         try { await correo.enviar({ para: u.email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); await data.update('notificaciones', n.id, { correo: 'enviado' }); }
         catch (e) { log.error?.(`Correo no enviado (${tipo}):`, e.message); await data.update('notificaciones', n.id, { correo: 'error' }); }
       })().catch(() => {});
