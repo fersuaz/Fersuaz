@@ -8,6 +8,7 @@ import { createApp } from '../src/server.js';
 import { hashPassword } from '../src/security.js';
 import { periodoDe, rangoDe, esFechaISO } from '../src/periodos.js';
 import { completarRevision } from './ayuda/revision.js';
+import { faltanDatosReceta } from '../src/comercial.js';
 
 const SECRET = 'test-secret-0123456789abcdef0123456789';
 // "Hoy" fijo: 20-11-2026 a mediodía en Santo Domingo.
@@ -184,9 +185,23 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     assert.ok(rep.body.fields['items.1.medicamentoId']);
 
     // sin inventario registrado: se dice, no se inventa
-    // paciente obligatorio: teléfono dominicano y nombre
-    const sinPac = await call('POST', '/api/recetas', { operativoId: o.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 18 }] }, t.promo);
-    assert.equal(sinPac.status, 422); assert.ok(sinPac.body.fields['paciente.telefono']);
+    // nada es obligatorio al subir: sin operativo, paciente ni medicamentos se guarda y queda por completar
+    const sinPac = await call('POST', '/api/recetas', { medicoId: med.id, fecha: '2026-10-15' }, t.promo);
+    assert.equal(sinPac.status, 201); assert.equal(sinPac.body.paciente, null); assert.equal(sinPac.body.receta.operativoId, null);
+    assert.equal(sinPac.body.receta.provincia, o.provincia, 'toma la zona de su último operativo');
+    assert.deepEqual(faltanDatosReceta(sinPac.body.receta), ['lugar', 'paciente', 'medicamentos']);
+    // después la completa quien la cargó: paciente nuevo y medicamentos (mientras está pendiente)
+    const comp = await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0199', nombre: 'Paciente Ejemplo Tarde' }, items: [{ medicamentoId: tioDex.id, unidades: 1 }] }, t.promo);
+    assert.equal(comp.status, 200, JSON.stringify(comp.body)); assert.ok(comp.body.item.pacienteId); assert.equal(comp.body.item.items.length, 1);
+    assert.deepEqual(faltanDatosReceta(comp.body.item), ['lugar']);
+    const compMalo = await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0198' } }, t.promo);
+    assert.equal(compMalo.status, 422); assert.ok(compMalo.body.fields['paciente.nombre']);
+    assert.equal((await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0199' } }, t.promo2)).status, 403, 'solo quien la cargó');
+    const futura = await call('POST', '/api/recetas', { fecha: '2999-01-01' }, t.promo);
+    assert.equal(futura.status, 422); assert.ok(futura.body.fields.fecha);
+    // si se escribe el teléfono, debe ser válido y llevar nombre
+    const telMalo = await call('POST', '/api/recetas', { operativoId: o.id, paciente: { telefono: '123' } }, t.promo);
+    assert.equal(telMalo.status, 422); assert.ok(telMalo.body.fields['paciente.telefono']);
     const sinNombre = await call('POST', '/api/recetas', { operativoId: o.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 18 }], paciente: { telefono: '809-555-0101' } }, t.promo);
     assert.equal(sinNombre.status, 422); assert.ok(sinNombre.body.fields['paciente.nombre']);
     assert.equal((await call('GET', '/api/pacientes?telefono=8095550101', null, t.promo)).body.paciente, null);
@@ -215,7 +230,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64');
     const r2 = await call('POST', '/api/recetas', { operativoId: o.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 1 }, { medicamentoId: otro.id, unidades: 2 }], adjunto: { nombre: 'receta.png', tipo: 'image/png', base64: png }, paciente: { telefono: '8095550101', nombre: 'Otro nombre' } }, t.promo);
     assert.equal(r2.status, 201); assert.equal(r2.body.paciente.nuevo, false); assert.equal(r2.body.paciente.nombre, 'Paciente Ejemplo Uno', 'se respeta el paciente ya registrado');
-    assert.equal((await setup.data.list('pacientes')).length, 1);
+    assert.equal((await setup.data.list('pacientes')).length, 2, 'el de la receta completada después y este, sin duplicar');
     const a = r2.body.alertas.find((x) => x.medicamentoId === tioDex.id);
     assert.equal(a.estado, 'alerta'); assert.equal(a.recetado, 19); assert.equal(a.disponible, 25);
 

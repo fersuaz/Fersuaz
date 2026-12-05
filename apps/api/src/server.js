@@ -823,7 +823,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
   // Correos programados (pendientes semanales y resumen diario de médicos) y estado del correo para la administración.
-  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });
