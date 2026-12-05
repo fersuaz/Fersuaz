@@ -145,3 +145,24 @@ test('unir: si el registrado ya tenía una participación vacía de la misma mod
     assert.deepEqual(abiertas.map((p) => p.id), [pv.id]);
   } finally { server.close(); }
 });
+
+test('médico: un aporte cerrado sin meses ni pagos no se le muestra; uno con historial sí, como anterior', async () => {
+  const { data, server, call, tg, registrar } = await montar();
+  try {
+    const u = await registrar('ana@x.do', 'rango');
+    await call('POST', `/api/auth/requests/${u.id}/aprobar`, {}, tg);
+    const m = (await data.list('medicos')).find((x) => x.usuarioId === u.id);
+    const vacia = await data.insert('aporteParticipaciones', { medicoId: m.id, tipo: 'mensual', estadoManual: 'cerrado', medicamentos: [] });
+    const tm = (await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'clave123456' })).body.token;
+    let mios = (await call('GET', '/api/aportes/mios', null, tm)).body.items;
+    assert.deepEqual(mios.map((p) => p.tipo), ['rango'], 'el mensual vacío y cerrado no confunde al médico');
+    const rango = mios[0];
+    assert.deepEqual((await call('GET', `/api/aportes/participaciones/${rango.id}`, null, tm)).body.item.otras.map((o) => o.tipo), ['rango']);
+    // La gestión sí lo ve (trazabilidad).
+    assert.equal((await call('GET', `/api/aportes/participaciones/${rango.id}`, null, tg)).body.item.otras.length, 2);
+    // Con un mes cerrado, sí se le muestra (historial).
+    await data.insert('aportePeriodos', { participacionId: vacia.id, tipo: 'mensual', mes: '2026-10', entrada: {}, resultado: {}, generado: 0, pagable: 0, diferido: 0, logrado: false, fuente: 'cierre' });
+    mios = (await call('GET', '/api/aportes/mios', null, tm)).body.items;
+    assert.deepEqual(mios.map((p) => p.tipo).sort(), ['mensual', 'rango']);
+  } finally { server.close(); }
+});

@@ -2296,3 +2296,8 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .cd-md-lista li.sin-monto .cd-md-monto { color: #C0462C; }
 .cd-detalle-mes p { margin: .5rem 0 0; }
 .cd-ley-i { display: inline-flex; align-items: center; gap: .35rem; margin-right: .6rem; white-space: nowrap; }
+/* Cargar recetas (médico): su nombre fijo por defecto; "otro médico" solo si hace falta. */
+.med-yo { display: grid; gap: .2rem; padding: .6rem .75rem; border: 1px solid var(--linea); border-radius: 12px; background: var(--canvas, #F5F8FB); }
+.med-yo-etq { font-size: .8rem; color: var(--texto-2); }
+.med-yo strong { color: var(--marino); }
+.med-yo .med-otro { margin-top: .2rem; }

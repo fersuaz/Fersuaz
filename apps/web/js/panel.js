@@ -617,7 +617,7 @@ function cargaMasiva(cfg) {
       f.num = h('strong', {});
       f.msg = h('p', { class: 'cm-msg', role: 'status' });
       f.cajaLineas = h('div', { class: 'cm-lineas' });
-      f.fecha = cfg.nombre === 'voucher' || cfg.fechaReceta ? h('input', { type: 'date', value: hoy(), max: hoy(), 'aria-label': `Fecha ${cfg.nombre === 'voucher' ? 'del voucher' : 'de la receta'}` }) : null;
+      f.fecha = cfg.nombre === 'voucher' || cfg.fechaReceta ? h('input', { type: 'date', value: hoy(), max: hoy(), min: cfg.fechaMin ?? null, 'aria-label': `Fecha ${cfg.nombre === 'voucher' ? 'del voucher' : 'de la receta'}` }) : null;
       if (f.fecha && fechaComun?.value) { f.fecha.value = fechaComun.value; f.fecha.addEventListener('input', () => { f.fechaPropia = f.fecha.value !== fechaComun.value; }); }
       f.totalEl = cfg.conPrecio ? h('strong', {}, RD(0)) : null;
       f.extras = cfg.extras ? cfg.extras(f) : null;
@@ -626,17 +626,19 @@ function cargaMasiva(cfg) {
       const ver = h('button', { type: 'button', class: 'cm-foto', 'aria-label': 'Ver la foto en grande y completar sus datos', onclick: () => {
         const vis = filas.filter((x) => x.estado !== 'ok');
         verGaleria(vis.map((x) => ({ url: x.url, tipo: x.file.type, nombre: `${x.num.textContent}: ${x.file.name}`,
-          detalle: () => { const ms = x.lineas.filter((l) => l.sel.value).map((l) => `${l.sel.selectedOptions[0].textContent} ×${l.cant.value}`); return ms.length ? ms.join(', ') : 'Falta elegir el medicamento'; },
+          detalle: () => { if (cfg.sinMeds) return 'FERSUAZ revisa la receta y registra los medicamentos'; const ms = x.lineas.filter((l) => l.sel.value).map((l) => `${l.sel.selectedOptions[0].textContent} ×${l.cant.value}`); return ms.length ? ms.join(', ') : 'Falta elegir el medicamento'; },
           panel: { nodo: () => x.datos, devolver: () => x.el.append(x.datos) } })), vis.indexOf(f), { onClose: () => f.el.scrollIntoView({ block: 'nearest' }) });
       } }, vista);
       f.datos = h('div', { class: 'cm-datos' },
           h('div', { class: 'cm-cabeza' }, h('div', {}, f.num, h('small', {}, file.name)), f.fecha ? h('label', { class: 'cm-fecha' }, h('span', {}, 'Fecha'), f.fecha) : null,
             h('button', { type: 'button', class: 'btn-sec btn-peq btn-peligro', onclick: () => quitarFila(f) }, cfg.nombre === 'receta' ? 'Quitar receta' : 'Quitar voucher')),
-          f.extras?.nodos ?? null, f.cajaLineas,
-          h('div', { class: 'cm-pie' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => lineaNueva(f, true) }, 'Agregar medicamento'), f.totalEl ? h('span', {}, 'Total de este voucher ', f.totalEl) : null),
+          f.extras?.nodos ?? null,
+          // sinMeds: solo la foto (el médico); la revisión de FERSUAZ pone los medicamentos.
+          cfg.sinMeds ? null : f.cajaLineas,
+          cfg.sinMeds ? null : h('div', { class: 'cm-pie' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => lineaNueva(f, true) }, 'Agregar medicamento'), f.totalEl ? h('span', {}, 'Total de este voucher ', f.totalEl) : null),
           f.msg);
       f.el = h('article', { class: 'cm-fila' }, ver, f.datos);
-      lineaNueva(f, false);
+      if (!cfg.sinMeds) lineaNueva(f, false);
       filas.push(f); lista.append(f.el);
     }
     numerar(); recalcular();
@@ -2251,6 +2253,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(p.medico) || 'M'),
     h('div', { class: 'pm-id' }, h('h1', {}, p.medico), h('p', {}, [real(p.especialidad), lugar].filter(Boolean).join(' · ') || 'Médico del programa'),
       h('div', { class: 'pm-chips' }, chipAporte(p.estado), p.medicoConCuenta ? h('span', { class: 'chip ok' }, 'Con cuenta en el portal') : (!soloLectura ? h('span', { class: 'chip pendiente' }, 'Sin cuenta en el portal') : null))),
+    soloLectura && yo.role === 'medico' && p.estadoManual !== 'cerrado' ? h('div', { class: 'pm-acciones' }, h('a', { class: 'btn btn-peq', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec btn-peq', href: '#misRecetas' }, 'Mis recetas')) : null,
     !soloLectura && puedeGestionAportes() ? h('div', { class: 'pm-acciones' },
       h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
       p.estadoManual !== 'cerrado' ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { const n = await cambiarModalidadAporte(p); if (n) { location.hash = `#aporte?id=${n.id}`; } } }, 'Cambiar de modalidad') : null,
@@ -2262,7 +2265,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       p.estadoManual ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await confirmar('Reanudar aporte', `${p.medico} vuelve a evaluarse y puede cobrar.`, { okTexto: 'Reanudar' })) { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: null }); recargar(); } } }, 'Reanudar')
         : h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: async () => { const m = await confirmar('Suspender aporte', `Mientras esté suspendido, ${p.medico} no se evalúa ni se le paga. Nada se borra.`, { okTexto: 'Suspender', pedirMotivo: true, etiquetaMotivo: 'Justificación administrativa' }); if (m) { try { await api('POST', `/api/aportes/participaciones/${p.id}/estado`, { estado: 'suspendido', motivo: m }); recargar(); } catch (e) { aviso(e.message, 'error'); } } } }, 'Suspender')) : null);
   // Pestañas por modalidad (si participa en más de una)
-  const pestanas = (p.otras ?? []).length > 1 ? h('nav', { class: 'pm-tabs', 'aria-label': 'Modalidades de aporte' }, p.otras.map((o) => h('a', { href: `#${ruta}?id=${o.id}`, class: o.id === p.id ? 'activa' : '', 'aria-current': o.id === p.id ? 'page' : null }, APORTE_NOMBRE[o.tipo]))) : null;
+  const pestanas = (p.otras ?? []).length > 1 ? h('nav', { class: 'pm-tabs', 'aria-label': 'Modalidades de aporte' }, p.otras.map((o) => h('a', { href: `#${ruta}?id=${o.id}`, class: o.id === p.id ? 'activa' : '', 'aria-current': o.id === p.id ? 'page' : null }, o.cerrada ? `${APORTE_NOMBRE[o.tipo]} (anterior)` : APORTE_NOMBRE[o.tipo]))) : null;
   const listos = p.porPagar.filter((x) => x.listo);
   const cifras = h('dl', { class: 'rejilla kpi-cifras ap-cifras' },
     kpi('Listo para pagar', RD(listos.reduce((s, x) => s + x.monto, 0)), listos.length ? `${fmtN.format(listos.length)} período(s)` : 'Nada listo todavía', { destacada: true }),
@@ -2890,13 +2893,15 @@ async function recetaMedico() {
   if (!yoMed) return vista('Cargar recetas', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
   const lugares = yoMed.lugares ?? [];
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado' && m.id !== yoMed.id), especialidades: cat.especialidades ?? perfil.especialidades ?? [] };
-  const yoTxt = `${yoMed.nombre}, ${yoMed.especialidad}`;
+  const yoTxt = `${yoMed.tratamiento ? `${yoMed.tratamiento} ` : ''}${yoMed.nombre}, ${yoMed.especialidad}`;
   const selLugar = campo('lugarMed', 'Lugar donde recetaste', { options: lugares.map((l) => ({ value: l.establecimientoId, label: `${l.nombre}, ${l.municipio}` })), value: lugares[0]?.establecimientoId });
   const lugarElegido = () => lugares.find((l) => l.establecimientoId === selLugar.querySelector('select').value) ?? lugares[0] ?? {};
   const extras = () => {
     // El médico es él; solo se despliega para elegir a otro si la receta no fue suya.
     const med = selectorMedico(catMed, { yo: `Yo: ${yoTxt}`, ubicacion: () => ({ provincia: lugarElegido().provincia, municipio: lugarElegido().municipio }), preferir: lugarElegido });
-    const otro = h('details', { class: 'med-otro' }, h('summary', {}, `Médico: ${yoTxt}. ¿La prescribió otro médico? Cámbialo`), ...med.nodos);
+    // Por defecto, el médico que la carga; se despliega solo si la prescribió otro.
+    const otro = h('div', { class: 'med-yo' }, h('span', { class: 'med-yo-etq' }, 'Médico'), h('strong', {}, yoTxt),
+      h('details', { class: 'med-otro' }, h('summary', {}, '¿La prescribió otro médico? Cámbialo'), ...med.nodos));
     const tel = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'off', placeholder: '809-000-0000', 'aria-label': 'Teléfono del paciente' });
     const nom = h('input', { autocomplete: 'off', placeholder: 'Nombre del paciente', 'aria-label': 'Nombre del paciente' });
     const nota = h('small', { class: 'hint pac-nota' }, 'Paciente: opcional.');
@@ -2910,11 +2915,13 @@ async function recetaMedico() {
     };
   };
   const cm = cargaMasiva({
-    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true,
-    arriba: h('div', {}, h('div', { class: 'form-fila' }, selLugar), h('p', { class: 'hint' }, `Cada receta lleva tu nombre y especialidad (${yoTxt}). Si alguna la prescribió otro médico, cámbialo en esa fila. Todas pasan a revisión antes de contar.`)),
+    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
+    fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
+    notaOpcional: 'Solo sube la foto. FERSUAZ revisa cada receta y registra los medicamentos.',
+    arriba: h('div', {}, h('div', { class: 'form-fila' }, selLugar), h('p', { class: 'hint' }, `Cada receta lleva tu nombre (${yoTxt}). Solo se cargan recetas de este mes: cuando el mes cierra, ya no se reciben. Las fotos repetidas se rechazan. Todas pasan a revisión antes de contar para tu aporte.`)),
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
-  return vista('Cargar recetas', 'Sube todas las fotos de tus prescripciones de una vez. Por cada foto elige los medicamentos de FERSUAZ y las unidades.', cm.el);
+  return vista('Cargar recetas', 'Sube todas las fotos de tus prescripciones de una vez. FERSUAZ verifica los medicamentos de cada una.', cm.el);
 }
 const ESTADO_RECETA = { pendiente: 'Pendiente', aprobada: 'Aprobada', rechazada: 'Rechazada' };
 
