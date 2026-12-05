@@ -2228,3 +2228,40 @@ dialog .cm-extras label input:focus-visible { outline: none; border-color: var(-
 dialog .cm-extras label input[readonly] { background: var(--panel); }
 .cdr-meds { display: grid; gap: .5rem; padding-top: .5rem; border-top: 1px solid var(--linea); }
 .cdr-meds > strong { color: var(--marino); }
+
+/* Perfil del médico de aporte: ciclo en curso como tarjeta ancha. */
+.pm-main { display: grid; gap: 1.25rem; align-content: start; }
+.pm-main > .mp { margin-bottom: 0; }
+.cd { padding: 1.4rem 1.5rem; display: grid; gap: 1.1rem; }
+.cd-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.cd-cab h2 { margin: 0 0 .2rem; font: 600 1.2rem/1.3 Poppins, system-ui, sans-serif; color: #003463; }
+.cd-cab .hint { margin: 0; }
+.cd-avance { text-align: right; display: grid; }
+.cd-avance strong { font: 600 2.2rem/1 Poppins, system-ui, sans-serif; color: #003463; font-variant-numeric: tabular-nums; }
+.cd-avance strong small { font-size: 1rem; color: #52677A; font-weight: 500; }
+.cd-avance span { color: #52677A; font-size: .85rem; }
+.cd-barra { height: 10px; border-radius: 999px; background: #E9F0F6; overflow: hidden; }
+.cd-barra span { display: block; height: 100%; width: var(--w); background: linear-gradient(90deg, #003463, #3085AC); border-radius: inherit; }
+.cd-meses { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n, 12), minmax(0, 1fr)); gap: .4rem; }
+.cd-mes { display: grid; justify-items: center; gap: .3rem; }
+.cd-mes-marca { width: 100%; aspect-ratio: 1; max-width: 40px; border-radius: 10px; display: grid; place-items: center; background: #F5F8FB; border: 1.5px dashed #C7D6E3; color: #fff; font-weight: 700; }
+.cd-mes.logrado .cd-mes-marca { background: #003463; border: 1.5px solid #003463; }
+.cd-mes.fallido .cd-mes-marca { background: #fff; border: 1.5px solid #C0462C; color: #C0462C; }
+.cd-mes-nom { font-size: .75rem; color: #52677A; white-space: nowrap; }
+.cd-mes.logrado .cd-mes-nom { color: #003463; font-weight: 600; }
+.cd-cifras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin: 0; }
+.cd-cifras > div { background: #F5F8FB; border: 1px solid #E9F0F6; border-radius: 12px; padding: .7rem .85rem; }
+.cd-cifras dt { font-size: .8rem; color: #52677A; }
+.cd-cifras dd { margin: .2rem 0 0; font: 600 1.1rem/1.2 Poppins, system-ui, sans-serif; color: #0F2A44; font-variant-numeric: tabular-nums; }
+.cd-meds { margin: 0; border-top: 1px solid #E9F0F6; padding-top: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: .9rem 1.5rem; }
+@media (max-width: 900px) { .cd-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .cd { padding: 1.1rem; }
+  .cd-meses { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cd-avance { text-align: left; }
+}
+.cd-cab { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.pm-main .pm-seccion { margin: 0; }
+.pm-main .pm-seccion .ap-h2 { margin-top: .5rem; }
+.ap-cifras + .pm-grid, .pm-tabs + .ap-cifras { margin-top: 1rem; }
+.pm-grid { margin-top: 1.25rem; }
