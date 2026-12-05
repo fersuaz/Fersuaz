@@ -2137,7 +2137,8 @@ async function cambiarModalidadAporte(p) {
   const ini = h('input', { id: 'cm-ini', type: 'date', value: sig });
   const monto = h('input', { id: 'cm-monto', inputmode: 'decimal', value: p.montoMensual ?? '' });
   const meta = h('input', { id: 'cm-meta', inputmode: 'numeric', placeholder: 'La de la configuración' });
-  const motivo = h('textarea', { id: 'cm-motivo', rows: 3 });
+  const motivo = h('textarea', { id: 'cm-motivo', rows: 3 }, p.solicitudCambio?.motivo ? `A solicitud del médico: ${p.solicitudCambio.motivo}` : p.solicitudCambio ? 'A solicitud del médico.' : '');
+  if (p.solicitudCambio && otras.some(([v]) => v === p.solicitudCambio.tipo)) sel.value = p.solicitudCambio.tipo;
   const err = h('div', { role: 'alert' });
   const fMonto = h('div', { class: 'field' }, h('label', { for: 'cm-monto' }, 'Monto mensual RD$'), monto);
   const fMeta = h('div', { class: 'field' }, h('label', { for: 'cm-meta' }, 'Meta de meses del ciclo', h('span', { class: 'hint' }, ' (opcional)')), meta);
@@ -2262,7 +2263,11 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     h('ul', {}, p.sugerencias.map((x) => h('li', {}, x))), !soloLectura ? h('p', { class: 'hint' }, p.medicoConCuenta ? 'El médico las recibe en su campana y por correo al cerrar cada mes.' : 'Este médico no tiene cuenta en el portal: no recibe avisos en la campana.') : null) : null;
   const seccion = (t, ...hijos) => h('section', { class: 'pm-seccion' }, h('h2', { class: 'ap-h2' }, t), ...hijos);
   return [h('p', { class: 'pm-volver' }, h('a', { href: soloLectura ? '#inicio' : `#aportes?tipo=${p.tipo}` }, `← ${soloLectura ? 'Inicio' : `Aportes: ${APORTE_NOMBRE[p.tipo].toLowerCase()}`}`)),
-    hero, pestanas, cifras,
+    hero,
+    // Solicitud del médico (desde su perfil) para cambiar de modalidad: la gerencia decide con "Cambiar de modalidad".
+    !soloLectura && p.solicitudCambio && p.estadoManual !== 'cerrado' ? h('div', { class: 'aviso' }, `${p.medico} pidió pasar al ${APORTE_NOMBRE[p.solicitudCambio.tipo].toLowerCase()}${p.solicitudCambio.fecha ? ` el ${fecha(p.solicitudCambio.fecha)}` : ''}${p.solicitudCambio.motivo ? `. Motivo: ${p.solicitudCambio.motivo}` : ''}. `,
+      puedeGestionAportes() ? h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { const n = await cambiarModalidadAporte(p); if (n) location.hash = `#aporte?id=${n.id}`; } }, 'Atender con "Cambiar de modalidad"') : null) : null,
+    pestanas, cifras,
     h('div', { class: 'pm-grid' },
       h('div', { class: 'pm-main' },
         cicloActual,
@@ -3439,23 +3444,60 @@ V.miPerfilMedico = async () => {
   const hero = h('header', { class: 'pm-hero' },
     h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(m.nombre) || 'M'),
     h('div', { class: 'pm-id' }, h('h1', {}, m.nombre), h('p', {}, [real(m.especialidad), real(m.municipio) && real(m.provincia) ? `${m.municipio}, ${m.provincia}` : null].filter(Boolean).join(' · ') || 'Médico del programa de aportes'),
-      h('div', { class: 'pm-chips' }, ...aportes.filter((x) => x.estado !== 'cerrado').map((x) => h('span', { class: 'chip' }, APORTE_NOMBRE[x.tipo])), cuenta?.cuenta ? h('span', { class: 'chip' }, 'Cuenta de banco registrada') : h('span', { class: 'chip' }, 'Falta la cuenta de banco'))));
+      h('div', { class: 'pm-chips' }, ...(aportes.some((x) => x.estado !== 'cerrado') ? aportes.filter((x) => x.estado !== 'cerrado').map((x) => h('span', { class: 'chip' }, APORTE_NOMBRE[x.tipo])) : (m.aporteConfirmado ?? m.aporteSolicitado) ? [h('span', { class: 'chip' }, `${APORTE_NOMBRE[m.aporteConfirmado ?? m.aporteSolicitado]} (por activar)`)] : []), cuenta?.cuenta ? h('span', { class: 'chip' }, 'Cuenta de banco registrada') : h('span', { class: 'chip' }, 'Falta la cuenta de banco'))));
   const trabajo = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Dónde trabajas'),
     lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', ')))))) : h('p', { class: 'hint' }, 'Todavía no hay lugares de trabajo en tu ficha.'),
     h('p', { class: 'hint mp-nota' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.'));
+  // Tipo de aporte: el que está abierto; si aún no hay, el que eligió al registrarse.
+  const abierto = aportes.find((x) => x.estado !== 'cerrado');
+  const tipoAporte = abierto?.tipo ?? m.aporteConfirmado ?? m.aporteSolicitado ?? yo.aporteElegido ?? null;
+  const solicitud = m.aporteCambioTipo ? { tipo: m.aporteCambioTipo, motivo: m.aporteCambioMotivo, fecha: m.aporteCambioAt ? String(m.aporteCambioAt).slice(0, 10) : null } : yo.aporteSolicitud;
+  const cajaSolicitud = solicitud
+    ? h('div', { class: 'aviso' }, `Pediste cambiar al ${APORTE_TIPO_TXT[solicitud.tipo]}${solicitud.fecha ? ` el ${fecha(solicitud.fecha)}` : ''}. La gerencia lo revisa y te avisa. `,
+      h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar('Retirar solicitud', 'Tu tipo de aporte se queda como está.', { okTexto: 'Retirar solicitud' }))) return; try { await api('POST', '/api/medico/aporte/cambio/retirar'); yo.aporteSolicitud = null; aviso('Listo. Retiraste la solicitud.'); router(); } catch (e) { aviso(e.message, 'error'); } } }, 'Retirar solicitud'))
+    : null;
+  const botonCambio = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await solicitarCambioAporte(tipoAporte, solicitud)) router(); } }, solicitud ? 'Cambiar mi solicitud' : 'Solicitar cambio de tipo de aporte');
   const misAportes = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Mis aportes'),
+    h('p', { class: 'mp-tipo' }, 'Tipo de aporte: ', h('strong', {}, tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : 'Sin elegir')),
     aportes.length ? h('ul', { class: 'mp-aportes' }, ...aportes.map((x) => h('li', {}, h('div', {}, h('strong', {}, APORTE_NOMBRE[x.tipo]), h('span', {}, `Generado ${RD(x.totales?.generado ?? 0)} · Pagado ${RD(x.totales?.pagado ?? 0)}`)),
-      chipAporte(x.estado), h('a', { class: 'btn-sec btn-peq', href: x.estado === 'cerrado' ? `#miAporte?id=${x.id}` : `#${MENU_APORTE[x.tipo]}` }, 'Ver')))) : h('p', { class: 'hint' }, 'Todavía no participas en un aporte. Cuando la administración te asigne uno, aparece aquí.'));
+      chipAporte(x.estado), h('a', { class: 'btn-sec btn-peq', href: x.estado === 'cerrado' ? `#miAporte?id=${x.id}` : `#${MENU_APORTE[x.tipo]}` }, 'Ver'))))
+      : h('p', { class: 'hint' }, tipoAporte ? `Elegiste el ${APORTE_TIPO_TXT[tipoAporte]}. La gerencia lo está activando; cuando esté listo, aquí verás tus metas y pagos.` : 'Todavía no participas en un aporte. Cuando la administración te asigne uno, aparece aquí.'),
+    cajaSolicitud,
+    h('div', { class: 'acciones' }, botonCambio, h('a', { class: 'btn btn-peq', href: '#receta' }, 'Cargar recetas')));
   const datos = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Mis datos'),
     h('div', { class: 'mp-trat' }, h('p', { class: 'hint', style: 'margin:0 0 .4rem' }, 'Cómo te saludamos en los correos'), segmentos('Saludo en los correos', [['Dr.', 'Dr.'], ['Dra.', 'Dra.']], m.tratamiento ?? (p.tratamientoSugerido ?? 'Dr.'), async (t) => { try { await api('POST', '/api/medico/perfil', { tratamiento: t }); aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); } })),
-    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
+    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
   return [hero, h('div', { class: 'pm-grid mp-grid' },
     h('div', { class: 'mp-principal' }, misAportes, trabajo),
     h('aside', { class: 'pm-lado' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true }), datos))];
 };
+const APORTE_TIPO_TXT = { anual: 'aporte anual', mensual: 'aporte mensual', rango: 'aporte por rango' };
+/** El médico pide cambiar su tipo de aporte. Solo envía la solicitud: la gerencia decide. */
+async function solicitarCambioAporte(actual, previa) {
+  const opciones = ['anual', 'mensual', 'rango'].filter((t) => t !== actual);
+  const tipo = h('select', { id: 'sca-tipo' }, h('option', { value: '' }, 'Elige el tipo de aporte'), ...opciones.map((t) => h('option', { value: t }, APORTE_TIPO_TXT[t][0].toUpperCase() + APORTE_TIPO_TXT[t].slice(1))));
+  tipo.value = previa?.tipo && opciones.includes(previa.tipo) ? previa.tipo : '';
+  const motivo = h('textarea', { id: 'sca-motivo', rows: 3, maxlength: 500 }, previa?.motivo ?? '');
+  const err = h('div', { role: 'alert' });
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = 'Solicitar cambio de tipo de aporte';
+  $('#dialogo-cuerpo').replaceChildren(
+    h('p', { class: 'hint' }, actual ? `Hoy estás en el ${APORTE_TIPO_TXT[actual]}. ` : '', 'La gerencia revisa tu solicitud y te avisa. Lo que ya ganaste se conserva.'),
+    h('div', { class: 'field' }, h('label', { for: 'sca-tipo' }, 'Quiero pasar al'), tipo),
+    h('div', { class: 'field' }, h('label', { for: 'sca-motivo' }, 'Motivo ', h('span', { class: 'hint' }, '(opcional)')), motivo), err);
+  $('#dialogo-ok').textContent = 'Enviar solicitud';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    if (!tipo.value) { err.append(h('div', { class: 'aviso error' }, 'Elige el tipo de aporte.')); continue; }
+    try { const r = await api('POST', '/api/medico/aporte/cambio', { tipo: tipo.value, motivo: motivo.value }); yo.aporteSolicitud = r.solicitud; aviso('Listo. Enviamos tu solicitud a la gerencia.'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
 /** El médico registra la cuenta donde FERSUAZ le transfiere sus aportes. */
 V.miBancoMedico = async () => {
   const m = (await api('GET', '/api/medico/perfil')).item;
@@ -7097,7 +7139,10 @@ async function inicioMedico(r) {
   // "Dra. Ana Pérez" → "Dra. Ana": el saludo lleva el título si lo tiene.
   const w = r.usuario.nombre.split(/\s+/); const nombre = /^dr[a]?\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
   let cuenta = null; try { const m = (await api('GET', '/api/medico/perfil')).item; cuenta = m ? (await cuentaMedico(m.id))?.cuenta ?? null : null; } catch { /* sin ficha */ }
-  if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad ?? null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no participas en un aporte'), 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus metas, tus meses y tus pagos.'));
+  if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad ?? null,
+    h('div', { class: 'tarjeta vacio' }, h('strong', {}, yo.aporteElegido ? `Elegiste el ${APORTE_TIPO_TXT[yo.aporteElegido]}` : 'Todavía no participas en un aporte'),
+      yo.aporteElegido ? 'La gerencia lo está activando. Mientras tanto, carga tus recetas: cuentan para tu aporte.' : 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus metas, tus meses y tus pagos.'),
+    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#miPerfilMedico' }, 'Ver mi perfil')));
   const tot = items.reduce((a, p) => ({ generado: a.generado + (p.totales?.generado ?? 0), pagado: a.pagado + (p.totales?.pagado ?? 0), porPagar: a.porPagar + (p.totales?.porPagar ?? 0) }), { generado: 0, pagado: 0, porPagar: 0 });
   const orden = ['anual', 'mensual', 'rango'];
   const tarjetas = [...items].sort((a, b) => orden.indexOf(a.tipo) - orden.indexOf(b.tipo) || (a.estado === 'cerrado') - (b.estado === 'cerrado')).map((p) => h('article', { class: 'tarjeta ap-mio' },
@@ -7107,6 +7152,7 @@ async function inicioMedico(r) {
     h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
   return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
     cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
+    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Mis recetas')),
     h('ul', { class: 'bi-cartas' },
       cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: tot.porPagar ? 'Se paga la 4.ª semana del mes siguiente' : 'Nada pendiente', destacada: true }),
       cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
@@ -8024,7 +8070,8 @@ function menuPara(u) {
   // El médico ve su perfil según el aporte que le configuró la administración: una pestaña por modalidad.
   if (u.role === 'medico') {
     const tipos = ['anual', 'mensual', 'rango'].filter((t) => (u.aportes ?? []).some((x) => x.tipo === t));
-    return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
+    // Cargar recetas: para todo médico, sea cual sea su aporte (cuentan para sus KPI y su aporte del mes).
+    return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['aporte', null], ['reportesFarmacia', null]]]];
@@ -8527,7 +8574,7 @@ $('#salir').addEventListener('click', salir);
   iniciarMenu();
   $('#usuario-rol').textContent = `${ROLES[yo.role]}${yo.position ? `, ${yo.position}` : ''}`;
   if (yo.debeCambiarClave) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaCambioClave()); return; }
-  if (yo.role === 'medico') { try { yo.aportes = (await api('GET', '/api/aportes/mios')).items; } catch { yo.aportes = []; } }
+  if (yo.role === 'medico') { try { const r = await api('GET', '/api/aportes/mios'); yo.aportes = r.items; yo.aporteElegido = r.elegido ?? null; yo.aporteSolicitud = r.solicitud ?? null; } catch { yo.aportes = []; } }
   secciones = menuPara(yo);
   addEventListener('hashchange', router);
   router();
