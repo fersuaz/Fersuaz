@@ -252,11 +252,36 @@ export function createMedicos({ data, audit, lector, users }) {
     return unida;
   }
 
+  /**
+   * Lugar de trabajo que escribió un médico ("No encuentro un lugar"): si ya existe uno con el mismo nombre en ese
+   * municipio, se usa ese; si no, se crea pendiente de validar. Desde ese momento sale en la lista del registro.
+   */
+  const claveLugar = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
+  async function lugarDeRegistro({ nombre, tipo, provincia, municipio }, creadoPor = null) {
+    const k = claveLugar(nombre);
+    const ya = (await data.list('establecimientos')).find((x) => x.estado !== 'inactivo' && x.provincia === provincia && x.municipio === municipio && claveLugar(x.nombre) === k);
+    if (ya) return { x: ya, nuevo: false };
+    const x = await data.insert('establecimientos', { nombre, tipo, provincia, municipio, estado: 'pendiente', fuente: 'registro', creadoPor });
+    await audit({ actorId: creadoPor, action: 'establecimiento_desde_registro', entity: 'establecimiento', entityId: x.id, after: { nombre, tipo, provincia, municipio } });
+    return { x, nuevo: true };
+  }
+  /** Público (registro de médicos): valida y guarda el lugar al tocar "Agregar este lugar". */
+  async function agregarLugarPublico(input = {}) {
+    const nombre = normalizeName(input.nombre);
+    const tipo = TIPOS_TRABAJO.includes(input.tipo) ? input.tipo : 'clinica';
+    const e = {};
+    if (nombre.length < 3 || nombre.length > 120) e.nombre = 'Escribe el nombre del lugar.';
+    const prov = provinciaOficial(input.provincia); const mun = prov && municipioOficial(prov, input.municipio);
+    if (!mun) e.municipio = 'Elige la provincia y el municipio del lugar.';
+    if (Object.keys(e).length) throw new HttpError(422, 'Revisa el lugar.', e);
+    const { x, nuevo } = await lugarDeRegistro({ nombre, tipo, provincia: prov, municipio: mun });
+    return { item: { id: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio }, nuevo };
+  }
   async function crearDesdeRegistro(user, { especialidad, lugares, aporteSolicitado = null }) {
     const finales = [];
     for (const l of lugares) {
       if (!l.nuevo) { finales.push(l); continue; }
-      const x = await data.insert('establecimientos', { nombre: l.nombre, tipo: l.tipo, provincia: l.provincia, municipio: l.municipio, estado: 'pendiente', fuente: 'manual', creadoPor: user.id });
+      const { x } = await lugarDeRegistro(l, user.id);
       finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
     }
     const munis = new Set(finales.map((l) => l.municipio));
@@ -419,5 +444,5 @@ export function createMedicos({ data, audit, lector, users }) {
   }
 
   return { registrar, unirPorCuenta, editar, listar, leerDocumento, confirmarDocumento, especialidades: () => ESPECIALIDADES, iaActiva: () => Boolean(lector?.activo),
-    lugaresParaRegistro, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, actualizarMiPerfil };
+    lugaresParaRegistro, agregarLugarPublico, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, actualizarMiPerfil };
 }
