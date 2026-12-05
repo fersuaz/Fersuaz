@@ -137,16 +137,6 @@
 #med-m-agregar:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 /* Registro por pasos */
 .pasos-barra { display: grid; gap: .55rem; margin: 0 0 1.4rem; }
-.pasos-texto { margin: 0; font-weight: 600; color: var(--marino); font-family: Poppins, sans-serif; }
-.pasos-riel { height: 8px; border-radius: 999px; background: var(--linea); overflow: hidden; }
-.pasos-riel span { display: block; height: 100%; width: 0; background: var(--marino); border-radius: inherit; transition: width .35s ease; }
-.pasos-lista { list-style: none; margin: 0; padding: 0; display: flex; gap: .4rem; flex-wrap: wrap; font-size: .85rem; }
-.pasos-lista li { display: flex; align-items: center; gap: .35rem; color: var(--texto-2); }
-.pasos-lista li + li::before { content: ''; width: .9rem; height: 1px; background: var(--linea); }
-.pasos-lista li.actual { color: var(--marino); font-weight: 600; }
-.pasos-lista li.hecho button { font: inherit; color: var(--celeste-texto, #246C8E); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
-.pasos-lista li.hecho button::before { content: '✓ '; text-decoration: none; display: inline-block; margin-right: .15rem; }
-.pasos-lista button:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 4px; }
 .paso[hidden] { display: none !important; }
 .paso { animation: paso-entra .25s ease; }
 @keyframes paso-entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -156,7 +146,7 @@
 .btn-paso { font: inherit; font-weight: 600; color: var(--marino); background: #fff; border: 1.5px solid var(--marino); border-radius: 999px; padding: .85rem 1.4rem; cursor: pointer; }
 .btn-paso:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 #submit[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .paso { animation: none; } .pasos-riel span { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .paso { animation: none; } .pasos-relleno { transition: none; } }
 
 /* Registro del médico: tipo de aporte */
 .aporte-tipo { border: 0; padding: 0; margin: 0 0 1.25rem; display: grid; gap: .6rem; }
@@ -171,13 +161,6 @@
 
 /* ---- Registro del médico, horizontal y fácil ---- */
 /* Pasos con número en círculo, en una fila */
-.pasos-lista { counter-reset: paso; gap: .3rem .5rem; }
-.pasos-lista li { counter-increment: paso; }
-.pasos-lista li > span::before, .pasos-lista li > button::before { content: counter(paso); display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; margin-right: .35rem; border-radius: 50%; border: 1.5px solid var(--linea); background: #fff; color: var(--texto-2); font-weight: 600; font-size: .8rem; text-decoration: none; vertical-align: middle; }
-.pasos-lista li.actual > span::before { background: var(--marino); border-color: var(--marino); color: #fff; }
-.pasos-lista li.hecho button::before { content: '✓'; background: var(--celeste-texto, #246C8E); border-color: var(--celeste-texto, #246C8E); color: #fff; margin-right: .35rem; }
-.pasos-lista li.hecho button { text-decoration: none; }
-.pasos-lista li + li::before { width: 1.1rem; }
 
 /* Provincias y municipios: botones que se tocan, en fila */
 .medico-zona .row2 { grid-template-columns: 1fr; }
@@ -207,3 +190,18 @@
 .aporte-tipo > legend, .aporte-tipo > .hint, .aporte-tipo > .error { grid-column: 1 / -1; }
 .aporte-op { flex-direction: column; gap: .45rem; padding: 1rem; height: 100%; }
 @media (max-width: 640px) { .aporte-tipo { grid-template-columns: 1fr; } .aporte-op { flex-direction: row; } }
+
+/* Barra de progreso del registro: "Paso 1 de 5", porcentaje, nombre del paso y barra en tramos. */
+.pasos-cabeza { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.pasos-contador { font-size: .82rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-2); }
+.pasos-contador strong { color: var(--marino); font-size: 1rem; }
+.pasos-pct { font-family: Poppins, sans-serif; font-weight: 600; font-size: 1.35rem; line-height: 1; color: var(--marino); font-variant-numeric: tabular-nums; }
+.pasos-texto { margin: 0; font-family: Poppins, sans-serif; font-weight: 600; font-size: 1.15rem; color: var(--marino); }
+.pasos-riel { position: relative; height: 12px; border-radius: 999px; background: var(--panel, #E9F0F6); box-shadow: inset 0 0 0 1px var(--linea); overflow: hidden; }
+.pasos-relleno { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--marino), var(--celeste)); transition: width .4s cubic-bezier(.2, .7, .2, 1); }
+.pasos-tramos { position: absolute; inset: 0; list-style: none; margin: 0; padding: 0; display: flex; }
+.pasos-tramos li { flex: 1; position: relative; }
+.pasos-tramos li + li { box-shadow: inset 2px 0 0 #fff; }
+.pasos-tramos button { position: absolute; inset: -6px 0; width: 100%; background: none; border: 0; padding: 0; cursor: pointer; }
+.pasos-tramos button:hover { background: rgba(255, 255, 255, .18); }
+.pasos-tramos button:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 4px; }
