@@ -208,5 +208,7 @@
 
 /* "No encuentro un lugar": lo oculto no deja hueco (la lista tiene display propio) y lo vacío no ocupa espacio. */
 .farmacia-buscar [hidden] { display: none !important; }
-.medico-lugares .chips-elegidos:empty, .medico-lugares .error:empty { display: none; }
 .medico-lugares .check { margin-top: .25rem; }
+/* En todos los perfiles: los mensajes de error vacíos y las listas vacías no dejan huecos; sin margen sobrante al final. */
+form .error:empty, form .chips-elegidos:empty { display: none; }
+.farmacia-buscar > :last-child, .farmacia-buscar .field > :last-child, .paso > :last-child { margin-bottom: 0; }

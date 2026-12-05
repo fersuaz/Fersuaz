@@ -57,7 +57,12 @@ sp.addEventListener('change', () => {
 });
 sm.addEventListener('change', () => { buscar.disabled = !sm.value; elegida = null; buscarFarmacias(); });
 buscar.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(buscarFarmacias, 250); });
-noEsta.addEventListener('change', () => { manual.hidden = !noEsta.checked; resultados.hidden = noEsta.checked; if (noEsta.checked) elegida = null; });
+// "No encuentro mi farmacia": se ocultan el buscador y la lista; queda solo el nombre de la farmacia.
+noEsta.addEventListener('change', () => {
+  const on = noEsta.checked;
+  manual.hidden = !on; resultados.hidden = on; buscar.closest('.field').hidden = on;
+  if (on) { elegida = null; resultados.querySelectorAll('input[name="farmaciaId"]').forEach((r) => { r.checked = false; }); setTimeout(() => document.getElementById('pharmacy').focus(), 0); }
+});
 form.addEventListener('change', (e) => { if (e.target.name === 'role' && ['dependiente', 'medico'].includes(form.role.value)) cargarDivision().then(prepararMedico); });
 if (['dependiente', 'medico'].includes(form.role.value)) cargarDivision().then(prepararMedico);
 
