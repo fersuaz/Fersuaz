@@ -6,7 +6,7 @@ import { activarTelefono, activarCorreo, correoValido } from './campos.js';
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'fullName', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'fullName', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -161,7 +161,8 @@ function localValidate(d) {
   if (d.role === 'dependiente' && !d.farmaciaId && !noEsta.checked) e.farmaciaId = 'Elige tu farmacia de la lista, o marca "No encuentro mi farmacia".';
   if (d.role === 'dependiente' && noEsta.checked && d.pharmacy.trim().length < 2) e.pharmacy = 'Escribe el nombre de la farmacia donde trabajas.';
   if (d.role === 'medico' && !d.especialidad) e.especialidad = 'Elige tu especialidad.';
-  if (d.role === 'medico' && !d.lugares.length) e.lugares = 'Elige al menos una clínica u hospital donde trabajas.';
+  if (d.role === 'medico' && !provs.size) e.zona = 'Toca al menos una provincia donde trabajas.';
+  if (d.role === 'medico' && !d.lugares.length) e.lugares = mNoEsta.checked ? 'Escribe el nombre del lugar donde trabajas, o toca uno de la lista.' : 'Toca al menos una clínica u hospital donde trabajas. Si no está, marca "No encuentro un lugar donde trabajo".';
   if (d.role === 'medico' && !d.aporteTipo) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
   if (d.password.length < 10) e.password = 'La contraseña necesita al menos 10 caracteres.';
   else if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(d.password) || !/\d/.test(d.password)) e.password = 'La contraseña debe combinar letras y números.';
@@ -236,7 +237,12 @@ form.addEventListener('submit', async (ev) => {
 const PASOS = [
   { id: 'funcion', titulo: 'Tu función', campos: ['role'] },
   { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'email', 'phone', 'position'] },
-  { id: 'lugar', titulo: 'Dónde trabajas', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy', 'especialidad', 'lugares', 'aporteTipo'], solo: ['dependiente', 'medico'] },
+  { id: 'lugar', titulo: 'Tu farmacia', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy'], solo: ['dependiente'] },
+  // Médico: pasos cortos, uno por pantalla (especialidad, zona, lugares y aporte).
+  { id: 'medEsp', titulo: 'Especialidad', campos: ['especialidad'], solo: ['medico'] },
+  { id: 'medZona', titulo: 'Tu zona', campos: ['zona'], solo: ['medico'] },
+  { id: 'medLugares', titulo: 'Dónde trabajas', campos: ['lugares'], solo: ['medico'] },
+  { id: 'medAporte', titulo: 'Tu aporte', campos: ['aporteTipo'], solo: ['medico'] },
   { id: 'acceso', titulo: 'Tu acceso', campos: ['password', 'acceptsPrivacy'] },
 ];
 let pasoActual = 0; let pasoMax = 0;
@@ -245,12 +251,24 @@ const cajas = {};
   const hijos = [...form.children].filter((el) => el.id !== 'status');
   const de = (el) => {
     if (el.querySelector?.('input[name="role"]')) return 'funcion';
-    if (el.matches('[data-for="dependiente"], [data-for="medico"]')) return 'lugar';
+    if (el.matches('.aporte-tipo')) return 'medAporte';
+    if (el.matches('.medico-reg')) return 'medLugares';
+    if (el.matches('[data-for="dependiente"]')) return 'lugar';
     if (el.querySelector?.('#password') || el.querySelector?.('#acceptsPrivacy') || el.id === 'acceptsPrivacy-error' || el.matches('.check') || el.id === 'submit' || el.matches('.acceso-nota')) return 'acceso';
     return 'datos';
   };
   for (const p of PASOS) { cajas[p.id] = document.createElement('div'); cajas[p.id].className = 'paso'; cajas[p.id].dataset.paso = p.id; cajas[p.id].setAttribute('role', 'group'); cajas[p.id].setAttribute('aria-label', p.titulo); }
   for (const el of hijos) cajas[de(el)].append(el);
+  // El bloque del médico se reparte: especialidad y zona van en sus propios pasos.
+  const fs = cajas.medLugares.querySelector('.medico-reg');
+  const bloque = (clase, titulo, ayuda, ...hijos2) => { const f = document.createElement('fieldset'); f.className = `farmacia-buscar medico-reg ${clase}`; f.dataset.for = 'medico';
+    const lg = document.createElement('legend'); lg.textContent = titulo; f.append(lg); if (ayuda) { const ph = document.createElement('p'); ph.className = 'hint'; ph.textContent = ayuda; f.append(ph); } f.append(...hijos2); return f; };
+  const espField = mEsp.closest('.field');
+  cajas.medEsp.append(bloque('medico-esp', '¿Cuál es tu especialidad?', 'Elígela de la lista; puedes escribir para buscarla.', espField));
+  const zonaFila = mProv.closest('.row2'); const zonaAyuda = zonaFila.previousElementSibling?.matches('.hint') ? zonaFila.previousElementSibling : null; zonaAyuda?.remove();
+  const zonaErr = document.createElement('p'); zonaErr.className = 'error'; zonaErr.id = 'zona-error'; zonaErr.setAttribute('role', 'alert');
+  cajas.medZona.append(bloque('medico-zona', '¿En qué zona trabajas?', 'Toca tus provincias y luego tus municipios. Si trabajas en varios lugares, toca todos.', zonaFila, zonaErr));
+  fs.classList.add('medico-lugares'); fs.querySelector('legend').textContent = 'Toca las clínicas u hospitales donde trabajas';
   const barra = document.createElement('div'); barra.className = 'pasos-barra';
   barra.innerHTML = '<p class="pasos-texto" aria-live="polite"></p><div class="pasos-riel" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div><ol class="pasos-lista"></ol>';
   const nav = document.createElement('div'); nav.className = 'pasos-nav';
@@ -295,10 +313,19 @@ function erroresDelPaso(p) {
   const todos = localValidate(leerDatos());
   return Object.fromEntries(Object.entries(todos).filter(([k]) => p.campos.includes(k)));
 }
+/** Si escribió un lugar nuevo ("No encuentro un lugar") pero no tocó "Agregar este lugar", se agrega solo. */
+function agregarLugarEscrito() {
+  if (form.role.value !== 'medico' || !mNoEsta.checked) return true;
+  const nombre = document.getElementById('med-m-nombre').value.trim();
+  if (!nombre) return true;
+  document.getElementById('med-m-agregar').click();
+  return !document.getElementById('lugares-error').textContent;
+}
 function siguiente() {
   const vis = pasosVisibles(); const p = vis[pasoActual];
+  if (p.id === 'medLugares' && !agregarLugarEscrito()) { setStatus('error', 'Revisa el lugar que escribiste.'); return; }
   const e = erroresDelPaso(p); showErrors(e);
-  if (Object.keys(e).length) { setStatus('error', 'Completa este paso para seguir.'); return; }
+  if (Object.keys(e).length) { setStatus('error', `Para seguir: ${Object.values(e)[0]}`); return; }
   pasoMax = Math.max(pasoMax, pasoActual + 1);
   irA(pasoActual + 1);
 }

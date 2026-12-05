@@ -168,3 +168,42 @@
 .aporte-op input { margin-top: .2rem; width: 1.1rem; height: 1.1rem; accent-color: #003463; flex: none; }
 .aporte-op strong { display: block; color: #003463; }
 .aporte-op small { display: block; color: #52677A; font-size: .88rem; }
+
+/* ---- Registro del médico, horizontal y fácil ---- */
+/* Pasos con número en círculo, en una fila */
+.pasos-lista { counter-reset: paso; gap: .3rem .5rem; }
+.pasos-lista li { counter-increment: paso; }
+.pasos-lista li > span::before, .pasos-lista li > button::before { content: counter(paso); display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; margin-right: .35rem; border-radius: 50%; border: 1.5px solid var(--linea); background: #fff; color: var(--texto-2); font-weight: 600; font-size: .8rem; text-decoration: none; vertical-align: middle; }
+.pasos-lista li.actual > span::before { background: var(--marino); border-color: var(--marino); color: #fff; }
+.pasos-lista li.hecho button::before { content: '✓'; background: var(--celeste-texto, #246C8E); border-color: var(--celeste-texto, #246C8E); color: #fff; margin-right: .35rem; }
+.pasos-lista li.hecho button { text-decoration: none; }
+.pasos-lista li + li::before { width: 1.1rem; }
+
+/* Provincias y municipios: botones que se tocan, en fila */
+.medico-zona .row2 { grid-template-columns: 1fr; }
+.medico-zona .marcas-caja { border: 0; background: none; overflow: visible; }
+.medico-zona .marcas-caja:focus-within { box-shadow: none; }
+.acceso .medico-zona .field .marcas-filtro { border: 1.5px solid var(--linea); border-radius: 12px; margin-bottom: .6rem; }
+.medico-zona .lista-marcas { display: flex; flex-wrap: wrap; gap: .45rem; max-height: 15rem; padding: .1rem; }
+.medico-zona .lista-marcas .grupo { position: static; flex-basis: 100%; padding: .4rem 0 .1rem; border: 0; background: none; }
+.medico-zona .lista-marcas .marca { min-height: 40px; padding: .45rem .95rem; border: 1.5px solid var(--linea); border-radius: 999px; background: #fff; gap: .4rem; }
+.medico-zona .lista-marcas .marca:hover { border-color: var(--celeste); background: #fff; }
+.medico-zona .lista-marcas .marca:has(input:checked) { background: var(--marino); border-color: var(--marino); color: #fff; font-weight: 600; }
+.acceso .medico-zona .field .marca input[type="checkbox"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.medico-zona .lista-marcas .marca:has(input:checked)::before { content: '✓'; font-weight: 700; }
+.medico-zona .lista-marcas .marca:has(input:focus-visible) { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
+.medico-zona .etq { display: flex; gap: .5rem; align-items: baseline; font-weight: 600; color: var(--marino); }
+
+/* Clínicas y hospitales: tarjetas en cuadrícula */
+.medico-lugares .farmacia-resultados { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); max-height: 24rem; align-content: start; }
+.medico-lugares .farmacia-resultados > .hint { grid-column: 1 / -1; }
+.medico-lugares .farmacia-resultados .marca { align-items: flex-start; min-height: 4.2rem; padding: .75rem .85rem; border: 1.5px solid var(--linea); border-radius: 14px; background: #fff; font-size: .92rem; }
+.medico-lugares .farmacia-resultados .marca:hover { border-color: var(--celeste); }
+.medico-lugares .farmacia-resultados .marca:has(input:checked) { border-color: var(--marino); background: var(--panel); font-weight: 600; color: var(--marino); }
+.medico-lugares .farmacia-resultados .marca input[type="checkbox"] { margin-top: .1rem; flex: none; width: 1.1rem; height: 1.1rem; accent-color: #003463; }
+
+/* Tipo de aporte: tres opciones una al lado de la otra */
+.aporte-tipo { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.aporte-tipo > legend, .aporte-tipo > .hint, .aporte-tipo > .error { grid-column: 1 / -1; }
+.aporte-op { flex-direction: column; gap: .45rem; padding: 1rem; height: 100%; }
+@media (max-width: 640px) { .aporte-tipo { grid-template-columns: 1fr; } .aporte-op { flex-direction: row; } }
