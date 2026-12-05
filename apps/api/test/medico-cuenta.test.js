@@ -42,7 +42,14 @@ test('médico: se registra con varios lugares, la gerencia lo aprueba y sus rece
 
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `r-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n]).toString('base64') });
     // Sin médico: queda él. Sin paciente: se puede. Lugar: el segundo.
-    const r1 = await call('POST', '/api/recetas', { establecimientoId: nueva.id, fecha: '2026-11-20', adjunto: jpg(1), items: [{ medicamentoId: med.id, unidades: 2 }] }, tm);
+    // Mes calendario cerrado: el médico ya no carga recetas de ese mes.
+    const hoyRD = new Date(Date.now() - 4 * 3600e3).toISOString().slice(0, 10);
+    const mesPasado = new Date(Date.UTC(Number(hoyRD.slice(0, 4)), Number(hoyRD.slice(5, 7)) - 2, 15)).toISOString().slice(0, 10);
+    const cerrado = await call('POST', '/api/recetas', { establecimientoId: nueva.id, fecha: mesPasado, adjunto: jpg(9), items: [] }, tm);
+    assert.equal(cerrado.status, 422); assert.match(cerrado.body.fields.fecha, /mes ya cerró/);
+    const r1 = await call('POST', '/api/recetas', { establecimientoId: nueva.id, fecha: `${hoyRD.slice(0, 7)}-01`, adjunto: jpg(1), items: [{ medicamentoId: med.id, unidades: 2 }] }, tm);
+    // La misma foto otra vez: se rechaza por repetida.
+    assert.equal((await call('POST', '/api/recetas', { establecimientoId: nueva.id, adjunto: jpg(1) }, tm)).status, 409, 'foto repetida');
     assert.equal(r1.status, 201, JSON.stringify(r1.body));
     assert.deepEqual([r1.body.receta.medicoId, r1.body.receta.estado, r1.body.receta.municipio, r1.body.receta.pacienteId], [perfil.id, 'pendiente', 'Tamboril', null]);
     // Prescrita por otro médico
