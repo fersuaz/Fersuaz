@@ -293,8 +293,22 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       const ps = (porCiclo.get(c) ?? []).sort((a, b) => a.mes.localeCompare(b.mes));
       const liq = liquidarCicloAnual({ periodos: ps.map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
       const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
-      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado })), ...liq, arrastreRecibido: arrastre });
+      // Cada mes con sus medicamentos con apoyo (categoría y % de prescripción), también los que no generan monto:
+      // así el médico ve que sí apoyó, pero que esa categoría no tiene aporte (o no llegó al % mínimo).
+      const cats = new Map((cfg?.config.categorias ?? []).map((k) => [k.id, k]));
+      const medsMes = (x) => (x.resultado?.meds ?? []).filter((m) => (Number(m.pct) || 0) > 0 || (Number(m.cajas) || 0) > 0).map((m) => {
+        const k = cats.get(m.categoria);
+        return { medicamentoId: m.medicamentoId, medicamento: m.medicamento ?? null, categoria: m.categoria ?? null, categoriaNombre: k?.etiqueta ?? null, pct: Number(m.pct) || 0, monto: Number(m.monto) || 0,
+          motivo: Number(m.monto) > 0 ? null : !k || !(Number(k.monto) > 0) ? 'sin_monto' : (Number(m.pct) || 0) < (Number(k.pctMinimo) || 0) ? 'bajo_minimo' : 'sin_monto' };
+      });
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado, fuera: Boolean(x.resultado?.fueraDeModalidad), meds: medsMes(x) })), ...liq, arrastreRecibido: arrastre });
       if (liq.completo) arrastre = liq.pendienteElegibilidad;
+    }
+    // Si el último ciclo ya se completó, el siguiente está en curso (aunque aún no tenga meses cerrados),
+    // con lo que pasó del anterior: así se ve dónde va el médico.
+    if (out.length && out.at(-1).completo) {
+      const c = out.at(-1).ciclo + 1; const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: [], ...liquidarCicloAnual({ periodos: [], meta, arrastre }), arrastreRecibido: arrastre });
     }
     return out;
   }
@@ -329,7 +343,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const generado = p.tipo === 'anual' ? r2(ciclos.reduce((s, c) => s + c.generado - Object.values(c.arrastreRecibido ?? {}).reduce((t2, a) => t2 + a.monto, 0), 0)) : r2(periodos.reduce((s, x) => s + x.generado, 0));
     const pagado = r2(pagos.reduce((s, x) => s + x.monto, 0));
     const pendiente = p.tipo === 'anual'
-      ? r2(Object.values(ciclos.at(-1)?.arrastreRecibido ?? {}).reduce((s, x) => s + x.monto, 0) + (ciclos.at(-1)?.completo ? 0 : ciclos.at(-1)?.generado ?? 0))
+      // En espera: lo del ciclo en curso (ya incluye lo que pasó del anterior), o lo que pasa al siguiente si está completo.
+      ? r2(ciclos.at(-1)?.completo ? Object.values(ciclos.at(-1).pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0) : ciclos.at(-1)?.generado ?? 0)
       : r2(periodos.filter((x) => !(p.corteMes && x.mes < p.corteMes)).reduce((d, x) => (x.pagable > 0 ? 0 : d) + (Number(x.diferido) || 0), 0));
     const estado = estadoParticipacion({ manual: p.estadoManual, fechaAceptacion: p.fechaAceptacion, fechaInicio: p.fechaInicio, fechaActivacion: p.fechaActivacion, hoy: hoy(), hayPorPagar: porPagar.some((x) => x.listo), hayPendiente: pendiente > 0, ultimoPago: pagos.at(-1)?.createdAt ?? null });
     const m = medicos.get(p.medicoId);
