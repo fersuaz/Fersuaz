@@ -277,7 +277,7 @@ export function createMedicos({ data, audit, lector, users }) {
     const { x, nuevo } = await lugarDeRegistro({ nombre, tipo, provincia: prov, municipio: mun });
     return { item: { id: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio }, nuevo };
   }
-  async function crearDesdeRegistro(user, { especialidad, lugares, aporteSolicitado = null }) {
+  async function crearDesdeRegistro(user, { especialidad, lugares, aporteSolicitado = null, sexo = null }) {
     const finales = [];
     for (const l of lugares) {
       if (!l.nuevo) { finales.push(l); continue; }
@@ -286,7 +286,7 @@ export function createMedicos({ data, audit, lector, users }) {
     }
     const munis = new Set(finales.map((l) => l.municipio));
     const existente = fichaPrevia(await data.list('medicos'), user.fullName, munis);
-    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
+    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, ...(sexo === 'F' ? { tratamiento: 'Dra.' } : sexo === 'M' ? { tratamiento: 'Dr.' } : {}), establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
     const m = existente ? await data.update('medicos', existente.id, base) : await data.insert('medicos', { nombre: limpiarNombre(user.fullName).nombre, ...base, estado: 'pendiente', fuente: 'registro', creadoPor: user.id });
     await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length, aporteSolicitado } });
     return m;
@@ -319,7 +319,8 @@ export function createMedicos({ data, audit, lector, users }) {
     permitir(activo(actor) && actor.role === 'medico', 'Solo el médico cambia su perfil.');
     const m = await deCuenta(actor.id);
     if (!m) throw new HttpError(404, 'No encontramos tu ficha de médico.');
-    const r = await validarRegistro({ especialidad: input.especialidad ?? m.especialidad, lugares: input.lugares ?? m.lugares });
+    const r = await validarRegistro({ especialidad: input.especialidad ?? m.especialidad, lugares: input.lugares ?? m.lugares, aporteTipo: 'rango' });
+    // El tipo de aporte no se cambia aquí (eso es una solicitud a la gerencia): solo especialidad, lugares y Dr./Dra.
     if (r.errores) invalido(r.errores);
     const finales = [];
     for (const l of r.datos.lugares) {

@@ -16,9 +16,9 @@ test('saludo de los médicos: Dr. o Dra. con nombre y apellido', () => {
 
 test('pendientes de la cuenta y correos programados (lunes 8:00 a. m., una sola vez)', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
-  const dep = await store.createUser({ fullName: 'Dependiente Ejemplo', email: 'dep@x.do', role: 'dependiente', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' });
-  const med = await store.createUser({ fullName: 'Ana Ejemplo Pérez', email: 'med@x.do', role: 'medico', status: 'activo', passwordHash: 'x' });
-  await store.createUser({ fullName: 'Completo Ejemplo', email: 'ok@x.do', role: 'dependiente', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' }).then((u) => data.insert('cuentasBanco', { usuarioId: u.id, banco: 'popular', tipo: 'ahorro', numero: '123' }));
+  const dep = await store.createUser({ fullName: 'Dependiente Ejemplo', email: 'dep@x.do', role: 'dependiente', sexo: 'F', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' });
+  const med = await store.createUser({ fullName: 'Ana Ejemplo Pérez', email: 'med@x.do', role: 'medico', sexo: 'F', status: 'activo', passwordHash: 'x' });
+  await store.createUser({ fullName: 'Completo Ejemplo', email: 'ok@x.do', role: 'dependiente', sexo: 'F', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' }).then((u) => data.insert('cuentasBanco', { usuarioId: u.id, banco: 'popular', tipo: 'ahorro', numero: '123' }));
   const m = await data.insert('medicos', { nombre: 'Ana Ejemplo Pérez', especialidad: 'Pediatría', usuarioId: med.id, provincia: 'Santiago', municipio: 'Santiago de los Caballeros', estado: 'validado' });
   assert.deepEqual(await pendientesDe(dep, { data }), ['Agregar tu cuenta de banco para recibir tu comisión (Mi cuenta de banco).']);
   assert.equal((await pendientesDe(med, { data })).length, 3, 'banco, lugares y teléfono');
@@ -41,8 +41,8 @@ test('pendientes de la cuenta y correos programados (lunes 8:00 a. m., una sola 
 
 test('recordatorio de datos por completar: recetas de representantes y vouchers sin medicamentos', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
-  const rep = await store.createUser({ fullName: 'Visitador Ejemplo', email: 'vis@x.do', role: 'representante', position: 'Visitador', status: 'activo', passwordHash: 'x' });
-  const dep = await store.createUser({ fullName: 'Dependiente Ejemplo', email: 'dep@x.do', role: 'dependiente', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' });
+  const rep = await store.createUser({ fullName: 'Visitador Ejemplo', email: 'vis@x.do', role: 'representante', position: 'Visitador', sexo: 'F', status: 'activo', passwordHash: 'x' });
+  const dep = await store.createUser({ fullName: 'Dependiente Ejemplo', email: 'dep@x.do', role: 'dependiente', sexo: 'F', status: 'activo', passwordHash: 'x', farmaciaId: 'f1' });
   const inactivo = await store.createUser({ fullName: 'Inactivo Ejemplo', email: 'in@x.do', role: 'representante', position: 'PVC', status: 'inactivo', passwordHash: 'x' });
   const base = { fecha: '2026-12-07', provincia: 'Santiago', municipio: 'Santiago de los Caballeros' };
   await data.insert('recetas', { ...base, promotoraId: rep.id, cargadoPor: rep.id, items: [], estado: 'pendiente' }); // sin nada

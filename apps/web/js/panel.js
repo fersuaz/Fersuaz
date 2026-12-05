@@ -4729,7 +4729,8 @@ const param = (k) => new URLSearchParams(location.hash.split('?')[1]).get(k);
 /** Control segmentado accesible: flechas izquierda/derecha cambian de opción. */
 function segmentos(etiqueta, opciones, actual, alCambiar) {
   const cont = h('div', { class: 'segmentos', role: 'tablist', 'aria-label': etiqueta });
-  const botones = opciones.map(([id, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(id === actual), tabindex: id === actual ? '0' : '-1', onclick: () => alCambiar(id) }, label));
+  const hay = opciones.some(([id]) => id === actual);
+  const botones = opciones.map(([id, label], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(id === actual), tabindex: id === actual || (!hay && i === 0) ? '0' : '-1', onclick: () => alCambiar(id) }, label));
   cont.addEventListener('keydown', (e) => {
     const i = botones.indexOf(document.activeElement); if (i < 0) return;
     const j = e.key === 'ArrowRight' ? (i + 1) % botones.length : e.key === 'ArrowLeft' ? (i - 1 + botones.length) % botones.length : -1;
@@ -5595,7 +5596,15 @@ V.cuenta = async () => {
     e.preventDefault();
     if (await enviar(fc, bc, async () => { if (fc.nueva.value !== fc.repetir.value) throw new ApiError(422, { error: 'Las contraseñas no coinciden.', fields: { repetir: 'No coincide con la nueva.' } }); return api('POST', '/api/auth/cambiar-clave', { actual: fc.actual.value, nueva: fc.nueva.value }); })) fc.reset();
   });
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, f, fc);
+  // Cómo lo saludamos en los correos: Sr./Sra. (médicos: Dr./Dra.). Se guarda al tocar.
+  const med = u.role === 'medico';
+  const trat = h('section', { class: 'tarjeta' }, h('h2', {}, 'Cómo te saludamos'),
+    h('p', { class: 'hint', style: 'margin:0 0 .6rem' }, `Va antes de tu nombre en los correos, por ejemplo: "${med ? 'Dra.' : 'Sra.'} ${u.fullName}".`),
+    segmentos('Cómo te saludamos', med ? [['F', 'Dra.'], ['M', 'Dr.']] : [['F', 'Sra. (femenino)'], ['M', 'Sr. (masculino)']], u.sexo ?? null, async (sx) => {
+      try { await api('POST', '/api/auth/mis-datos', { sexo: sx }); yo.sexo = sx; aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); }
+    }),
+    u.sexo ? null : h('p', { class: 'hint', style: 'margin:.6rem 0 0' }, 'Todavía no lo has elegido.'));
+  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fc);
 };
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');

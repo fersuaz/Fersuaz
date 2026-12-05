@@ -6,7 +6,7 @@ import { activarTelefono, activarCorreo, correoValido } from './campos.js';
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'fullName', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'fullName', 'sexo', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -195,6 +195,7 @@ function localValidate(d) {
   const e = {};
   if (!d.role) e.role = 'Elige el tipo de usuario.';
   if (d.fullName.trim().length < 3) e.fullName = 'Escribe tu nombre completo.';
+  if (!['F', 'M'].includes(d.sexo)) e.sexo = 'Elige femenino o masculino.';
   if (!correoValido(d.email)) e.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
   if (d.phone && !/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   if (d.role === 'representante' && !d.position) e.position = 'Elige tu posición.';
@@ -227,7 +228,7 @@ function setStatus(kind, text) { statusEl.dataset.kind = kind; statusEl.textCont
 function leerDatos() {
   const fd = new FormData(form);
   const data = {
-    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', email: fd.get('email') ?? '',
+    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '',
     phone: fd.get('phone') ?? '', position: fd.get('position') ?? '', pharmacy: noEsta.checked ? fd.get('pharmacy') ?? '' : '',
     province: sp.value, municipio: sm.value, farmaciaId: noEsta.checked ? '' : (elegida ?? ''), password: fd.get('password') ?? '', acceptsPrivacy: form.acceptsPrivacy.checked,
   };
@@ -278,7 +279,7 @@ form.addEventListener('submit', async (ev) => {
 // ---- Registro por pasos: barra de progreso; no se ve ni se pasa al siguiente sin completar el actual.
 const PASOS = [
   { id: 'funcion', titulo: 'Tu función', campos: ['role'] },
-  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'email', 'phone', 'position'] },
+  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'phone', 'position'] },
   { id: 'lugar', titulo: 'Tu farmacia', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy'], solo: ['dependiente'] },
   // Médico: pasos cortos, uno por pantalla (especialidad, zona, lugares y aporte).
   { id: 'medEsp', titulo: 'Especialidad', campos: ['especialidad'], solo: ['medico'] },
@@ -386,3 +387,12 @@ function irAlPasoDe(errores) {
 form.addEventListener('change', (e) => { if (e.target.name === 'role' && pasoActual === 0) { pasoMax = 1; setTimeout(() => irA(1), 180); } });
 if (presetInput) { pasoMax = 1; pasoActual = 1; }
 pintarPasos();
+
+// Sexo: muestra el saludo que le corresponde (Sra./Sr.; si es médico, Dra./Dr.).
+function pintarTratamiento() {
+  const med = form.role.value === 'medico';
+  form.querySelector('[data-trat="F"]').textContent = med ? '(Dra.)' : '(Sra.)';
+  form.querySelector('[data-trat="M"]').textContent = med ? '(Dr.)' : '(Sr.)';
+}
+form.addEventListener('change', (e) => { if (e.target.name === 'role') pintarTratamiento(); if (e.target.name === 'sexo') { document.getElementById('sexo-error').textContent = ''; setStatus('', ''); } });
+pintarTratamiento();

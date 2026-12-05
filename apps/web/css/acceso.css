@@ -206,6 +206,17 @@
 .pasos-tramos button:hover { background: rgba(255, 255, 255, .18); }
 .pasos-tramos button:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 4px; }
 
+/* Sexo en "Tus datos": dos opciones grandes, fáciles de tocar. */
+.sexo-elegir { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
+.sexo-elegir legend { font-weight: 600; color: var(--marino); margin-bottom: .45rem; padding: 0; }
+.sexo-elegir legend .hint { font-weight: 400; color: var(--texto-2); font-size: .85rem; }
+.sexo-opciones { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.sexo-opciones label { display: flex; align-items: center; gap: .55rem; padding: .8rem .95rem; border: 1.5px solid var(--linea); border-radius: 14px; background: #fff; cursor: pointer; font-weight: 500; }
+.sexo-opciones label:hover { border-color: var(--celeste); }
+.sexo-opciones label:has(input:checked) { border-color: var(--marino); background: var(--panel, #E9F0F6); color: var(--marino); font-weight: 600; }
+.sexo-opciones input { accent-color: #003463; width: 1.1rem; height: 1.1rem; margin: 0; }
+.sexo-opciones label:has(input:focus-visible) { outline: 3px solid var(--celeste); outline-offset: 2px; }
+.sexo-opciones small { color: var(--texto-2); font-weight: 400; }
 /* "No encuentro un lugar": lo oculto no deja hueco (la lista tiene display propio) y lo vacío no ocupa espacio. */
 .farmacia-buscar [hidden] { display: none !important; }
 .medico-lugares .check { margin-top: .25rem; }

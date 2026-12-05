@@ -35,6 +35,8 @@ export function saludoMedico(m) {
 export async function pendientesDe(u, { data }) {
   const out = [];
   if (u.debeCambiarClave) out.push('Cambiar tu contraseña temporal por una propia.');
+  const fichaMed = u.role === 'medico' ? (await data.list('medicos')).find((x) => x.usuarioId === u.id) : null;
+  if (!u.sexo && !(fichaMed?.tratamiento)) out.push(u.role === 'medico' ? 'Elegir si te saludamos como Dr. o Dra. (Mi perfil).' : 'Elegir si te saludamos como Sr. o Sra. (Mi cuenta).');
   if (u.role === 'dependiente') {
     if (!u.farmaciaId) out.push('Ligar tu cuenta a tu farmacia (pídeselo a tu supervisor si no aparece).');
     if (!(await data.list('cuentasBanco', { usuarioId: u.id })).length) out.push('Agregar tu cuenta de banco para recibir tu comisión (Mi cuenta de banco).');
