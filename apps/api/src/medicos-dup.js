@@ -50,7 +50,28 @@ export function gruposMedicosRepetidos(medicos, usos = new Map()) {
   }).sort((a, b) => Number(b.exacto) - Number(a.exacto) || a.items[0].nombre.localeCompare(b.items[0].nombre, 'es'));
 }
 
-const COMPLETAR = ['centro', 'telefono', 'direccion', 'establecimientoId', 'lat', 'lng'];
+/**
+ * Fichas que pueden ser la misma persona que `med` (por ejemplo, el médico que se registró y su ficha importada del
+ * Excel): comparten al menos dos palabras del nombre, o todas las del nombre más corto. Las más parecidas primero.
+ */
+export function parecidosA(med, medicos, limite = 5) {
+  const w = new Set(claveMedico(med?.nombre ?? '').split(' ').filter(Boolean));
+  if (!w.size) return [];
+  const out = [];
+  for (const m of medicos) {
+    if (m.id === med.id || m.estado === 'inactivo' || m.fusionadoCon) continue;
+    const x = claveMedico(m.nombre).split(' ').filter(Boolean);
+    if (!x.length) continue;
+    const comunes = x.filter((t) => w.has(t)).length;
+    const corto = Math.min(x.length, w.size);
+    if (comunes < 2 && !(corto >= 2 && comunes === corto)) continue;
+    out.push({ m, puntos: comunes / Math.max(x.length, w.size) + (mismaZona(med, m) ? 0.01 : 0) });
+  }
+  return out.sort((a, b) => b.puntos - a.puntos || a.m.nombre.localeCompare(b.m.nombre, 'es')).slice(0, limite).map((x) => x.m);
+}
+
+const COMPLETAR = ['centro', 'telefono', 'direccion', 'establecimientoId', 'lat', 'lng', 'lugares', 'tratamiento', 'aporteSolicitado', 'aporteConfirmado', 'aporteCambioTipo', 'aporteCambioMotivo', 'aporteCambioAt'];
+const vacio = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
 
 export function createMedicosDup({ data, audit = async () => {} }) {
   async function usos() {
@@ -69,8 +90,9 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     return { grupos: gruposMedicosRepetidos(await data.list('medicos'), await usos()) };
   }
 
+  const sinMovimientos = async (p) => !(await data.list('aportePeriodos', { participacionId: p.id })).length && !(await data.list('aportePagos', { participacionId: p.id })).length;
   /** Une los repetidos de un grupo en el que se conserva. Devuelve lo que se movió. */
-  async function unirUno(actor, conservarId, quitarIds, { auto = false } = {}) {
+  async function unirUno(actor, conservarId, quitarIds, { auto = false, cerrarVacias = false } = {}) {
     const k = await data.get('medicos', String(conservarId));
     if (!k || k.estado === 'inactivo') throw new HttpError(404, 'El médico que se conserva ya no existe.');
     const quitar = [];
@@ -82,7 +104,7 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     for (const x of quitar) {
       if (x.usuarioId && k.usuarioId && x.usuarioId !== k.usuarioId) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen cada uno su cuenta en el portal. No se pueden unir aquí: desactiva una de las cuentas primero.`);
       for (const p of await data.list('aporteParticipaciones', { medicoId: x.id })) {
-        if (tiposK.has(p.tipo)) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen los dos aporte ${p.tipo}. Revisa cuál es el bueno y cierra o corrige el otro antes de unirlos.`);
+        if (tiposK.has(p.tipo) && !(cerrarVacias && (await sinMovimientos(p)))) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen los dos aporte ${p.tipo}. Revisa cuál es el bueno y cierra o corrige el otro antes de unirlos.`);
         tiposK.add(p.tipo);
       }
     }
@@ -93,7 +115,15 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     for (const x of quitar) {
       for (const r of await data.list('recetas', { medicoId: x.id })) { await data.update('recetas', r.id, { medicoId: k.id }); movido.recetas++; }
       for (const v of await data.list('vouchers', { medicoId: x.id })) { await data.update('vouchers', v.id, { medicoId: k.id, medico: nombreVoucher }); movido.vouchers++; }
-      for (const p of await data.list('aporteParticipaciones', { medicoId: x.id })) { await data.update('aporteParticipaciones', p.id, { medicoId: k.id }); movido.aportes++; }
+      for (const p of await data.list('aporteParticipaciones', { medicoId: x.id })) {
+        // Solo con cerrarVacias: una participación vacía (sin meses ni pagos) de una modalidad que el conservado ya tiene
+        // se cierra y se queda en el repetido.
+        if (cerrarVacias && (await data.list('aporteParticipaciones', { medicoId: k.id, tipo: p.tipo })).length) {
+          await data.update('aporteParticipaciones', p.id, { estadoManual: 'cerrado', motivo: `Duplicada: el médico se unió a ${k.nombre}.`, actualizadoPor: actor.id });
+          continue;
+        }
+        await data.update('aporteParticipaciones', p.id, { medicoId: k.id }); movido.aportes++;
+      }
       for (const c of await data.list('cuentasBanco', { medicoId: x.id })) {
         if (!cuentaK) { cuentaK = await data.update('cuentasBanco', c.id, { medicoId: k.id }); movido.cuentas++; continue; }
         // Ya tiene cuenta el que se conserva: la del repetido sobra (queda constancia en la auditoría, sin el número completo).
@@ -112,7 +142,7 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     // Datos que le faltan al conservado.
     const patch = {};
     for (const x of quitar) {
-      for (const c of COMPLETAR) if ((k[c] == null || k[c] === '') && patch[c] == null && x[c] != null && x[c] !== '') patch[c] = x[c];
+      for (const c of COMPLETAR) if (vacio(k[c]) && patch[c] == null && !vacio(x[c])) patch[c] = x[c];
       for (const c of ['especialidad', 'provincia', 'municipio']) if (k[c] === POR_CONFIRMAR && !patch[c] && x[c] && x[c] !== POR_CONFIRMAR) patch[c] = x[c];
       if (!k.placeId && !patch.placeId && x.placeId) patch.placeId = x.placeId;
       if (!k.usuarioId && !patch.usuarioId && x.usuarioId) patch.usuarioId = x.usuarioId;
@@ -147,5 +177,5 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     return { unidos, grupos: grupos.length, saltados };
   }
 
-  return { listar, unir };
+  return { listar, unir, unirUno };
 }

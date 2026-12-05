@@ -13,6 +13,7 @@ import { POR_CONFIRMAR } from './medicos.js';
 import { avisoMes, avisoPago, sugerencias } from './aportes-avisos.js';
 import { planImportacion, recortarFuente, claveMedico } from './aportes-importar.js';
 import { createHash } from 'node:crypto';
+import { parecidosA } from './medicos-dup.js';
 
 const GESTION = ['administrador', 'gerencia'];
 const VER = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -415,6 +416,10 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     if (!med || !TIPOS.includes(tipo) || med.fusionadoCon) return null;
     const ps = await data.list('aporteParticipaciones', { medicoId: med.id });
     if (ps.some((p) => p.estadoManual !== 'cerrado' || p.tipo === tipo)) return null;
+    // Si se parece a un médico que ya está en los aportes (por ejemplo, el del Excel), no se crea otro aporte:
+    // queda en "Por asignar" para que la gerencia lo una con su ficha o lo asigne.
+    const conAporte = new Set((await data.list('aporteParticipaciones')).map((p) => p.medicoId));
+    if (parecidosA(med, await data.list('medicos')).some((m) => conAporte.has(m.id))) return null;
     const f = hoy();
     let fila;
     try {
@@ -422,6 +427,25 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     } catch (err) { if (err?.code === '23505') return null; throw err; }
     await audit({ actorId, action: 'aporte_participacion_enlazada', entity: 'aporte_participacion', entityId: fila.id, after: { medicoId: med.id, tipo, fechaAceptacion: f, fechaInicio: fila.fechaInicio ?? null } });
     return fila;
+  }
+  /**
+   * Médicos que se registraron en el portal y todavía no están en ningún aporte abierto, con las fichas que
+   * podrían ser la misma persona (para unirlas en vez de duplicar).
+   */
+  async function porAsignar(actor) {
+    permitir(activo(actor) && VER.includes(actor.role));
+    const medicos = await data.list('medicos');
+    const parts = await data.list('aporteParticipaciones');
+    const abiertas = new Map();
+    for (const p of parts) if (p.estadoManual !== 'cerrado') { if (!abiertas.has(p.medicoId)) abiertas.set(p.medicoId, []); abiertas.get(p.medicoId).push(p.tipo); }
+    const lugar = (m) => [m.municipio, m.provincia].filter((x) => x && x !== POR_CONFIRMAR).join(', ') || null;
+    const items = medicos.filter((m) => m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon && !abiertas.has(m.id)).map((m) => ({
+      id: m.id, nombre: m.nombre, especialidad: m.especialidad && m.especialidad !== POR_CONFIRMAR ? m.especialidad : null, lugar: lugar(m),
+      lugares: (m.lugares ?? []).map((l) => l.nombre).filter(Boolean), cuentaPorAprobar: m.estado === 'pendiente',
+      elegido: m.aporteConfirmado ?? m.aporteSolicitado ?? null, solicitud: solicitudDe(m), registrado: m.createdAt ?? null,
+      parecidos: parecidosA(m, medicos).map((x) => ({ id: x.id, nombre: x.nombre, especialidad: x.especialidad && x.especialidad !== POR_CONFIRMAR ? x.especialidad : null, lugar: lugar(x), aportes: abiertas.get(x.id) ?? [], conCuenta: Boolean(x.usuarioId) })),
+    }));
+    return { items: items.sort((a, b) => String(b.registrado ?? '').localeCompare(String(a.registrado ?? '')) || a.nombre.localeCompare(b.nombre, 'es')) };
   }
   /** El médico pide cambiar su modalidad. Solo queda la solicitud: la gerencia decide y hace el cambio. */
   async function solicitarCambio(actor, { tipo, motivo } = {}) {
@@ -662,5 +686,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud };
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
 }

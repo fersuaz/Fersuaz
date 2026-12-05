@@ -465,6 +465,21 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/aportes', async ({ me, q }) => aportes.listar(me, { tipo: q.get('tipo') || undefined }));
   ruta('GET', '/api/aportes/mios', async ({ me }) => aportes.mios(me));
   ruta('POST', '/api/medico/aporte/cambio', async ({ me, body }) => aportes.solicitarCambio(me, body ?? {}));
+  // Médicos registrados sin aporte, y unir su cuenta con la ficha que ya existía (la del Excel) para no duplicar.
+  ruta('GET', '/api/aportes/por-asignar', async ({ me }) => aportes.porAsignar(me));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/vincular$/, async ({ me, p, body }) => {
+    if (!['administrador', 'gerencia'].includes(me.role) || me.status !== 'activo') throw new AuthError(403, 'Solo la administración o la gerencia unen médicos.');
+    const reg = await data.get('medicos', p[1]);
+    const ex = body?.existenteId ? await data.get('medicos', String(body.existenteId)) : null;
+    if (!reg || reg.estado === 'inactivo' || !reg.usuarioId) throw new AuthError(404, 'Ese médico registrado ya no está por asignar.');
+    if (!ex || ex.estado === 'inactivo') throw new AuthError(422, 'Elige la ficha con la que se une.', { existenteId: 'Elige la ficha con la que se une.' });
+    if (ex.id === reg.id) throw new AuthError(422, 'Elige otra ficha.', { existenteId: 'Es la misma ficha.' });
+    const r = await medicosDup.unirUno(me, ex.id, [reg.id], { cerrarVacias: true });
+    // Si la ficha que se conserva aún no tiene aporte, se enlaza con el que eligió el médico.
+    const part = await aportes.enlazarMedico(await data.get('medicos', ex.id), { actorId: me.id });
+    avisar(() => n.notificar(reg.usuarioId, { tipo: 'aporte', titulo: 'Tu cuenta quedó unida a tu ficha', texto: 'El departamento comercial unió tu cuenta con tu ficha de médico. Ya ves tus aportes y tu historial en el portal.', enlace: '#miPerfilMedico' }));
+    return { ...r, conservado: ex.id, participacion: part?.id ?? null };
+  });
   ruta('POST', '/api/medico/aporte/cambio/retirar', async ({ me }) => aportes.retirarSolicitud(me));
   ruta('GET', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p }) => aportes.verConfig(me, p[1]));
   ruta('POST', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p, body }) => ({ item: await aportes.guardarConfig(me, p[1], body ?? {}) }));

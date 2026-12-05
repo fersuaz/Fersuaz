@@ -87,3 +87,61 @@ test('médico: solicita cambiar su tipo de aporte; la gerencia lo ve y al cambia
     assert.deepEqual([ficha.aporteConfirmado, ficha.aporteCambioTipo ?? null], ['mensual', null]);
   } finally { server.close(); }
 });
+
+test('médico que ya estaba en el Excel: no se le crea otro aporte; sale en "Por asignar" y se une a mano con su ficha', async () => {
+  const { data, server, call, tg, registrar } = await montar();
+  try {
+    // Ficha importada del Excel, con su aporte anual y un mes cerrado.
+    const excel = await data.insert('medicos', { nombre: 'SANCHEZ ROJAS ANA', especialidad: 'Por confirmar', provincia: 'Por confirmar', municipio: 'Por confirmar', estado: 'validado', fuente: 'importado' });
+    const pExcel = await data.insert('aporteParticipaciones', { medicoId: excel.id, tipo: 'anual', fechaAceptacion: '2026-01-01', fechaInicio: '2026-01-01', medicamentos: [] });
+    await data.insert('aportePeriodos', { participacionId: pExcel.id, tipo: 'anual', mes: '2026-01', entrada: {}, resultado: {}, generado: 0, pagable: 0, diferido: 0, logrado: true, ciclo: 1, fuente: 'importado' });
+    const otro = await data.insert('medicos', { nombre: 'Pedro Ejemplo Gómez', especialidad: 'Pediatría', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'manual' });
+
+    const u = await registrar('ana@x.do', 'rango');
+    assert.equal((await call('POST', `/api/auth/requests/${u.id}/aprobar`, {}, tg)).status, 200);
+    const reg = (await data.list('medicos')).find((m) => m.usuarioId === u.id);
+    assert.notEqual(reg.id, excel.id, 'el registro no la reconoció sola (provincia distinta)');
+    assert.equal((await data.list('aporteParticipaciones', { medicoId: reg.id })).length, 0, 'no se duplica el aporte: queda por asignar');
+
+    const pend = (await call('GET', '/api/aportes/por-asignar', null, tg)).body.items;
+    assert.equal(pend.length, 1); assert.equal(pend[0].id, reg.id); assert.equal(pend[0].elegido, 'rango');
+    assert.deepEqual(pend[0].parecidos.map((x) => [x.id, x.aportes]), [[excel.id, ['anual']]], 'sugiere la ficha del Excel');
+
+    // Solo administración o gerencia; la ficha debe existir.
+    const tm = (await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'clave123456' })).body.token;
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg.id}/vincular`, { existenteId: excel.id }, tm)).status, 403);
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg.id}/vincular`, {}, tg)).status, 422);
+    // Unir a mano (puede ser una ficha que el sistema no sugirió).
+    const v = await call('POST', `/api/aportes/por-asignar/${reg.id}/vincular`, { existenteId: excel.id }, tg);
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const k = await data.get('medicos', excel.id); const x = await data.get('medicos', reg.id);
+    assert.deepEqual([k.usuarioId, x.estado, x.usuarioId ?? null], [u.id, 'inactivo', null], 'la cuenta pasa a la ficha del Excel');
+    assert.equal(k.lugares.length, 1, 'se completan los lugares de trabajo');
+    assert.equal((await data.list('aporteParticipaciones', { medicoId: excel.id })).length, 1, 'no se crea otro aporte');
+    // El médico ve su aporte del Excel; ya no está por asignar.
+    const mios = (await call('GET', '/api/aportes/mios', null, tm)).body;
+    assert.deepEqual(mios.items.map((p) => p.id), [pExcel.id]);
+    assert.equal((await call('GET', '/api/aportes/por-asignar', null, tg)).body.items.length, 0);
+    assert.ok(otro);
+  } finally { server.close(); }
+});
+
+test('unir: si el registrado ya tenía una participación vacía de la misma modalidad, se cierra y no bloquea', async () => {
+  const { data, server, call, tg, registrar } = await montar();
+  try {
+    const u = await registrar('ana@x.do', 'anual');
+    await call('POST', `/api/auth/requests/${u.id}/aprobar`, {}, tg);
+    const reg = (await data.list('medicos')).find((m) => m.usuarioId === u.id);
+    const vacia = (await data.list('aporteParticipaciones', { medicoId: reg.id }))[0];
+    assert.equal(vacia?.tipo, 'anual', 'sin parecidos se enlaza al aprobar');
+    // Ficha antigua sin nombre parecido (el sistema no la sugiere): se une a mano.
+    const vieja = await data.insert('medicos', { nombre: 'Dra. A. Rojas', especialidad: 'Ginecología', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'importado' });
+    const pv = await data.insert('aporteParticipaciones', { medicoId: vieja.id, tipo: 'anual', fechaAceptacion: '2026-01-01', fechaInicio: '2026-01-01', medicamentos: [] });
+    await data.update('aporteParticipaciones', vacia.id, { estadoManual: 'cerrado' }); // para que salga por asignar
+    assert.equal((await call('GET', '/api/aportes/por-asignar', null, tg)).body.items.length, 1);
+    const v = await call('POST', `/api/aportes/por-asignar/${reg.id}/vincular`, { existenteId: vieja.id }, tg);
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const abiertas = (await data.list('aporteParticipaciones', { medicoId: vieja.id })).filter((p) => p.estadoManual !== 'cerrado');
+    assert.deepEqual(abiertas.map((p) => p.id), [pv.id]);
+  } finally { server.close(); }
+});
