@@ -34,6 +34,7 @@ import { createMedicos, pareceMedico } from './medicos.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
+import { createEquipo, equipoDe } from './equipo.js';
 import { createPlanRuta } from './plan-ruta.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
@@ -589,6 +590,28 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/finanzas/panel', async ({ me }) => finanzas.panel(me));
   ruta('GET', '/api/finanzas/actividad', async ({ me, q }) => ({ items: await finanzas.actividad(me, { todos: q.get('todos') === '1' }) }));
   ruta('POST', '/api/finanzas/vista', async ({ me, body }) => finanzas.registrarVista(me, body ?? {}));
+  // Equipo del supervisor y bandeja única "Por revisar".
+  const equipo = createEquipo({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  ruta('GET', '/api/equipo', async ({ me }) => equipo.organigrama(me));
+  ruta('POST', '/api/equipo/asignar', async ({ me, body }) => ({ item: await equipo.asignar(me, body?.representanteId, body?.supervisorId || null) }));
+  ruta('GET', '/api/equipo/mio', async ({ me, q }) => equipo.miEquipo(me, { mes: q.get('mes') || undefined }));
+  ruta('GET', '/api/por-revisar', async ({ me }) => {
+    if (!['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(me.role)) throw new AuthError(403, 'Solo para la gestión.');
+    const contar = async (fn) => { try { return await fn(); } catch { return null; } };
+    const eq = await equipoDe(store, me);
+    const items = [];
+    if (me.role !== 'finanzas') items.push({ id: 'recetas', titulo: 'Recetas por revisar', ruta: 'revisarRecetas', cantidad: await contar(async () => (await c.promotoras.listarRecetas(me, { estado: 'pendiente' })).length) });
+    items.push({ id: 'vouchers', titulo: 'Vouchers por revisar', ruta: 'revisar', cantidad: await contar(async () => (await c.vouchers.listar(me, { estado: 'pendiente' })).length) });
+    if (!eq) items.push({ id: 'reportes', titulo: 'Reportes de farmacia por revisar', ruta: 'reportesFarmacia', cantidad: await contar(async () => (await (async () => { const xs = await reportesF.listar(me, {}); return (Array.isArray(xs) ? xs : xs.items ?? []).filter((r) => r.estado === 'pendiente').length; })())) });
+    const presupuestos = (await data.list('presupuestos')).filter((p) => !eq || eq.has(p.representanteId));
+    if (me.role !== 'finanzas') items.push({ id: 'viaticos', titulo: 'Presupuestos de viáticos por aprobar', ruta: 'viaticos', cantidad: presupuestos.filter((p) => p.estado === 'solicitado').length });
+    items.push({ id: 'gastos', titulo: 'Gastos de viáticos por revisar', ruta: 'viaticos', cantidad: presupuestos.reduce((n, p) => n + (p.gastos ?? []).filter((g) => g.estado === 'reportado').length, 0) });
+    if (['administrador', 'gerencia'].includes(me.role)) {
+      items.push({ id: 'cuentas', titulo: 'Cuentas por aprobar', ruta: 'solicitudes', cantidad: (await store.listUsersByStatus('pendiente_aprobacion')).filter((u) => u.id !== me.id).length });
+      items.push({ id: 'medicos', titulo: 'Médicos por asignar a un aporte', ruta: 'aportes?sec=asignar', cantidad: await contar(async () => (await aportes.porAsignar(me)).items.length) });
+    }
+    return { items: items.filter((x) => x.cantidad != null), total: items.reduce((s, x) => s + (x.cantidad ?? 0), 0), conEquipo: Boolean(eq) };
+  });
   // Reporte de pagos (con datos bancarios) y pago de comisiones de dependientes.
   ruta('GET', '/api/finanzas/reporte', async ({ me, q }) => finanzas.reporte(me, { estado: q.get('estado') || 'por_pagar', tipo: q.get('tipo') || 'todos', mes: q.get('mes') || null }));
   ruta('POST', /^\/api\/finanzas\/comisiones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarComision(me, p[1], body ?? {}) }));
