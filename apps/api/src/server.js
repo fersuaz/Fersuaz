@@ -585,10 +585,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/cuenta/foto', async ({ me, body }) => planRuta.subirFoto(me, body?.foto, body?.usuarioId || me.id), { limite: 8 * 1024 * 1024 });
 
   // Panel de finanzas: por pagar (médicos y farmacias), pendientes, pagos, tareas de hoy y trazabilidad
-  const finanzas = createFinanzas({ data, store, aportes, reportes: reportesF, now: now ?? (() => new Date()) });
+  const finanzas = createFinanzas({ data, store, aportes, reportes: reportesF, notificar: (id, m) => n.notificar(id, m), now: now ?? (() => new Date()) });
   ruta('GET', '/api/finanzas/panel', async ({ me }) => finanzas.panel(me));
   ruta('GET', '/api/finanzas/actividad', async ({ me, q }) => ({ items: await finanzas.actividad(me, { todos: q.get('todos') === '1' }) }));
   ruta('POST', '/api/finanzas/vista', async ({ me, body }) => finanzas.registrarVista(me, body ?? {}));
+  // Reporte de pagos (con datos bancarios) y pago de comisiones de dependientes.
+  ruta('GET', '/api/finanzas/reporte', async ({ me, q }) => finanzas.reporte(me, { estado: q.get('estado') || 'por_pagar', tipo: q.get('tipo') || 'todos', mes: q.get('mes') || null }));
+  ruta('POST', /^\/api\/finanzas\/comisiones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarComision(me, p[1], body ?? {}) }));
   // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
   ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
   ruta('POST', '/api/reportes-farmacia', async ({ me, body }) => [201, { item: await reportesF.crear(me, body ?? {}) }], { limite: 40 * 1024 * 1024 });
