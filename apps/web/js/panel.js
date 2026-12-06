@@ -7604,6 +7604,7 @@ const ICONOS = {
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
   miPerfilMedico: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/><path d="M12 14.5v3M10.5 16h3"/>',
   inicio: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/>',
+  calendario: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="m12 12.6.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2-1.45-1.4 2-.3z"/>',
   cronogramas: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="M8.5 14h2M13.5 14h2M8.5 17h2"/>',
   viaticos: '<rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.4"/><path d="M7 9.5v.01M17 14.5v.01"/>',
   miBancoMedico: '<path d="M4 9.5 12 5l8 4.5"/><path d="M5 9.5h14M6.5 10v6.5M10 10v6.5M14 10v6.5M17.5 10v6.5M4.5 19.5h15"/>',
@@ -8288,7 +8289,7 @@ function menuPara(u) {
     return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
-  if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['aporte', null], ['reportesFarmacia', null]]]];
+  if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]]];
   if (u.role === 'representante') {
     const s = [];
@@ -8304,6 +8305,7 @@ function menuPara(u) {
       s.push(['Mi zona', [['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
+    s.push(['Comunicación', [['calendario', 'Calendario y diseños']]]);
     return s;
   }
   if (!G) return [[null, [['inicio', 'Inicio']]]];
@@ -8312,6 +8314,7 @@ function menuPara(u) {
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
+    ['Comunicación', [['calendario', 'Calendario corporativo']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
     ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
@@ -8509,6 +8512,145 @@ V.miCloseUp = async () => {
   return vista('Mi Close Up', `${r.saludo ? `${r.saludo}, así` : 'Así'} se ven sus prescripciones de los medicamentos de FERSUAZ en Close Up, que se actualiza el 18 de cada mes.`,
     r.items.length ? h('div', { class: 'cu-lista' }, r.items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tiene reportes de Close Up'), 'Cuando el departamento comercial registre su Close Up del mes, aparecerá aquí y le llegará por correo.'));
 };
+
+// ---------------------------------------------------------------- calendario corporativo 2026-2027
+// La gestión edita y mueve cada fecha por el flujo de aprobación; el equipo consulta y descarga los diseños listos.
+// Las categorías se distinguen por su nombre (siempre escrito) y por un punto en tonos de la marca.
+const CAL_TONO = { patria: '#003463', religiosa: '#246C8E', salud: '#3085AC', profesional: '#52677A', familiar: '#0F2A44', comercial: '#7EA6C2', ambiente: '#9DBBD1', ciencia: '#1E5A85', institucional: '#C0462C' };
+const CAL_ESTADO_CHIP = { pendiente: 'pendiente', planificacion: 'pendiente', diseno: 'pendiente', revision: 'pendiente', aprobacion_medica: 'pendiente', aprobado: 'ok', programado: 'ok', publicado: 'ok', cancelado: 'rechazada' };
+const CAL_IMPACTO = { alto: 'Alto', medio: 'Medio', complementario: 'Complementario' };
+const DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const calCat = (r, ev) => h('span', { class: 'cal-cat' }, h('span', { class: 'cal-punto', style: `--c:${CAL_TONO[ev.categoria] ?? '#52677A'}`, 'aria-hidden': 'true' }), r.categorias[ev.categoria] ?? ev.categoria);
+const calFalta = (hoyIso, f) => { const d = Math.round((Date.parse(`${f}T12:00:00Z`) - Date.parse(`${hoyIso}T12:00:00Z`)) / 864e5); return d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : d > 1 ? `En ${d} días` : d === -1 ? 'Ayer' : `Hace ${-d} días`; };
+
+V.calendario = async () => {
+  const r = await api('GET', '/api/calendario');
+  const hoyIso = r.hoy;
+  const ver = ['proximas', 'mes', 'lista'].includes(param('ver')) ? param('ver') : 'proximas';
+  const mesDefecto = hoyIso >= '2026-12-01' && hoyIso <= '2027-11-30' ? hoyIso.slice(0, 7) : '2026-12';
+  const mes = /^\d{4}-\d{2}$/.test(param('mes') ?? '') ? param('mes') : mesDefecto;
+  const items = r.items; const activos = items.filter((e) => e.estado !== 'cancelado');
+  const enMes = (m) => activos.filter((e) => e.fechaCelebra.startsWith(m));
+  const prox = activos.filter((e) => e.fechaCelebra >= hoyIso && e.fechaCelebra <= new Date(Date.parse(`${hoyIso}T12:00:00Z`) + 30 * 864e5).toISOString().slice(0, 10));
+  const abrirEv = (e) => detalleCalendario(e.id, r);
+  const seg = segmentos('Vista del calendario', [['proximas', 'Próximas'], ['mes', 'Mes'], ['lista', 'Lista']], ver, (v) => irA('calendario', { ver: v, mes }));
+
+  const kpis = h('dl', { class: 'rejilla kpis' },
+    kpi('Fechas del período', fmtN.format(activos.length), 'Dic 2026 a nov 2027'),
+    kpi('Este mes', fmtN.format(enMes(hoyIso.slice(0, 7)).length), `${fmtN.format(enMes(hoyIso.slice(0, 7)).filter((e) => e.feriado).length)} feriado(s)`),
+    kpi('Próximos 30 días', fmtN.format(prox.length), `${fmtN.format(prox.filter((e) => e.impacto === 'alto').length)} de alto impacto`, { destacada: true }),
+    kpi(r.edita ? 'Diseños listos' : 'Diseños para descargar', fmtN.format(activos.filter((e) => e.historia).length), r.edita ? `${fmtN.format(activos.filter((e) => !e.historia).length)} sin diseño` : 'Aprobados por la gestión'),
+    r.edita ? kpi('Por aprobar', fmtN.format(activos.filter((e) => ['revision', 'aprobacion_medica'].includes(e.estado)).length), 'En revisión o aprobación médica') : null,
+    r.edita ? kpi('Publicadas', fmtN.format(activos.filter((e) => e.estado === 'publicado').length), 'Marcadas por la gestión') : null);
+  const lote = r.edita ? activos.filter((e) => e.aprobableEnLote) : [];
+  const aprobarLote = async () => {
+    const ok = await confirmar(`Aprobar ${fmtN.format(lote.length)} diseño(s)`, 'Pasan a "Aprobado" las fechas que ya tienen su historia lista y no llevan producto. El equipo podrá verlas y descargarlas. Queda en el historial de cada fecha quién las aprobó. Las que llevan producto siguen necesitando la aprobación médica.', { okTexto: 'Aprobar diseños' });
+    if (!ok) return;
+    try { const x = await api('POST', '/api/calendario/aprobar-lote', { ids: lote.map((e) => e.id) }); aviso(`${fmtN.format(x.aprobados)} diseño(s) aprobados.`, 'ok'); router(); } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  const tarjeta = (e) => h('button', { type: 'button', class: `cal-tarj imp-${e.impacto}`, onclick: () => abrirEv(e) },
+    e.historia ? h('img', { src: e.historia, alt: '', loading: 'lazy', class: 'cal-miniatura' }) : h('span', { class: 'cal-miniatura cal-sin', 'aria-hidden': 'true' }, e.historiaEnRevision ? 'Diseño en revisión' : 'Sin diseño'),
+    h('span', { class: 'cal-tarj-txt' },
+      h('span', { class: 'cal-cuando' }, `${calFalta(hoyIso, e.fechaCelebra)} · ${fecha(e.fechaCelebra)}`),
+      h('strong', {}, e.titulo), calCat(r, e),
+      h('span', { class: 'cal-chips' }, r.edita ? h('span', { class: `chip ${CAL_ESTADO_CHIP[e.estado]}` }, r.estados[e.estado]) : null, e.impacto === 'alto' ? h('span', { class: 'chip ok' }, 'Alto impacto') : null, e.feriado ? h('span', { class: 'chip' }, 'Feriado') : null, e.interno ? h('span', { class: 'chip' }, 'Uso interno') : null)));
+
+  let cuerpo;
+  if (ver === 'proximas') {
+    cuerpo = prox.length ? h('div', { class: 'cal-grid' }, prox.map(tarjeta))
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay fechas en los próximos 30 días'), 'Mira el mes o la lista completa.');
+  } else if (ver === 'mes') {
+    const [a, m] = mes.split('-').map(Number);
+    const primero = new Date(Date.UTC(a, m - 1, 1)); const dias = new Date(Date.UTC(a, m, 0)).getUTCDate();
+    const blanco = (primero.getUTCDay() + 6) % 7; // lunes primero
+    const mov = (n) => { const d = new Date(Date.UTC(a, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+    const celdas = [...Array(blanco).fill(null), ...Array.from({ length: dias }, (_, i) => `${mes}-${String(i + 1).padStart(2, '0')}`)];
+    cuerpo = h('section', { class: 'tarjeta cal-mes', 'aria-label': `Calendario de ${MESES_LARGOS[m - 1]} de ${a}` },
+      h('header', { class: 'cal-mes-cab' },
+        h('button', { type: 'button', class: 'btn-sec btn-peq', disabled: mov(-1) < '2026-12', onclick: () => irA('calendario', { ver, mes: mov(-1) }) }, '‹ Anterior'),
+        h('h2', {}, `${MESES_LARGOS[m - 1][0].toUpperCase()}${MESES_LARGOS[m - 1].slice(1)} ${a}`),
+        h('button', { type: 'button', class: 'btn-sec btn-peq', disabled: mov(1) > '2027-11', onclick: () => irA('calendario', { ver, mes: mov(1) }) }, 'Siguiente ›')),
+      h('ol', { class: 'cal-dias' }, DIAS_CORTOS.map((d) => h('li', { class: 'cal-dia-nom', 'aria-hidden': 'true' }, d)),
+        celdas.map((f) => {
+          if (!f) return h('li', { class: 'cal-celda vacia', 'aria-hidden': 'true' });
+          const evs = enMes(mes).filter((e) => e.fechaCelebra === f);
+          return h('li', { class: `cal-celda${f === hoyIso ? ' hoy' : ''}${evs.some((e) => e.feriado) ? ' feriado' : ''}` },
+            h('span', { class: 'cal-num' }, String(Number(f.slice(8)))),
+            evs.map((e) => h('button', { type: 'button', class: 'cal-ev', style: `--c:${CAL_TONO[e.categoria] ?? '#52677A'}`, onclick: () => abrirEv(e), title: e.titulo }, e.titulo)));
+        })),
+      h('p', { class: 'hint' }, `${fmtN.format(enMes(mes).length)} fecha(s) este mes. Toca una para ver su ficha${r.edita ? ', editarla o moverla por el flujo' : ' y descargar su diseño'}.`));
+  } else {
+    const cols = [
+      { t: 'Fecha', v: (e) => [fecha(e.fechaCelebra), e.fechaEfectiva && e.fechaEfectiva !== e.fecha ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Histórica: ${fecha(e.fecha)}`) : null], f: (e) => e.fechaCelebra, filtro: false },
+      { t: 'Evento', v: (e) => h('button', { type: 'button', class: 'btn-enlace', onclick: () => abrirEv(e) }, e.titulo), f: (e) => e.titulo, filtro: false },
+      { t: 'Categoría', v: (e) => calCat(r, e), f: (e) => r.categorias[e.categoria] ?? e.categoria, filtro: true },
+      { t: 'Impacto', v: (e) => `${CAL_IMPACTO[e.impacto]} (${e.total})`, f: (e) => CAL_IMPACTO[e.impacto], filtro: true },
+      { t: 'Estado', v: (e) => h('span', { class: `chip ${CAL_ESTADO_CHIP[e.estado]}` }, r.estados[e.estado]), f: (e) => r.estados[e.estado], filtro: true },
+      { t: 'Diseño', v: (e) => (e.historia ? 'Listo' : e.historiaEnRevision ? 'En revisión' : 'Pendiente'), filtro: true },
+    ].filter((c) => r.edita || c.t !== 'Estado');
+    cuerpo = tabla(cols, items, ['Sin fechas', ''], { porPagina: 25, buscar: 'Buscar fecha o evento…', exportar: { nombre: 'calendario-corporativo-fersuaz', titulo: 'Calendario corporativo FERSUAZ 2026-2027' } });
+  }
+  return vista('Calendario corporativo', `Fechas de diciembre 2026 a noviembre 2027 con su mensaje, su texto para redes y su historia para Instagram. ${r.edita ? 'Muévelas por el flujo (diseño, revisión, aprobación médica cuando hay producto, aprobado). Nada se publica solo.' : 'Toca una fecha para ver su mensaje y descargar el diseño.'}`,
+    kpis, lote.length ? h('div', { class: 'aviso cal-lote', role: 'note' }, h('span', {}, `${fmtN.format(lote.length)} fecha(s) tienen su historia lista y esperan aprobación. Mientras no se aprueben, el equipo no las ve.`), h('button', { type: 'button', class: 'btn btn-peq', onclick: aprobarLote }, 'Aprobar diseños listos')) : null,
+    h('div', { class: 'rc-seg' }, seg), cuerpo,
+    h('p', { class: 'hint' }, 'Efemérides y feriados por confirmar con fuentes oficiales (Ministerio de Trabajo, OMS, OPS, ONU): cada ficha dice si ya se verificó.'));
+};
+
+async function detalleCalendario(id, r) {
+  let e;
+  try { e = await api('GET', `/api/calendario/${id}`); } catch (err) { aviso(err.message, 'error'); return; }
+  const c = e.contenido ?? {};
+  const copiar = (t) => navigator.clipboard?.writeText(t).then(() => aviso('Copiado.', 'ok')).catch(() => aviso('No se pudo copiar; selecciónalo a mano.', 'error'));
+  const fila = (k, v) => (v ? h('div', {}, h('dt', {}, k), h('dd', {}, v)) : null);
+  const texto = [c.copy, (c.hashtags ?? []).join(' ')].filter(Boolean).join('\n\n');
+  const ficha = h('div', { class: 'cal-det' },
+    h('div', { class: 'cal-det-img' }, e.historia ? [h('img', { src: e.historia, alt: `Historia de Instagram: ${e.titulo}` }), h('a', { class: 'btn btn-peq', href: e.historia, download: `Historia_${e.codigo}.jpg` }, 'Descargar historia')]
+      : h('div', { class: 'cal-sin grande' }, e.familia ? 'Usa una foto real y autorizada. Nunca un rostro hecho por IA.' : e.historiaEnRevision ? 'El diseño está en revisión. Cuando la gestión lo apruebe, podrás descargarlo aquí.' : 'Diseño pendiente')),
+    h('div', { class: 'cal-det-txt' },
+      h('p', { class: 'cal-cuando' }, `${calFalta(r.hoy, e.fechaCelebra)} · ${fecha(e.fechaCelebra)}${e.fechaEfectiva && e.fechaEfectiva !== e.fecha ? ` (fecha histórica: ${fecha(e.fecha)})` : ''}`),
+      h('div', { class: 'cal-chips' }, calCat(r, e), r.edita ? h('span', { class: `chip ${CAL_ESTADO_CHIP[e.estado]}` }, r.estados[e.estado]) : null, h('span', { class: 'chip' }, `Impacto ${CAL_IMPACTO[e.impacto].toLowerCase()} (${e.total})`), e.interno ? h('span', { class: 'chip' }, 'Uso interno') : null),
+      c.mensaje ? h('blockquote', { class: 'cal-msg' }, c.mensaje) : null,
+      texto ? h('div', { class: 'cal-copy' }, h('strong', {}, 'Texto para redes y WhatsApp'), h('p', {}, c.copy), c.hashtags?.length ? h('p', { class: 'hint' }, c.hashtags.join(' ')) : null, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => copiar(texto) }, 'Copiar texto')) : null,
+      h('dl', { class: 'cal-dl' }, fila('Descripción', e.descripcion), fila('Público', c.publico), fila('Objetivo', c.objetivo), fila('Llamado a la acción', c.cta), fila('Recurrencia', e.recurrencia),
+        fila('Producto', e.producto ? `${e.producto}. Requiere revisión médica y regulatoria; no fomentar la automedicación.` : null), fila('Verificación', e.verificado ? `Verificada${e.verificacion ? `: ${e.verificacion}` : ''}` : (e.verificacion && !/^pendiente/i.test(e.verificacion) ? `Pendiente de verificar: ${e.verificacion}` : 'Pendiente de verificar con fuente oficial')),
+        r.edita ? fila('Concepto visual', c.concepto) : null)));
+  const cuerpo = [ficha];
+  if (r.edita) {
+    const sig = e.siguientes ?? [];
+    const mover = async (estado) => {
+      let nota = null;
+      if (estado === 'cancelado') { const x = await confirmar('Cancelar esta fecha', `${e.titulo}: no se borra; queda cancelada con el motivo.`, { okTexto: 'Cancelar la fecha', pedirMotivo: true, etiquetaMotivo: 'Motivo' }); if (!x) return; nota = typeof x === 'string' ? x : x?.motivo; }
+      try { await api('POST', `/api/calendario/${e.id}/estado`, { estado, nota }); d.close(); router(); } catch (err) { aviso(err.message, 'error'); }
+    };
+    const fEf = h('input', { type: 'date', value: e.fechaEfectiva ?? '', 'aria-label': 'Fecha efectiva' });
+    const fPub = h('input', { type: 'date', value: e.publicacion ?? '', 'aria-label': 'Fecha de publicación' });
+    const fMsg = h('textarea', { rows: 2, 'aria-label': 'Mensaje' }, c.mensaje ?? '');
+    const fCopy = h('textarea', { rows: 3, 'aria-label': 'Texto para redes' }, c.copy ?? '');
+    const fHash = h('input', { type: 'text', value: (c.hashtags ?? []).join(' '), 'aria-label': 'Hashtags' });
+    const fVer = h('input', { type: 'checkbox', checked: Boolean(e.verificado) });
+    const fVerTxt = h('input', { type: 'text', value: e.verificacion ?? '', placeholder: 'Fuente oficial y fecha de consulta', 'aria-label': 'Fuente de la verificación' });
+    const guardar = async () => {
+      try { await api('POST', `/api/calendario/${e.id}`, { fechaEfectiva: fEf.value, publicacion: fPub.value, verificado: fVer.checked, verificacion: fVerTxt.value, contenido: { mensaje: fMsg.value, copy: fCopy.value, hashtags: fHash.value } }); aviso('Cambios guardados.', 'ok'); d.close(); router(); }
+      catch (err) { aviso(err.message, 'error'); }
+    };
+    const fCom = h('textarea', { rows: 2, placeholder: 'Escribe un comentario para el equipo', 'aria-label': 'Comentario' });
+    cuerpo.push(
+      h('section', { class: 'cal-flujo' }, h('h3', {}, 'Flujo de aprobación'),
+        sig.length ? h('div', { class: 'acciones' }, sig.map((s) => h('button', { type: 'button', class: s === 'cancelado' ? 'btn-sec btn-peq peligro' : 'btn btn-peq', onclick: () => mover(s) }, s === 'cancelado' ? 'Cancelar' : `Pasar a ${r.estados[s].toLowerCase()}`))) : h('p', { class: 'hint' }, 'Esta fecha ya no cambia de estado.'),
+        e.producto ? h('p', { class: 'hint' }, 'Tiene producto: antes de aprobarse pasa por aprobación médica.') : null),
+      h('details', { class: 'cal-editar' }, h('summary', {}, 'Editar ficha y contenido'),
+        h('div', { class: 'form-fila' }, h('label', {}, h('span', {}, 'Fecha efectiva (si el feriado se trasladó)'), fEf), h('label', {}, h('span', {}, 'Fecha de publicación'), fPub)),
+        h('label', {}, h('span', {}, 'Mensaje'), fMsg), h('label', {}, h('span', {}, 'Texto para redes y WhatsApp'), fCopy), h('label', {}, h('span', {}, 'Hashtags'), fHash),
+        h('label', { class: 'check' }, fVer, h('span', {}, 'Verificada con fuente oficial')), h('label', {}, h('span', {}, 'Fuente'), fVerTxt),
+        h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn btn-peq', onclick: guardar }, 'Guardar cambios'))),
+      h('section', { class: 'cal-com' }, h('h3', {}, 'Comentarios'),
+        (e.comentarios ?? []).length ? h('ul', {}, e.comentarios.map((x) => h('li', {}, h('strong', {}, x.nombre ?? 'Equipo'), ` · ${fecha(x.at)}: `, x.texto))) : h('p', { class: 'hint' }, 'Sin comentarios.'),
+        fCom, h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => { try { await api('POST', `/api/calendario/${e.id}/comentarios`, { texto: fCom.value }); d.close(); detalleCalendario(e.id, r); } catch (err) { aviso(err.message, 'error'); } } }, 'Comentar'))));
+  }
+  const { d } = dialogoPR(e.titulo, h('div', {}, ...cuerpo), { ok: 'Cerrar', cancelar: null, ancho: true });
+}
 
 // ---------------------------------------------------------------- servicio al cliente (tickets)
 const SOP_GESTION = () => ['administrador', 'gerencia', 'supervisor'].includes(yo?.role);
