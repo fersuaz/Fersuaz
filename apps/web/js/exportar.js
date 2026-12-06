@@ -100,3 +100,42 @@ export function imprimirDocumento(html) {
     setTimeout(ir, 4000);
   };
 }
+
+const RDx = (v) => new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(v) || 0);
+const fechaLarga = (iso) => (iso ? new Date(`${String(iso).slice(0, 10)}T12:00:00Z`).toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
+const hojaBase = (titulo, cuerpo) => `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${xml(titulo)}</title><style>
+  @page { size: portrait; margin: 16mm; }
+  body { font-family: Figtree, Arial, sans-serif; color: #0F2A44; font-size: 10.5pt; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #003463; padding-bottom: 8px; margin-bottom: 16px; }
+  header img { height: 34px; } h1 { font: 600 16pt Poppins, Arial, sans-serif; color: #003463; margin: 0 0 2px; } header p { margin: 0; color: #52677A; }
+  dl { display: grid; grid-template-columns: 11rem 1fr; gap: 6px 12px; margin: 0 0 16px; } dt { color: #52677A; } dd { margin: 0; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; } th { background: #003463; color: #fff; text-align: left; padding: 6px; } td { padding: 6px; border-bottom: 1px solid #C7D6E3; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; } tr.total td { font-weight: 700; border-top: 2px solid #003463; }
+  .neto { margin: 14px 0; padding: 12px 14px; border: 2px solid #003463; border-radius: 8px; display: flex; justify-content: space-between; font-size: 13pt; }
+  footer { margin-top: 24px; color: #52677A; font-size: 8.5pt; }
+</style></head><body>${cuerpo}<footer>Documento generado desde la plataforma FERSUAZ.NET. FERSUAZ Farmacéutica S.R.L., La Vega, República Dominicana.</footer></body></html>`;
+const cabeza = (titulo, sub) => `<header><div><h1>${xml(titulo)}</h1><p>${xml(sub)}</p></div><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>`;
+
+/** Comprobante de un pago (aporte a médico o comisión): a quién, por qué, cuánto (bruto, ISR, neto), cuándo y a qué cuenta. */
+export function comprobantePago({ tipo, beneficiario, concepto, monto, isr = 0, neto, fecha, referencia, cuenta, folio }) {
+  const filas = [['Beneficiario', beneficiario], ['Tipo de pago', tipo], ['Concepto', concepto], ['Fecha de pago', fechaLarga(fecha)], ['Cuenta', cuenta || 'No registrada'], ['Referencia', referencia || 'Sin referencia'], ['Folio', folio]].filter(([, v]) => v);
+  const cuerpo = `${cabeza('Comprobante de pago', `Emitido el ${fechaLarga(new Date().toISOString())}`)}
+    <dl>${filas.map(([t, v]) => `<dt>${xml(t)}</dt><dd>${xml(v)}</dd>`).join('')}</dl>
+    <table><thead><tr><th>Detalle</th><th class="n">Monto</th></tr></thead><tbody>
+      <tr><td>Monto bruto</td><td class="n">${RDx(monto)}</td></tr>
+      <tr><td>Retención de ISR</td><td class="n">${isr ? `− ${RDx(isr)}` : RDx(0)}</td></tr>
+      <tr class="total"><td>Neto transferido</td><td class="n">${RDx(neto ?? monto)}</td></tr></tbody></table>`;
+  imprimirDocumento(hojaBase('Comprobante de pago', cuerpo));
+}
+
+/** Constancia de ISR retenido en un año: cada pago con su bruto, ISR y neto, y los totales. */
+export function constanciaIsr({ beneficiario, identificacion, anio, pagos }) {
+  const t = (k) => pagos.reduce((s, p) => s + (Number(p[k]) || 0), 0);
+  const cuerpo = `${cabeza(`Constancia de retención de ISR ${anio}`, `Emitida el ${fechaLarga(new Date().toISOString())}`)}
+    <dl><dt>Beneficiario</dt><dd>${xml(beneficiario)}</dd>${identificacion ? `<dt>Cédula o RNC</dt><dd>${xml(identificacion)}</dd>` : ''}<dt>Período</dt><dd>1 de enero al 31 de diciembre de ${xml(anio)}</dd></dl>
+    <table><thead><tr><th>Fecha</th><th>Concepto</th><th class="n">Bruto</th><th class="n">ISR retenido</th><th class="n">Neto</th></tr></thead><tbody>
+    ${pagos.map((p) => `<tr><td>${xml(fechaLarga(p.fecha))}</td><td>${xml(p.concepto)}</td><td class="n">${RDx(p.monto)}</td><td class="n">${RDx(p.isr)}</td><td class="n">${RDx(p.neto)}</td></tr>`).join('')}
+    <tr class="total"><td colspan="2">Total ${xml(anio)}</td><td class="n">${RDx(t('monto'))}</td><td class="n">${RDx(t('isr'))}</td><td class="n">${RDx(t('neto'))}</td></tr></tbody></table>
+    <p>FERSUAZ Farmacéutica S.R.L. retuvo el ISR indicado sobre los pagos de aportes registrados en la plataforma en este año.</p>`;
+  imprimirDocumento(hojaBase(`Constancia de ISR ${anio}`, cuerpo));
+}

@@ -3,7 +3,7 @@ import { apiBase } from './api.js';
 import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
 import { verImagen, verGaleria } from './visor.js';
-import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml } from './exportar.js';
+import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml, comprobantePago, constanciaIsr } from './exportar.js';
 import { instalarApp, instalada } from './pwa.js';
 
 // ---------------------------------------------------------------- utilidades
@@ -2406,11 +2406,20 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     ...(p.tipo === 'mensual' ? [{ t: 'Diferido', num: true, v: (x) => (x.diferido ? RD(x.diferido) : '') }] : []),
     { t: 'Configuración', v: (x) => (x.fuente === 'historico' ? 'Portal anterior' : x.configVersion ? `v${x.configVersion}` : '') },
   ], [...p.periodos].reverse(), ['Sin meses cerrados', 'Aparecen cuando la administración cierra cada mes.'], { exportar: { nombre: `aporte-${p.tipo}-${p.medico}`, titulo: `${APORTE_NOMBRE[p.tipo]}: ${p.medico}` } });
-  const pagos = tabla([
+  // Comprobante de cada pago y constancia de ISR por año (se guardan como PDF desde la ventana de impresión).
+  const cuentaTxt = cuenta?.cuenta ? [cuenta.cuenta.bancoNombre ?? cuenta.cuenta.banco, `····${String(cuenta.cuenta.numero ?? '').slice(-4)}`].filter(Boolean).join(' ') : null;
+  const comprobante = (x) => comprobantePago({ tipo: APORTE_NOMBRE[p.tipo], beneficiario: p.medico, concepto: x.detalle?.titulo ?? x.clave, monto: x.monto, isr: x.isr, neto: x.neto, fecha: x.createdAt, referencia: x.referencia, cuenta: cuentaTxt, folio: String(x.id).slice(0, 8).toUpperCase() });
+  const anios = [...new Set(p.pagos.map((x) => String(x.createdAt).slice(0, 4)))].sort().reverse();
+  const constancias = anios.length ? h('div', { class: 'acciones' }, ...anios.map((a) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => {
+    constanciaIsr({ beneficiario: p.medico, identificacion: cuenta?.cuenta?.identificacion ?? null, anio: a, pagos: p.pagos.filter((x) => String(x.createdAt).startsWith(a)).map((x) => ({ fecha: x.createdAt, concepto: x.detalle?.titulo ?? x.clave, monto: x.monto, isr: x.isr, neto: x.neto })) });
+    aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, `Constancia de ISR ${a}`))) : null;
+  const pagosTabla = tabla([
     { t: 'Fecha', v: (x) => fecha(x.createdAt) }, { t: 'Período', v: (x) => x.detalle?.titulo ?? x.clave },
     { t: 'Monto', num: true, v: (x) => RD(x.monto) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '') }, { t: 'Neto', num: true, v: (x) => RD(x.neto) },
     { t: 'Referencia', v: (x) => x.referencia ?? '' },
+    { t: '', clase: 'td-acciones', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { comprobante(x); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Comprobante') },
   ], [...p.pagos].reverse(), ['Sin pagos todavía', 'Aparecen aquí cuando se registra cada transferencia.']);
+  const pagos = h('div', {}, constancias, pagosTabla);
   const fechas = h('section', { class: 'tarjeta pm-fechas', 'aria-labelledby': 'pm-fechas-t' }, h('h2', { id: 'pm-fechas-t' }, 'Fechas del aporte'),
     h('ol', { class: 'pm-linea' },
       [['Aceptación', p.fechaAceptacion, 'Aceptó las condiciones'], ['Inicio', p.fechaInicio, 'Primer mes que participa'], ['Activación', p.fechaActivacion, 'Primer mes con aporte']].map(([t, f, ayuda]) =>
@@ -2715,6 +2724,7 @@ V.comision = async () => {
       { t: 'Estado', v: (c) => (c.pagadoAt ? h('span', { class: 'chip ok' }, `Pagada el ${fecha(c.pagadoAt)}`) : h('span', { class: 'chip pendiente' }, 'Por pagar')) },
       { t: 'Se pagó a', v: (c) => (c.pagadoAt ? (c.pagoDestinatario === 'farmacia' ? 'Cuenta de tu farmacia' : 'Tu cuenta') + (c.pagoCuenta?.numero ? ` ${c.pagoCuenta.numero}` : '') : '—') },
       { t: 'Referencia', v: (c) => c.pagoReferencia || '—' },
+      { t: '', clase: 'td-acciones', v: (c) => (c.pagadoAt ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { comprobantePago({ tipo: 'Comisión de dependiente', beneficiario: c.pagoDestinatario === 'farmacia' ? `Farmacia de ${yo.fullName}` : yo.fullName, concepto: `Comisión del ${fecha(c.desde)} al ${fecha(c.hasta)}`, monto: c.comision, neto: c.comision, fecha: c.pagadoAt, referencia: c.pagoReferencia, cuenta: c.pagoCuenta?.numero, folio: String(c.id).slice(0, 8).toUpperCase() }); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Comprobante') : null) },
     ], hist, ['Todavía no tienes períodos cerrados', 'Cuando finanzas cierre tu período, aquí verás cuánto te toca y cuándo se pagó.']));
   return vista('Mi comisión', null, resumenComision(r), pagos);
 };
@@ -7624,6 +7634,7 @@ V.finPagos = async () => {
     { t: 'Fecha', v: (x) => fecha(x.fecha) }, { t: 'A quién', v: (x) => h('strong', {}, x.beneficiario) }, { t: 'Tipo', v: (x) => chipTipoPago(x) },
     { t: 'Concepto', v: (x) => x.concepto }, { t: 'Bruto', num: true, v: (x) => RD(x.monto) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') }, { t: 'Transferido', num: true, v: (x) => h('strong', {}, RD(x.neto)) },
     { t: 'Referencia', v: (x) => x.referencia || '—' }, { t: 'Registró', v: (x) => x.pagadoPor || '—' },
+    { t: '', clase: 'td-acciones', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { comprobantePago({ tipo: x.tipo === 'medico' ? APORTE_NOMBRE[x.modalidad] ?? 'Aporte' : x.tipo === 'dependiente' ? 'Comisión de dependiente' : 'Reporte de farmacia', beneficiario: x.beneficiario, concepto: x.concepto, monto: x.monto, isr: x.isr, neto: x.neto, fecha: x.fecha, referencia: x.referencia, cuenta: x.cuenta, folio: String(x.id).split(':').pop().slice(0, 8).toUpperCase() }); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Comprobante') },
   ];
   const mes = d.pagos.filter((x) => String(x.fecha).slice(0, 7) === d.mes);
   return vistaS('finPagos', ['mes', 'medicos', 'dependientes', 'farmacias', 'todos'], 'Todos los pagos', 'El historial de pagos registrados. Un pago registrado no se borra.',
