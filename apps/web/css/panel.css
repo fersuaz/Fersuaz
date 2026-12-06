@@ -2367,3 +2367,16 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .btn-sec.peligro { color: #C0462C; border-color: #C0462C; }
 @media (max-width: 640px) { .cal-det { grid-template-columns: 1fr; } .cal-det-img { max-width: 15rem; } }
 .cal-lote { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+
+/* ---------- App instalada en iPhone (PWA): la página se dibuja detrás de la hora y la batería ----------
+   --arriba es el alto de esa zona (0 en Android, en computadora y en el navegador normal).
+   La barra superior y el menú lateral se corren hacia abajo para no quedar tapados. */
+.topbar { padding-top: var(--arriba); height: calc(64px + var(--arriba)); }
+.lateral { padding-top: calc(12px + var(--arriba)); padding-bottom: calc(12px + var(--abajo)); }
+.soporte-flotante { bottom: calc(clamp(1rem, 2.5vw, 1.75rem) + var(--abajo)); }
+.avisos { bottom: calc(1.25rem + var(--abajo)); }
+.nueva-version { bottom: calc(1.25rem + var(--abajo)); }
+@media (max-width: 767px) {
+  .topbar { height: calc(56px + var(--arriba)); }
+  .buscar-panel, .campana-panel { top: calc(62px + var(--arriba)); }
+}

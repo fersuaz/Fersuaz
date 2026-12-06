@@ -1,6 +1,6 @@
 /* Acceso unificado: una tarjeta centrada, sobria, con la marca arriba. */
 .acceso { background: var(--canvas); }
-.acceso-main { position: relative; min-height: 100svh; display: grid; place-items: center; padding: clamp(2.5rem, 7vh, 5rem) 1.25rem; overflow: hidden; }
+.acceso-main { position: relative; min-height: 100svh; display: grid; place-items: center; padding: calc(clamp(2.5rem, 7vh, 5rem) + var(--arriba)) 1.25rem calc(clamp(2.5rem, 7vh, 5rem) + var(--abajo)); overflow: hidden; }
 .acceso-fondo {
   position: absolute; inset: 0; z-index: 0; pointer-events: none;
   background:
