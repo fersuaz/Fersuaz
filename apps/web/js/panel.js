@@ -75,7 +75,7 @@ class ApiError extends Error { constructor(status, body) { super(body?.error || 
 // Después de cada acción que guarda, aprueba, cancela o rechaza algo, aparece un aviso que dice qué se hizo.
 let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|ruta|verificar)(\?|$)|\/notificaciones\//;
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -102,6 +102,8 @@ async function api(method, path, body) {
   } catch { throw new ApiError(0, { error: 'No pudimos conectar con el servidor. Revisa tu conexión.' }); }
   if (r.status === 401) { salir(); throw new ApiError(401, { error: 'Tu sesión terminó.' }); }
   const data = await r.json().catch(() => ({}));
+  // La administración activó la verificación del correo mientras la persona estaba dentro: se le muestra la pantalla del código.
+  if (r.status === 403 && data.verificarCorreo && typeof yo !== 'undefined' && yo && !yo.verificarCorreo) { location.reload(); }
   if (!r.ok) { accionPendiente = null; throw new ApiError(r.status, data); }
   if (method !== 'GET') { if (!SIN_AVISO.test(path) && !avisosEnPausa) aviso(textoAccion(accionPendiente)); accionPendiente = null; }
   return data;
@@ -4081,6 +4083,20 @@ V.solicitudes = async () => {
     bProbar.addEventListener('click', async () => { bProbar.disabled = true; try { const r = await api('POST', '/api/correo/prueba'); res.replaceChildren(h('div', { class: 'aviso ok' }, `Enviado a ${r.para}. Si no llega en unos minutos, revisa la carpeta de correo no deseado.`)); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); } finally { bProbar.disabled = false; } });
     const bRec = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Enviar ahora los recordatorios de pendientes');
     bRec.addEventListener('click', async () => { if (!(await confirmar('Enviar recordatorios', 'Cada persona con algo pendiente recibe un aviso (campana y correo). Quien ya lo recibió esta semana no lo recibe de nuevo.', { okTexto: 'Enviar' }))) return; bRec.disabled = true; try { const r = await api('POST', '/api/correo/recordatorios'); res.replaceChildren(h('div', { class: 'aviso ok' }, `Listo: ${r.enviados} persona(s) recibieron su recordatorio.`)); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); } finally { bRec.disabled = false; } });
+    let ver = null; try { ver = await api('GET', '/api/correo/verificacion'); } catch { ver = null; }
+    const bVer = h('button', { class: ver?.activa ? 'btn-sec btn-peq' : 'btn btn-peq', type: 'button', disabled: !ver || (!ver.activa && !ver.correoActivo) }, ver?.activa ? 'Dejar de pedir el código' : 'Pedir el código al entrar');
+    bVer.addEventListener('click', async () => {
+      const activar = !ver.activa;
+      if (!(await confirmar(activar ? 'Pedir verificación del correo' : 'Dejar de pedir el código', activar
+        ? 'Al iniciar sesión, cada persona con correo recibirá un código de 6 números y no podrá usar el panel hasta escribirlo. Al verificarlo recibe un correo de bienvenida. Tú también recibirás tu código enseguida. Antes de activarlo, confirma que el correo de prueba te llegó y que Amazon ya sacó la cuenta del modo de prueba: si no, los códigos no llegan.'
+        : 'Las personas que no han verificado su correo podrán entrar sin el código. Las que ya lo verificaron siguen verificadas.', { okTexto: activar ? 'Activar' : 'Desactivar' }))) return;
+      try { await api('POST', '/api/correo/verificacion', { activa: activar }); router(); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); }
+    });
+    const verSec = ver ? h('div', { style: 'display:grid;gap:.5rem;padding-top:.75rem;border-top:1px solid var(--linea)' }, h('h3', { style: 'margin:0' }, 'Verificación del correo'),
+      h('p', { style: 'margin:0' }, ver.activa ? h('span', { class: 'chip ok' }, 'Se pide al entrar') : h('span', { class: 'chip pendiente' }, 'Apagada'),
+        ` ${fmtN.format(ver.verificados)} de ${fmtN.format(ver.conCorreo)} personas con correo ya lo verificaron.`),
+      h('p', { class: 'hint', style: 'margin:0' }, ver.correoActivo ? 'Cada persona recibe un código de 6 números (vence en 15 minutos) y, al escribirlo, un correo de bienvenida a FERSUAZ.NET. Quien no tiene correo, como los usuarios de representante, no lo necesita.' : 'Se puede activar cuando las claves de Amazon SES estén guardadas.'),
+      h('div', { class: 'acciones', style: 'margin:0' }, bVer)) : null;
     const u7 = est?.ultimos7dias ?? {};
     correosTab = h('div', {},
       h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { style: 'margin:0' }, 'Correos de FERSUAZ.NET'),
@@ -4090,7 +4106,7 @@ V.solicitudes = async () => {
           h('li', {}, 'Lunes 8:00 a. m.: a cada persona, lo que le falta para completar su cuenta (cuenta de banco, farmacia, perfil, foto, contraseña).'),
           h('li', {}, 'Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.'),
           h('li', {}, 'Al momento: vouchers aprobados o rechazados (a la dependiente y a quien los cargó), comisión cerrada, reportes de farmacia y pagos, aportes cerrados y pagados, viáticos, cuentas aprobadas y tickets.'))),
-        h('div', { class: 'acciones', style: 'margin:0' }, bProbar, bRec), res));
+        h('div', { class: 'acciones', style: 'margin:0' }, bProbar, bRec), verSec, res));
   }
   return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
@@ -5646,6 +5662,47 @@ V.cuenta = async () => {
     u.sexo ? null : h('p', { class: 'hint', style: 'margin:.6rem 0 0' }, 'Todavía no lo has elegido.'));
   return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fc);
 };
+/** Verificar el correo con el código de 6 dígitos (cuando la administración lo activó). */
+function vistaVerificarCorreo() {
+  const st = h('div', { class: 'aviso', role: 'status', hidden: true });
+  const reenviar = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Enviarme otro código');
+  let espera = null;
+  const contar = (s) => {
+    clearInterval(espera); let n = s;
+    const pintar = () => { reenviar.disabled = n > 0; reenviar.textContent = n > 0 ? `Enviarme otro código (${n} s)` : 'Enviarme otro código'; };
+    pintar(); espera = setInterval(() => { n -= 1; pintar(); if (n <= 0) clearInterval(espera); }, 1000);
+  };
+  const pedir = async () => {
+    reenviar.disabled = true;
+    try { const r = await api('POST', '/api/auth/verificar-correo/enviar'); estado(st, 'ok', `Te enviamos un código de 6 números a ${r.enviadoA}. Vence en ${r.venceMin} minutos. Si no lo ves, revisa la carpeta de correo no deseado.`); contar(60); }
+    catch (e) { estado(st, e.status === 429 ? 'info' : 'error', e.message); const s = Number(String(e.message).match(/en (\d+) segundos/)?.[1]); contar(Number.isFinite(s) ? s : 0); }
+  };
+  reenviar.addEventListener('click', pedir);
+  const b = h('button', { class: 'btn', type: 'submit' }, 'Verificar mi correo');
+  const f = h('form', { class: 'tarjeta cambio-clave', novalidate: true }, h('h2', {}, 'Escribe el código'),
+    h('p', { class: 'hint' }, 'Lo enviamos a tu correo. Son 6 números.'),
+    campo('codigo', 'Código', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, pattern: '[0-9 ]*', style: 'font-size:1.5rem;letter-spacing:.35em;font-variant-numeric:tabular-nums;max-width:14rem' }),
+    st, h('div', { class: 'acciones' }, b, reenviar));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const r = await enviar(f, b, () => api('POST', '/api/auth/verificar-correo', { codigo: f.codigo.value }));
+    if (r?.verificado) { estado(st, 'ok', 'Listo, tu correo quedó verificado. Te enviamos un correo de bienvenida.'); setTimeout(() => location.reload(), 1600); }
+  });
+  // ¿Correo mal escrito? Se corrige aquí y se envía el código al nuevo.
+  const bc = h('button', { class: 'btn-sec btn-peq', type: 'submit' }, 'Guardar y enviar el código');
+  const fc = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, '¿Ese no es tu correo?'),
+    h('p', { class: 'hint' }, 'Escríbelo bien y te enviamos el código ahí.'),
+    campo('correo', 'Tu correo', { type: 'email', autocomplete: 'email', inputmode: 'email', value: yo.email ?? '' }), h('div', { class: 'acciones' }, bc));
+  fc.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const r = await enviar(fc, bc, () => api('POST', '/api/auth/mis-datos', { correo: fc.correo.value.trim() }));
+    if (r) { yo.email = fc.correo.value.trim(); correoTxt.textContent = yo.email; f.codigo.value = ''; f.codigo.focus(); pedir(); }
+  });
+  const correoTxt = h('strong', {}, yo.email ?? '');
+  setTimeout(() => { pedir(); f.codigo.focus(); }, 0);
+  return [h('h1', {}, `Hola, ${yo.fullName.split(' ')[0]}`), h('p', { class: 'vista-sub' }, 'Para proteger tu cuenta, confirma que este correo es tuyo: ', correoTxt, '.'), f, fc];
+}
+
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');
   const f = h('form', { class: 'tarjeta cambio-clave', novalidate: true }, h('h2', {}, 'Elige tu contraseña'),
@@ -8930,6 +8987,7 @@ $('#salir').addEventListener('click', salir);
   iniciarMenu();
   $('#usuario-rol').textContent = `${ROLES[yo.role]}${yo.position ? `, ${yo.position}` : ''}`;
   if (yo.debeCambiarClave) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaCambioClave()); return; }
+  if (yo.verificarCorreo) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaVerificarCorreo()); return; }
   if (yo.role === 'medico') { try { const r = await api('GET', '/api/aportes/mios'); yo.aportes = r.items; yo.aporteElegido = r.elegido ?? null; yo.aporteSolicitud = r.solicitud ?? null; } catch { yo.aportes = []; } }
   secciones = menuPara(yo);
   addEventListener('hashchange', router);

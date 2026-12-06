@@ -48,6 +48,7 @@ import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
+import { createVerificacionCorreo } from './verificacion-correo.js';
 import { createCloseUp } from './closeup.js';
 import { createCalendario } from './calendario.js';
 
@@ -266,6 +267,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return s ? store.findUserById(s.sub) : null;
   }
 
+  const verifCorreo = createVerificacionCorreo({ store, data, correo, secreto: sessionSecret, sitio, ahora: now ?? (() => new Date()) });
   // [método, patrón, manejador(ctx), { auth, limite }]
   const R = [];
   const ruta = (m, p, h, o = {}) => R.push([m, typeof p === 'string' ? new RegExp(`^${p}$`) : p, h, { auth: true, ...o }]);
@@ -318,9 +320,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   }, { auth: false });
   ruta('POST', '/api/auth/login', async ({ body }) => {
     const user = await auth.login(body.email, body.password);
-    return { user, token: signSession({ sub: user.id, role: user.role }, sessionSecret) };
+    return { user: { ...user, verificarCorreo: await verifCorreo.requiere(user) }, token: signSession({ sub: user.id, role: user.role }, sessionSecret) };
   }, { auth: false });
-  ruta('GET', '/api/auth/me', ({ me }) => ({ user: publico(me) }));
+  ruta('GET', '/api/auth/me', async ({ me }) => ({ user: { ...publico(me), verificarCorreo: await verifCorreo.requiere(me) } }));
+  // Verificación del correo: código de 6 dígitos (vence en 15 min) y bienvenida al confirmarlo.
+  ruta('POST', '/api/auth/verificar-correo/enviar', async ({ me }) => verifCorreo.enviar(me));
+  ruta('POST', '/api/auth/verificar-correo', async ({ me, body }) => verifCorreo.verificar(me, body?.codigo));
+  ruta('GET', '/api/correo/verificacion', async ({ me }) => { soloAdmin(me); return verifCorreo.estado(); });
+  ruta('POST', '/api/correo/verificacion', async ({ me, body }) => { soloAdmin(me); return verifCorreo.activar(me, body?.activa === true); });
   // Cuenta de banco de la dependiente
   ruta('GET', '/api/banco/opciones', () => ({ bancos: Object.entries(BANCOS).map(([value, label]) => ({ value, label })), tipos: Object.entries(TIPOS_CUENTA).map(([value, label]) => ({ value, label })) }));
   ruta('GET', '/api/banco/mia', async ({ me }) => banco.ver(me, me.id));
@@ -926,6 +933,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
         if (me.status !== 'activo') return send(res, 403, { error: 'Tu cuenta no está activa.' }, origin);
         // Con contraseña temporal solo puede ver su sesión y cambiarla.
         if (me.debeCambiarClave && !['/api/auth/me', '/api/auth/cambiar-clave'].includes(url.pathname)) return send(res, 403, { error: 'Cambia tu contraseña temporal para continuar.', cambiarClave: true }, origin);
+        // Correo sin verificar (si la administración lo activó): solo puede pedir el código, escribirlo o corregir su correo.
+        else if (!['/api/auth/me', '/api/auth/verificar-correo', '/api/auth/verificar-correo/enviar', '/api/auth/mis-datos', '/api/auth/cambiar-clave'].includes(url.pathname) && await verifCorreo.requiere(me)) return send(res, 403, { error: 'Verifica tu correo para continuar.', verificarCorreo: true }, origin);
       }
       const body = req.method === 'POST' ? await readJson(req, o.limite ?? MAX_BODY) : {};
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || null;

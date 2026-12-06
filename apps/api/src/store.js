@@ -26,7 +26,10 @@ export class MemoryStore {
     return row;
   }
   async updateUser(id, patch) {
-    const row = { ...this.users.get(id), ...patch, updatedAt: new Date().toISOString() };
+    const cur = this.users.get(id);
+    // Si el correo cambia, hay que verificarlo de nuevo.
+    const cambia = patch.email != null && String(patch.email).trim().toLowerCase() !== String(cur?.email ?? '').trim().toLowerCase();
+    const row = { ...cur, ...(cambia && !('correoVerificadoEn' in patch) ? { correoVerificadoEn: null } : {}), ...patch, updatedAt: new Date().toISOString() };
     this.users.set(id, row);
     return row;
   }
@@ -57,7 +60,7 @@ export class PostgresStore {
   #map(r) {
     return r && {
       id: r.id, fullName: r.full_name, email: r.email, phone: r.phone, role: r.role,
-      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, passwordHash: r.password_hash, status: r.status,
+      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, correoVerificadoEn: r.correo_verificado_en ? new Date(r.correo_verificado_en).toISOString() : null, passwordHash: r.password_hash, status: r.status,
       approvedBy: r.approved_by, createdAt: r.created_at,
     };
   }
@@ -89,8 +92,11 @@ export class PostgresStore {
        email = COALESCE($4, email), password_hash = COALESCE($5, password_hash), position = COALESCE($6, position),
        farmacia_id = CASE WHEN $7::boolean THEN $8::uuid ELSE farmacia_id END,
        debe_cambiar_clave = COALESCE($9, debe_cambiar_clave), phone = COALESCE($10, phone), full_name = COALESCE($11, full_name), username = COALESCE($12, username),
-       sexo = COALESCE($13, sexo), updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null],
+       sexo = COALESCE($13, sexo),
+       correo_verificado_en = CASE WHEN $14::boolean THEN $15::timestamptz
+         WHEN $4::text IS NOT NULL AND lower(btrim($4::text)) <> lower(btrim(coalesce(email, ''))) THEN NULL ELSE correo_verificado_en END,
+       updated_at = now() WHERE id = $1 RETURNING *`,
+      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null, 'correoVerificadoEn' in patch, patch.correoVerificadoEn ?? null],
     );
     return this.#map(rows[0]);
   }
