@@ -2313,3 +2313,18 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .fr-num { font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; }
 .fr-campo select, .fr-campo input { font: inherit; color: #0F2A44; padding: .6rem .8rem; min-height: 2.75rem; border: 1px solid #C7D6E3; border-radius: 12px; background: #fff; }
 .fr-campo select:focus-visible, .fr-campo input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+
+/* Bandeja "Por revisar" y equipos de supervisores. */
+.pr-lista { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .8rem; }
+.pr-lista a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .9rem; padding: 1rem 1.1rem; border: 1px solid #C7D6E3; border-radius: 16px; background: #fff; color: #0F2A44; text-decoration: none; }
+.pr-lista a:hover { border-color: #3085AC; }
+.pr-lista a:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.pr-num { font: 600 1.6rem/1 Poppins, system-ui, sans-serif; color: #003463; min-width: 2.2ch; font-variant-numeric: tabular-nums; }
+.pr-sin .pr-num { color: #9AAEC0; }
+.pr-con a { border-left: 4px solid #003463; }
+.pr-ir { color: #246C8E; font-weight: 600; }
+.eq-sups { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .7rem; }
+.eq-sups li { display: grid; gap: .2rem; padding: .9rem 1rem; }
+.eq-sups span { color: #52677A; font-size: .9rem; }
+.eq-sel { font: inherit; color: #0F2A44; padding: .5rem .75rem; min-height: 2.5rem; min-width: 14rem; border: 1px solid #C7D6E3; border-radius: 10px; background: #fff; }
+.eq-sel:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }

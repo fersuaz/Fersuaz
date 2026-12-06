@@ -1581,6 +1581,58 @@ const TIPO_TAREA = {
   equipo_atrasado: 'Equipo atrasado', equipo_incompleto: 'Equipo incompleto', producto_estrella: 'Producto estrella', vouchers_pendientes: 'Vouchers por revisar',
   farmacias_pendientes: 'Farmacias por revisar', dependientes_sin_farmacia: 'Dependientes sin farmacia', sin_zona: 'Sin zona', pedidos_sin_confirmar: 'Pedidos sin confirmar',
 };
+/** Bandeja única de lo que la gestión tiene por revisar (el supervisor con equipo, solo lo de su equipo). */
+V.porRevisar = async () => {
+  const r = await api('GET', '/api/por-revisar');
+  const conAlgo = r.items.filter((x) => x.cantidad > 0);
+  return vista('Por revisar', r.conEquipo ? 'Lo que tu equipo tiene pendiente de revisar.' : 'Todo lo que espera una decisión, en un solo lugar.',
+    r.total ? null : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nada por revisar'), 'Cuando llegue una receta, un voucher, un presupuesto o una cuenta, aparecerá aquí.'),
+    h('ul', { class: 'pr-lista' }, ...r.items.map((x) => h('li', { class: x.cantidad ? 'pr-con' : 'pr-sin' },
+      h('a', { href: `#${x.ruta}` }, h('strong', { class: 'pr-num' }, fmtN.format(x.cantidad)), h('span', {}, x.titulo), h('span', { class: 'pr-ir', 'aria-hidden': 'true' }, '→'))))),
+    conAlgo.length ? h('p', { class: 'hint' }, `${fmtN.format(r.total)} cosa(s) en total. Lo que más tiempo lleva esperando va primero en cada lista.`) : null);
+};
+/** Mi equipo (supervisor): cómo va cada representante este mes y qué tiene pendiente. */
+V.miEquipo = async () => {
+  const mes = param('mes') || mesActual();
+  const r = await api('GET', `/api/equipo/mio?mes=${mes}`);
+  if (!r.items.length) return vista('Mi equipo', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes equipo asignado'), 'Pide a la gerencia que te asigne tus representantes en "Equipos de supervisores". Mientras tanto ves a todos.'));
+  const t = r.totales;
+  const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
+  const actividad = (x) => (x.diasSinActividad == null ? h('span', { class: 'chip pendiente' }, 'Sin actividad') : x.diasSinActividad === 0 ? h('span', { class: 'chip ok' }, 'Hoy') : x.diasSinActividad >= 3 ? h('span', { class: 'chip pendiente' }, `Hace ${x.diasSinActividad} días`) : `Hace ${x.diasSinActividad} día(s)`);
+  return vista('Mi equipo', `${fmtN.format(t.representantes)} representante(s). ${nombreMesLargo(r.mes)}.`,
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'eq-mes' }, 'Mes'), (() => { const i = h('input', { type: 'month', id: 'eq-mes', value: r.mes, max: mesActual() }); i.addEventListener('change', () => irA('miEquipo', { mes: i.value })); return i; })())),
+    h('dl', { class: 'rejilla kpi-cifras' },
+      kpi('Recetas del mes', fmtN.format(t.recetasMes), 'Cargadas por tu equipo', { destacada: true }),
+      kpi('Por revisar', fmtN.format(t.recetasPendientes + t.vouchersPendientes), `${fmtN.format(t.recetasPendientes)} receta(s) · ${fmtN.format(t.vouchersPendientes)} voucher(s)`, { enlace: '#porRevisar' }),
+      kpi('Ventas en vouchers', RD(t.ventas), 'Aprobados del mes'),
+      kpi('Sin actividad', fmtN.format(t.sinActividad), '3 días o más sin cargar nada')),
+    h('section', { class: 'tarjeta' }, tabla([
+      { t: 'Representante', v: (x) => [h('strong', {}, x.nombre), sub(x.posicion)] },
+      { t: 'Recetas del mes', num: true, v: (x) => [fmtN.format(x.recetas.mes), sub(`${fmtN.format(x.recetas.aprobadas)} aprobada(s) · ${fmtN.format(x.recetas.hoy)} hoy`)] },
+      { t: 'Por revisar', num: true, v: (x) => fmtN.format(x.recetas.pendientes + x.vouchers.pendientes) },
+      { t: 'Vouchers', num: true, v: (x) => [fmtN.format(x.vouchers.mes), sub(RD(x.vouchers.ventas))] },
+      { t: 'Última actividad', v: actividad },
+      { t: 'Viáticos', v: (x) => (x.presupuesto ? h('a', { href: `#viatico?id=${x.presupuesto.id}` }, ({ solicitado: 'Por aprobar', aprobado: 'Aprobado', desembolsado: 'Desembolsado', liquidado: 'Liquidado', rechazado: 'Rechazado', borrador: 'Borrador' })[x.presupuesto.estado] ?? x.presupuesto.estado) : 'Sin solicitud') },
+    ], r.items, ['', ''], { exportar: { nombre: `mi-equipo-${r.mes}`, titulo: `Mi equipo: ${nombreMesLargo(r.mes)}` } })));
+};
+/** Equipos de supervisores: administración y gerencia asignan cada representante a su supervisor. */
+V.equipos = async () => {
+  const r = await api('GET', '/api/equipo');
+  const opciones = [['', 'Sin supervisor'], ...r.supervisores.map((s) => [s.id, s.nombre])];
+  const selector = (rep) => {
+    const sel = h('select', { class: 'eq-sel', 'aria-label': `Supervisor de ${rep.nombre}`, disabled: !r.puedeAsignar }, ...opciones.map(([v, l]) => h('option', { value: v }, l)));
+    sel.value = rep.supervisorId ?? '';
+    sel.addEventListener('change', async () => { try { await api('POST', '/api/equipo/asignar', { representanteId: rep.id, supervisorId: sel.value }); aviso(`Listo. ${rep.nombre} quedó ${sel.value ? `con ${sel.selectedOptions[0].textContent}` : 'sin supervisor'}.`, 'ok'); router(); } catch (e) { aviso(e.message, 'error'); sel.value = rep.supervisorId ?? ''; } });
+    return sel;
+  };
+  const filas = [...r.sinSupervisor, ...r.supervisores.flatMap((s) => s.equipo)];
+  const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
+  return vista('Equipos de supervisores', 'Cada supervisor ve y revisa solo lo de su equipo. Un supervisor sin equipo asignado ve todo.',
+    r.supervisores.length ? null : h('div', { class: 'aviso' }, 'Todavía no hay usuarios con rol Supervisor. Créalos o apruébalos en Cuentas y accesos.'),
+    h('ul', { class: 'eq-sups' }, ...r.supervisores.map((s) => h('li', { class: 'tarjeta' }, h('strong', {}, s.nombre), h('span', {}, s.equipo.length ? `${fmtN.format(s.equipo.length)} representante(s)` : 'Sin equipo: ve todo')))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, `Representantes (${fmtN.format(filas.length)})`), r.sinSupervisor.length ? h('p', { class: 'hint' }, `${fmtN.format(r.sinSupervisor.length)} sin supervisor.`) : null,
+      tabla([{ t: 'Representante', v: (x) => [h('strong', {}, x.nombre), sub(x.posicion)] }, { t: 'Supervisor', v: selector }], filas, ['No hay representantes activos', ''])));
+};
 V.tareas = async () => {
   const mes = mesDe();
   const r = await api('GET', `/api/tareas?mes=${mes}`);
@@ -7599,6 +7651,9 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  porRevisar: '<path d="M4 7h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M4 12h4.5l1.5 2h4l1.5-2H20"/><path d="M8 4h8"/>',
+  miEquipo: '<circle cx="9" cy="8.5" r="3"/><circle cx="17" cy="9.5" r="2.3"/><path d="M3.5 19c.6-3 2.7-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15 14.6c2.6-.3 4.6 1.1 5.3 3.9"/>',
+  equipos: '<circle cx="12" cy="6.5" r="2.5"/><circle cx="6" cy="17" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M12 9v3M6 14.8V12h12v2.8"/>',
   planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
   miRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
@@ -8307,14 +8362,21 @@ function menuPara(u) {
     return s;
   }
   if (!G) return [[null, [['inicio', 'Inicio']]]];
+  // Supervisor: su equipo primero, lo que revisa y el desempeño; sin aportes a médicos ni configuración.
+  if (u.role === 'supervisor') return [
+    [null, [['inicio', 'Inicio'], ['porRevisar', 'Por revisar'], ['miEquipo', 'Mi equipo'], ['revisarRecetas', 'Recetas por revisar'], ['revisar', 'Vouchers por revisar'], ['viaticos', 'Presupuestos'], ['viatico', null], ['cronogramas', 'Cronogramas'], ['planRuta', 'Plan de ruta'], ['planRep', null]]],
+    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null], ['metas', 'Metas']]],
+    ['Territorio', [['representantes', 'Representantes'], ['configurar', null], ['establecimientos', 'Establecimientos'], ['reportes', 'Reporte de recetas'], ['alertas', 'Alertas'], ['invZona', 'Inventario por zona']]],
+    ['', [['soporte', 'Servicio al cliente']], 'pie'],
+  ];
   return [
-    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
+    [null, [['inicio', 'Inicio'], ['porRevisar', 'Por revisar'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
-    ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
+    ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['equipos', 'Equipos de supervisores'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
   ];
 }
 function pintarMenu(secciones, actual) {
