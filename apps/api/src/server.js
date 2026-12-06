@@ -49,6 +49,7 @@ import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createCloseUp } from './closeup.js';
+import { createCalendario } from './calendario.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -866,7 +867,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
   // Correos programados (pendientes semanales y resumen diario de médicos) y estado del correo para la administración.
-  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  // Calendario corporativo 2026-2027: se carga una vez (sin duplicar ni pisar lo editado) y avisa a la gestión.
+  const calendario = createCalendario({ data, users: store, audit: (e) => store.addAudit(e), notificar: (id, m, o) => n.notificar(id, m, o), hoy: () => hoyRD(now ? now() : new Date()) });
+  ruta('GET', '/api/calendario', async ({ me, q }) => calendario.listar(me, Object.fromEntries(q)));
+  ruta('GET', /^\/api\/calendario\/([\w-]+)$/, async ({ me, p }) => calendario.detalle(me, p[1]));
+  ruta('POST', /^\/api\/calendario\/([\w-]+)$/, async ({ me, p, body }) => calendario.actualizar(me, p[1], body ?? {}));
+  ruta('POST', /^\/api\/calendario\/([\w-]+)\/estado$/, async ({ me, p, body }) => calendario.cambiarEstado(me, p[1], body ?? {}));
+  ruta('POST', /^\/api\/calendario\/([\w-]+)\/comentarios$/, async ({ me, p, body }) => calendario.comentar(me, p[1], body ?? {}));
+  const recordatorios = createRecordatorios({ calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });

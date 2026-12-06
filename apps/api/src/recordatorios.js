@@ -55,7 +55,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date() }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -148,6 +148,11 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if (diaSemana >= 1 && diaSemana <= 5 && (await ultima('aviso_datos_pendientes'))?.valor?.fecha !== h) {
       await marcar('aviso_datos_pendientes', h);
       corrio.push(['datosPendientes', await datosPendientes({ conCorreo: lunes })]);
+    }
+    // Todos los días: alertas del calendario corporativo (30, 15, 7, 3, 1 días antes y el mismo día).
+    if (calendario && (await ultima('aviso_calendario'))?.valor?.fecha !== h) {
+      await marcar('aviso_calendario', h);
+      corrio.push(['calendario', await calendario.alertas()]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
