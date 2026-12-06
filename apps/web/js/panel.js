@@ -1581,6 +1581,58 @@ const TIPO_TAREA = {
   equipo_atrasado: 'Equipo atrasado', equipo_incompleto: 'Equipo incompleto', producto_estrella: 'Producto estrella', vouchers_pendientes: 'Vouchers por revisar',
   farmacias_pendientes: 'Farmacias por revisar', dependientes_sin_farmacia: 'Dependientes sin farmacia', sin_zona: 'Sin zona', pedidos_sin_confirmar: 'Pedidos sin confirmar',
 };
+/** Bandeja única de lo que la gestión tiene por revisar (el supervisor con equipo, solo lo de su equipo). */
+V.porRevisar = async () => {
+  const r = await api('GET', '/api/por-revisar');
+  const conAlgo = r.items.filter((x) => x.cantidad > 0);
+  return vista('Por revisar', r.conEquipo ? 'Lo que tu equipo tiene pendiente de revisar.' : 'Todo lo que espera una decisión, en un solo lugar.',
+    r.total ? null : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nada por revisar'), 'Cuando llegue una receta, un voucher, un presupuesto o una cuenta, aparecerá aquí.'),
+    h('ul', { class: 'pr-lista' }, ...r.items.map((x) => h('li', { class: x.cantidad ? 'pr-con' : 'pr-sin' },
+      h('a', { href: `#${x.ruta}` }, h('strong', { class: 'pr-num' }, fmtN.format(x.cantidad)), h('span', {}, x.titulo), h('span', { class: 'pr-ir', 'aria-hidden': 'true' }, '→'))))),
+    conAlgo.length ? h('p', { class: 'hint' }, `${fmtN.format(r.total)} cosa(s) en total. Lo que más tiempo lleva esperando va primero en cada lista.`) : null);
+};
+/** Mi equipo (supervisor): cómo va cada representante este mes y qué tiene pendiente. */
+V.miEquipo = async () => {
+  const mes = param('mes') || mesActual();
+  const r = await api('GET', `/api/equipo/mio?mes=${mes}`);
+  if (!r.items.length) return vista('Mi equipo', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes equipo asignado'), 'Pide a la gerencia que te asigne tus representantes en "Equipos de supervisores". Mientras tanto ves a todos.'));
+  const t = r.totales;
+  const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
+  const actividad = (x) => (x.diasSinActividad == null ? h('span', { class: 'chip pendiente' }, 'Sin actividad') : x.diasSinActividad === 0 ? h('span', { class: 'chip ok' }, 'Hoy') : x.diasSinActividad >= 3 ? h('span', { class: 'chip pendiente' }, `Hace ${x.diasSinActividad} días`) : `Hace ${x.diasSinActividad} día(s)`);
+  return vista('Mi equipo', `${fmtN.format(t.representantes)} representante(s). ${nombreMesLargo(r.mes)}.`,
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'eq-mes' }, 'Mes'), (() => { const i = h('input', { type: 'month', id: 'eq-mes', value: r.mes, max: mesActual() }); i.addEventListener('change', () => irA('miEquipo', { mes: i.value })); return i; })())),
+    h('dl', { class: 'rejilla kpi-cifras' },
+      kpi('Recetas del mes', fmtN.format(t.recetasMes), 'Cargadas por tu equipo', { destacada: true }),
+      kpi('Por revisar', fmtN.format(t.recetasPendientes + t.vouchersPendientes), `${fmtN.format(t.recetasPendientes)} receta(s) · ${fmtN.format(t.vouchersPendientes)} voucher(s)`, { enlace: '#porRevisar' }),
+      kpi('Ventas en vouchers', RD(t.ventas), 'Aprobados del mes'),
+      kpi('Sin actividad', fmtN.format(t.sinActividad), '3 días o más sin cargar nada')),
+    h('section', { class: 'tarjeta' }, tabla([
+      { t: 'Representante', v: (x) => [h('strong', {}, x.nombre), sub(x.posicion)] },
+      { t: 'Recetas del mes', num: true, v: (x) => [fmtN.format(x.recetas.mes), sub(`${fmtN.format(x.recetas.aprobadas)} aprobada(s) · ${fmtN.format(x.recetas.hoy)} hoy`)] },
+      { t: 'Por revisar', num: true, v: (x) => fmtN.format(x.recetas.pendientes + x.vouchers.pendientes) },
+      { t: 'Vouchers', num: true, v: (x) => [fmtN.format(x.vouchers.mes), sub(RD(x.vouchers.ventas))] },
+      { t: 'Última actividad', v: actividad },
+      { t: 'Viáticos', v: (x) => (x.presupuesto ? h('a', { href: `#viatico?id=${x.presupuesto.id}` }, ({ solicitado: 'Por aprobar', aprobado: 'Aprobado', desembolsado: 'Desembolsado', liquidado: 'Liquidado', rechazado: 'Rechazado', borrador: 'Borrador' })[x.presupuesto.estado] ?? x.presupuesto.estado) : 'Sin solicitud') },
+    ], r.items, ['', ''], { exportar: { nombre: `mi-equipo-${r.mes}`, titulo: `Mi equipo: ${nombreMesLargo(r.mes)}` } })));
+};
+/** Equipos de supervisores: administración y gerencia asignan cada representante a su supervisor. */
+V.equipos = async () => {
+  const r = await api('GET', '/api/equipo');
+  const opciones = [['', 'Sin supervisor'], ...r.supervisores.map((s) => [s.id, s.nombre])];
+  const selector = (rep) => {
+    const sel = h('select', { class: 'eq-sel', 'aria-label': `Supervisor de ${rep.nombre}`, disabled: !r.puedeAsignar }, ...opciones.map(([v, l]) => h('option', { value: v }, l)));
+    sel.value = rep.supervisorId ?? '';
+    sel.addEventListener('change', async () => { try { await api('POST', '/api/equipo/asignar', { representanteId: rep.id, supervisorId: sel.value }); aviso(`Listo. ${rep.nombre} quedó ${sel.value ? `con ${sel.selectedOptions[0].textContent}` : 'sin supervisor'}.`, 'ok'); router(); } catch (e) { aviso(e.message, 'error'); sel.value = rep.supervisorId ?? ''; } });
+    return sel;
+  };
+  const filas = [...r.sinSupervisor, ...r.supervisores.flatMap((s) => s.equipo)];
+  const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
+  return vista('Equipos de supervisores', 'Cada supervisor ve y revisa solo lo de su equipo. Un supervisor sin equipo asignado ve todo.',
+    r.supervisores.length ? null : h('div', { class: 'aviso' }, 'Todavía no hay usuarios con rol Supervisor. Créalos o apruébalos en Cuentas y accesos.'),
+    h('ul', { class: 'eq-sups' }, ...r.supervisores.map((s) => h('li', { class: 'tarjeta' }, h('strong', {}, s.nombre), h('span', {}, s.equipo.length ? `${fmtN.format(s.equipo.length)} representante(s)` : 'Sin equipo: ve todo')))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, `Representantes (${fmtN.format(filas.length)})`), r.sinSupervisor.length ? h('p', { class: 'hint' }, `${fmtN.format(r.sinSupervisor.length)} sin supervisor.`) : null,
+      tabla([{ t: 'Representante', v: (x) => [h('strong', {}, x.nombre), sub(x.posicion)] }, { t: 'Supervisor', v: selector }], filas, ['No hay representantes activos', ''])));
+};
 V.tareas = async () => {
   const mes = mesDe();
   const r = await api('GET', `/api/tareas?mes=${mes}`);
@@ -3570,7 +3622,8 @@ V.miPerfilMedico = async () => {
   const trabajo = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Dónde trabajas'),
     lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', ')))))) : h('p', { class: 'hint' }, 'Todavía no hay lugares de trabajo en tu ficha.'),
-    h('p', { class: 'hint mp-nota' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.'));
+    h('div', { class: 'acciones' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarLugaresMedico(m)) router(); } }, 'Cambiar mis lugares de trabajo')),
+    h('p', { class: 'hint mp-nota' }, 'Un lugar nuevo queda pendiente de validar por la gerencia. Para cambiar tu especialidad, escribe a la gerencia.'));
   // Tipo de aporte: el que está abierto; si aún no hay, el que eligió al registrarse.
   const abierto = aportes.find((x) => x.estado !== 'cerrado');
   const tipoAporte = abierto?.tipo ?? m.aporteConfirmado ?? m.aporteSolicitado ?? yo.aporteElegido ?? null;
@@ -3591,7 +3644,9 @@ V.miPerfilMedico = async () => {
   const datos = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Mis datos'),
     h('div', { class: 'mp-trat' }, h('p', { class: 'hint', style: 'margin:0 0 .4rem' }, 'Cómo te saludamos en los correos'), segmentos('Saludo en los correos', [['Dr.', 'Dr.'], ['Dra.', 'Dra.']], m.tratamiento ?? (p.tratamientoSugerido ?? 'Dr.'), async (t) => { try { await api('POST', '/api/medico/perfil', { tratamiento: t }); aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); } })),
-    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
+    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), h('div', { class: 'mp-dato' }, h('dt', {}, 'Teléfono'), h('dd', {}, m.telefono || yo.phone || 'Sin registrar', ' ', h('button', { class: 'btn-enlace', type: 'button', onclick: async () => {
+      const t = await confirmar('Tu teléfono', 'Lo usamos para avisarte de tus aportes y pagos.', { okTexto: 'Guardar', pedirMotivo: true, etiquetaMotivo: 'Teléfono (809, 829 u 849)' });
+      if (!t) return; try { await api('POST', '/api/medico/perfil', { telefono: t }); aviso('Listo. Teléfono guardado.', 'ok'); router(); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); } } }, 'Cambiar'))), dato('Centro', real(m.centro))));
   return [hero, h('div', { class: 'pm-grid mp-grid' },
     h('div', { class: 'mp-principal' }, misAportes, trabajo),
     h('aside', { class: 'pm-lado' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true }), datos))];
@@ -3617,6 +3672,62 @@ async function solicitarCambioAporte(actual, previa) {
     err.replaceChildren();
     if (!tipo.value) { err.append(h('div', { class: 'aviso error' }, 'Elige el tipo de aporte.')); continue; }
     try { const r = await api('POST', '/api/medico/aporte/cambio', { tipo: tipo.value, motivo: motivo.value }); yo.aporteSolicitud = r.solicitud; aviso('Listo. Enviamos tu solicitud a la gerencia.'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+/** "Este mes" del médico: sus recetas y, en el aporte por rango, cuánto le falta para el siguiente rango. */
+async function tarjetaEsteMes() {
+  let r; try { r = await api('GET', '/api/medico/este-mes'); } catch { return null; }
+  if (!r.recetas) return null;
+  const c = r.recetas; const rg = r.rango;
+  const rangoTxt = !rg ? null : rg.siguiente ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s)${rg.actual ? ` (rango ${fmtN.format(rg.actual.min)}${rg.actual.max != null ? ` a ${fmtN.format(rg.actual.max)}` : ' o más'}: ${RD(rg.generado)})` : ''}. Te faltan ${fmtN.format(rg.siguiente.faltan)} para el siguiente rango (${RD(rg.siguiente.monto)}).`
+    : rg.actual ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s): estás en el rango más alto (${RD(rg.generado)}).` : rg.minRecetas ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s); desde ${fmtN.format(rg.minRecetas)} se pagan.` : `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s).`;
+  return h('section', { class: 'tarjeta em', 'aria-labelledby': 'em-t' },
+    h('div', { class: 'em-cab' }, h('h2', { id: 'em-t' }, `Este mes: ${nombreMesLargo(r.mes)}`), h('span', { class: 'chip' }, r.quedan ? `Quedan ${fmtN.format(r.quedan)} día(s)` : 'Último día')),
+    h('dl', { class: 'em-cifras' }, ...[['Cargadas por ti', c.cargadas], ['Aprobadas', c.aprobadas], ['Por revisar', c.pendientes], ['Rechazadas', c.rechazadas]].map(([t, v]) => h('div', {}, h('dt', {}, t), h('dd', {}, fmtN.format(v))))),
+    rangoTxt ? h('p', { class: 'em-rango' }, rangoTxt) : null,
+    c.rechazadas ? h('p', { class: 'hint' }, h('a', { href: '#misRecetas' }, 'Mira el motivo de las rechazadas'), ' y vuelve a cargarlas si corresponde.') : null);
+}
+/** El médico cambia sus lugares de trabajo: quita los que ya no y agrega de la lista (o uno nuevo, pendiente de validar). */
+async function editarLugaresMedico(m) {
+  const div = await division();
+  const elegidos = new Map((m.lugares ?? []).map((l) => [l.establecimientoId, { establecimientoId: l.establecimientoId, nombre: l.nombre, municipio: l.municipio, provincia: l.provincia }]));
+  const lista = h('ul', { class: 'lm-elegidos' });
+  const pintar = () => lista.replaceChildren(...[...elegidos.values()].map((l) => h('li', {}, h('span', {}, l.nombre, h('small', {}, [l.municipio, l.provincia].filter(Boolean).join(', '))),
+    h('button', { type: 'button', class: 'btn-enlace', disabled: elegidos.size === 1, onclick: () => { elegidos.delete(l.establecimientoId); pintar(); } }, 'Quitar'))));
+  const prov = h('select', { id: 'lm-prov' }, h('option', { value: '' }, 'Provincia'), ...div.provincias.map((p) => h('option', { value: p }, p)));
+  const mun = h('select', { id: 'lm-mun', disabled: true }, h('option', { value: '' }, 'Municipio'));
+  const res = h('select', { id: 'lm-lugar', disabled: true }, h('option', { value: '' }, 'Elige el lugar'));
+  const nuevo = h('input', { id: 'lm-nuevo', placeholder: 'Si no está, escribe su nombre' });
+  let lugaresZona = [];
+  prov.addEventListener('change', () => { mun.replaceChildren(h('option', { value: '' }, 'Municipio'), ...(div.municipios[prov.value] ?? []).map((x) => h('option', { value: x }, x))); mun.disabled = !prov.value; res.disabled = true; });
+  mun.addEventListener('change', async () => {
+    lugaresZona = mun.value ? (await api('GET', `/api/publico/establecimientos?${new URLSearchParams({ provincia: prov.value, municipio: mun.value })}`).catch(() => ({ items: [] }))).items : [];
+    res.replaceChildren(h('option', { value: '' }, lugaresZona.length ? 'Elige el lugar' : 'No hay lugares registrados aquí'), ...lugaresZona.map((x) => h('option', { value: x.id }, x.nombre))); res.disabled = !lugaresZona.length;
+  });
+  const err = h('div', { role: 'alert' });
+  const agregar = h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => {
+    err.replaceChildren();
+    if (res.value) { const x = lugaresZona.find((y) => y.id === res.value); elegidos.set(x.id, { establecimientoId: x.id, nombre: x.nombre, municipio: x.municipio, provincia: x.provincia }); pintar(); res.value = ''; return; }
+    if (nuevo.value.trim().length >= 3 && prov.value && mun.value) {
+      try { const r = await api('POST', '/api/publico/establecimientos', { nombre: nuevo.value.trim(), tipo: 'clinica', provincia: prov.value, municipio: mun.value }); elegidos.set(r.item.id, { establecimientoId: r.item.id, nombre: r.item.nombre, municipio: r.item.municipio, provincia: r.item.provincia }); nuevo.value = ''; pintar(); }
+      catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
+      return;
+    }
+    err.append(h('div', { class: 'aviso error' }, 'Elige provincia y municipio, y luego el lugar o escribe su nombre.'));
+  } }, 'Agregar');
+  pintar();
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = 'Mis lugares de trabajo';
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Debe quedar al menos uno.'), lista,
+    h('h3', { class: 'rev-sub' }, 'Agregar un lugar'), h('div', { class: 'ap-fechas' }, h('div', { class: 'field' }, h('label', { for: 'lm-prov' }, 'Provincia'), prov), h('div', { class: 'field' }, h('label', { for: 'lm-mun' }, 'Municipio'), mun)),
+    h('div', { class: 'field' }, h('label', { for: 'lm-lugar' }, 'Clínica u hospital'), res), h('div', { class: 'field' }, h('label', { for: 'lm-nuevo' }, '¿No está? Escribe su nombre'), nuevo), h('div', { class: 'acciones' }, agregar), err);
+  $('#dialogo-ok').textContent = 'Guardar lugares';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((r2) => d.addEventListener('close', () => r2(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    try { await api('POST', '/api/medico/perfil', { lugares: [...elegidos.values()].map((l) => ({ establecimientoId: l.establecimientoId })) }); aviso('Listo. Tus lugares de trabajo se actualizaron.', 'ok'); return true; }
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
   }
 }
@@ -5644,7 +5755,15 @@ V.cuenta = async () => {
       try { await api('POST', '/api/auth/mis-datos', { sexo: sx }); yo.sexo = sx; aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); }
     }),
     u.sexo ? null : h('p', { class: 'hint', style: 'margin:.6rem 0 0' }, 'Todavía no lo has elegido.'));
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fc);
+  // Dependiente o encargado de farmacia: su farmacia, de un vistazo.
+  let farm = null;
+  if (u.role === 'dependiente') {
+    const fx = (await api('GET', '/api/inicio').catch(() => ({}))).farmacia;
+    farm = h('section', { class: 'tarjeta' }, h('h2', {}, 'Mi farmacia'), fx ? h('dl', { class: 'credenciales-lista datos-lista' }, ...[['Farmacia', fx.nombre], ['Provincia', fx.provincia], ['Municipio', fx.municipio], ['Sector', fx.sector], ['Dirección', fx.direccion]].filter(([, v]) => v).flatMap(([t, v]) => [h('dt', {}, t), h('dd', {}, v)]))
+      : h('p', { class: 'hint' }, 'Todavía no estás ligada a una farmacia del catálogo. Elígela en tu Inicio.'),
+      h('div', { class: 'acciones' }, h('a', { class: 'btn-sec btn-peq', href: '#voucher' }, 'Cargar vouchers o reporte de farmacia'), h('a', { class: 'btn-sec btn-peq', href: '#comision' }, 'Mis pagos de comisión')));
+  }
+  return vista(u.role === 'dependiente' ? 'Mi perfil' : 'Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, farm, trat, f, fc);
 };
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');
@@ -7282,8 +7401,9 @@ async function inicioMedico(r) {
     h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(p.totales.generado))), h('div', {}, h('dt', {}, 'Pagado'), h('dd', {}, RD(p.totales.pagado))), p.totales.porPagar ? h('div', {}, h('dt', {}, 'Por pagar'), h('dd', {}, RD(p.totales.porPagar))) : null),
     h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
   return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
-    cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
+    // La cuenta de banco que falta ya sale en "Para hoy".
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Mis recetas')),
+    await tarjetaEsteMes(),
     h('ul', { class: 'bi-cartas' },
       cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: !tot.porPagar ? 'Nada pendiente' : items.every((p) => p.tipo === 'anual') ? 'Al cumplir los meses mínimos de cada medicamento' : items.some((p) => p.tipo === 'anual') ? 'Mensual y rango: 4.ª semana del mes siguiente' : 'Se paga la 4.ª semana del mes siguiente', destacada: true }),
       cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
@@ -7564,11 +7684,20 @@ V.inicio = async () => {
   if (yo.role === 'finanzas') return [h('div', { class: 'inicio' }, inicioFinanzas(await api('GET', '/api/finanzas/panel')))];
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
-  // Tarea pendiente: datos por completar (recetas sin médico o lugar; vouchers sin medicamentos).
-  const tarea = ['representante', 'dependiente'].includes(r.tipo) ? await tareaDatosPendientes() : null;
-  if (tarea && Array.isArray(partes)) partes.splice(1, 0, tarea);
+  // "Para hoy": lo que le falta a su cuenta y lo que tiene por hacer, en todos los perfiles, arriba del Inicio.
+  const hoyCaja = await paraHoy();
+  if (hoyCaja && Array.isArray(partes)) partes.splice(partes[1] ? 2 : 1, 0, hoyCaja);
   return [h('div', { class: 'inicio' }, partes)];
 };
+/** Tarjeta "Para hoy" con enlaces a cada pantalla. Sin pendientes, no se muestra. */
+async function paraHoy() {
+  let r; try { r = await api('GET', '/api/mis-pendientes'); } catch { return null; }
+  if (!r.items.length) return null;
+  const ico = { cuenta: '!', revisar: '✓', accion: '→', pagar: '$' };
+  const fila = (x) => { const cuerpo = [h('span', { class: `ph-ico ph-${x.tipo}`, 'aria-hidden': 'true' }, ico[x.tipo] ?? '•'), h('span', { class: 'ph-txt' }, x.texto), x.cantidad ? h('strong', { class: 'ph-num' }, fmtN.format(x.cantidad)) : null];
+    return h('li', {}, x.ruta ? h('a', { href: `#${x.ruta}` }, ...cuerpo) : h('div', {}, ...cuerpo)); };
+  return h('section', { class: 'tarjeta ph', 'aria-labelledby': 'ph-t' }, h('h2', { id: 'ph-t' }, 'Para hoy'), h('ul', { class: 'ph-lista' }, ...r.items.map(fila)));
+}
 
 /** Recetas propias sin médico o sin establecimiento (representantes) y vouchers propios sin medicamentos (dependientes). */
 async function datosPendientes() {
@@ -7599,6 +7728,10 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  cuenta: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  porRevisar: '<path d="M4 7h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M4 12h4.5l1.5 2h4l1.5-2H20"/><path d="M8 4h8"/>',
+  miEquipo: '<circle cx="9" cy="8.5" r="3"/><circle cx="17" cy="9.5" r="2.3"/><path d="M3.5 19c.6-3 2.7-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15 14.6c2.6-.3 4.6 1.1 5.3 3.9"/>',
+  equipos: '<circle cx="12" cy="6.5" r="2.5"/><circle cx="6" cy="17" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M12 9v3M6 14.8V12h12v2.8"/>',
   planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
   miRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
@@ -8289,7 +8422,7 @@ function menuPara(u) {
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['aporte', null], ['reportesFarmacia', null]]]];
-  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]]];
+  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco'], ['cuenta', 'Mi perfil']]]];
   if (u.role === 'representante') {
     const s = [];
     if (u.position === 'Promotora') {
@@ -8307,14 +8440,21 @@ function menuPara(u) {
     return s;
   }
   if (!G) return [[null, [['inicio', 'Inicio']]]];
+  // Supervisor: su equipo primero, lo que revisa y el desempeño; sin aportes a médicos ni configuración.
+  if (u.role === 'supervisor') return [
+    [null, [['inicio', 'Inicio'], ['porRevisar', 'Por revisar'], ['miEquipo', 'Mi equipo'], ['revisarRecetas', 'Recetas por revisar'], ['revisar', 'Vouchers por revisar'], ['viaticos', 'Presupuestos'], ['viatico', null], ['cronogramas', 'Cronogramas'], ['planRuta', 'Plan de ruta'], ['planRep', null]]],
+    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null], ['metas', 'Metas']]],
+    ['Territorio', [['representantes', 'Representantes'], ['configurar', null], ['establecimientos', 'Establecimientos'], ['reportes', 'Reporte de recetas'], ['alertas', 'Alertas'], ['invZona', 'Inventario por zona']]],
+    ['', [['soporte', 'Servicio al cliente']], 'pie'],
+  ];
   return [
-    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
+    [null, [['inicio', 'Inicio'], ['porRevisar', 'Por revisar'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
-    ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
+    ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['equipos', 'Equipos de supervisores'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
   ];
 }
 function pintarMenu(secciones, actual) {
