@@ -18,6 +18,8 @@ function etiquetaDe(sel) {
   return sel.getAttribute('aria-label') || '';
 }
 
+const tactil = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
+const suave = () => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 function mejorar(sel) {
   if (sel.dataset.buscador || sel.multiple || sel.size > 1) return;
   sel.dataset.buscador = '1';
@@ -99,12 +101,26 @@ function mejorar(sel) {
     const lim = cont ? cont.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
     // dentro del visor siempre abre hacia abajo: la caja de datos se desplaza para mostrar la lista entera
     caja.classList.toggle('dsp-arriba', !cont && lim.bottom - r.bottom < 300 && r.top - lim.top > lim.bottom - r.bottom);
-    buscar.value = ''; filtrar(); buscar.focus({ preventScroll: true });
+    buscar.value = ''; filtrar();
+    if (tactil()) {
+      // En el celular: sin teclado al abrir (se toca la opción); la lista abre hacia abajo y sube al tope de la pantalla.
+      caja.classList.remove('dsp-arriba');
+      requestAnimationFrame(() => { boton.scrollIntoView({ block: 'start', behavior: suave() }); ajustarAlTeclado(); });
+      window.visualViewport?.addEventListener('resize', ajustarAlTeclado);
+    } else buscar.focus({ preventScroll: true });
     if (cont) requestAnimationFrame(() => panel.scrollIntoView({ block: 'nearest' }));
+  }
+  /** Con el teclado abierto, la lista se acorta para que quepa entre el botón y el teclado. */
+  function ajustarAlTeclado() {
+    if (panel.hidden) return;
+    const vv = window.visualViewport; const alto = vv ? vv.height + vv.offsetTop : window.innerHeight;
+    const libre = alto - boton.getBoundingClientRect().bottom - 64;
+    lista.style.maxHeight = `${Math.max(150, Math.min(320, libre))}px`;
   }
   function cerrar(devolverFoco) {
     if (panel.hidden) return;
     panel.hidden = true; caja.classList.remove('dsp-abierto', 'dsp-arriba'); boton.setAttribute('aria-expanded', 'false');
+    window.visualViewport?.removeEventListener('resize', ajustarAlTeclado); lista.style.maxHeight = '';
     if (abierto === cerrar) abierto = null;
     if (devolverFoco) boton.focus();
   }
@@ -115,6 +131,8 @@ function mejorar(sel) {
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); abrir(); buscar.value = e.key; filtrar(); }
   });
   buscar.addEventListener('input', filtrar);
+  // Si en el celular se toca "Buscar", el teclado sale: el botón sube al tope y la lista se ajusta.
+  buscar.addEventListener('focus', () => { if (tactil()) setTimeout(() => { boton.scrollIntoView({ block: 'start', behavior: suave() }); ajustarAlTeclado(); }, 300); });
   buscar.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); marcar(activo + 1, true); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); marcar(activo - 1, true); }

@@ -135,7 +135,7 @@ function modoNoEsta() {
   mManual.hidden = !on;
   mBuscar.closest('.field').hidden = on; mRes.hidden = on;
   const lg = mManual.closest('fieldset')?.querySelector('legend');
-  if (lg) lg.textContent = on ? 'Agrega el lugar donde trabajas' : 'Toca las clínicas u hospitales donde trabajas';
+  if (lg) lg.textContent = on ? 'Agrega tu lugar de trabajo' : 'Clínicas u hospitales donde trabajas';
   if (on) setTimeout(() => document.getElementById('med-m-nombre').focus(), 0);
 }
 mNoEsta.addEventListener('change', modoNoEsta);
@@ -311,7 +311,7 @@ const cajas = {};
   const zonaFila = mProv.closest('.row2'); const zonaAyuda = zonaFila.previousElementSibling?.matches('.hint') ? zonaFila.previousElementSibling : null; zonaAyuda?.remove();
   const zonaErr = document.createElement('p'); zonaErr.className = 'error'; zonaErr.id = 'zona-error'; zonaErr.setAttribute('role', 'alert');
   cajas.medZona.append(bloque('medico-zona', '¿En qué zona trabajas?', 'Toca tus provincias y luego tus municipios. Si trabajas en varios lugares, toca todos.', zonaFila, zonaErr));
-  fs.classList.add('medico-lugares'); fs.querySelector('legend').textContent = 'Toca las clínicas u hospitales donde trabajas';
+  fs.classList.add('medico-lugares'); fs.querySelector('legend').textContent = 'Clínicas u hospitales donde trabajas';
   const barra = document.createElement('div'); barra.className = 'pasos-barra';
   // Cabecera "Paso 1 de 5 · 20 %", el nombre del paso y una barra en tramos (uno por paso).
   barra.innerHTML = '<div class="pasos-cabeza"><span class="pasos-contador"></span><span class="pasos-pct" aria-hidden="true"></span></div>'
@@ -354,7 +354,10 @@ function irA(i, enfocar = true) {
   pintarPasos(); setStatus('', '');
   if (enfocar) {
     const caja = cajas[vis[pasoActual].id];
-    (caja.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled])') ?? caja).focus({ preventScroll: true });
+    // En el celular no se pone el cursor en un campo al cambiar de paso: abriría el teclado y taparía la pantalla.
+    const tactil = window.matchMedia?.('(pointer: coarse)').matches;
+    if (tactil) { caja.tabIndex = -1; caja.focus({ preventScroll: true }); }
+    else (caja.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled])') ?? caja).focus({ preventScroll: true });
     form.querySelector('.pasos-barra').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
 }
