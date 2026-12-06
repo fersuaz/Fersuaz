@@ -4,7 +4,7 @@ import { MemoryStore, PostgresStore } from './store.js';
 import { MemoryData, PgData } from './data.js';
 import { MemoryFiles, crearArchivos } from './files.js';
 import { createAuthService, AuthError } from './auth.js';
-import { createComercial } from './comercial.js';
+import { createComercial, faltanDatosReceta } from './comercial.js';
 import { createViaticos, COMBUSTIBLE_LABEL } from './viaticos.js';
 import { SinMapas, crearMapas } from './mapas.js';
 import { createTerritorio, provinciaOficial, municipioOficial } from './territorio.js';
@@ -48,7 +48,7 @@ import { createAcceso } from './acceso.js';
 import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
-import { createRecordatorios, tratamientoDe } from './recordatorios.js';
+import { createRecordatorios, tratamientoDe, pendientesDe } from './recordatorios.js';
 import { createCloseUp } from './closeup.js';
 
 const MAX_BODY = 32 * 1024;
@@ -595,7 +595,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/equipo', async ({ me }) => equipo.organigrama(me));
   ruta('POST', '/api/equipo/asignar', async ({ me, body }) => ({ item: await equipo.asignar(me, body?.representanteId, body?.supervisorId || null) }));
   ruta('GET', '/api/equipo/mio', async ({ me, q }) => equipo.miEquipo(me, { mes: q.get('mes') || undefined }));
-  ruta('GET', '/api/por-revisar', async ({ me }) => {
+  async function porRevisarDe(me) {
     if (!['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(me.role)) throw new AuthError(403, 'Solo para la gestión.');
     const contar = async (fn) => { try { return await fn(); } catch { return null; } };
     const eq = await equipoDe(store, me);
@@ -611,7 +611,35 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
       items.push({ id: 'medicos', titulo: 'Médicos por asignar a un aporte', ruta: 'aportes?sec=asignar', cantidad: await contar(async () => (await aportes.porAsignar(me)).items.length) });
     }
     return { items: items.filter((x) => x.cantidad != null), total: items.reduce((s, x) => s + (x.cantidad ?? 0), 0), conEquipo: Boolean(eq) };
-  });
+  }
+  /** "Para hoy" de cada perfil: lo que le falta a su cuenta y lo que tiene por hacer, cada cosa con su pantalla. */
+  async function misPendientesDe(me) {
+    const items = [];
+    const rutaCuenta = (t) => /banco/i.test(t) ? (me.role === 'medico' ? 'miBancoMedico' : 'banco') : /Dr\. o Dra\.|especialidad|lugares|teléfono/i.test(t) && me.role === 'medico' ? 'miPerfilMedico' : /farmacia/i.test(t) ? null : 'cuenta';
+    for (const t of await pendientesDe(me, { data })) items.push({ tipo: 'cuenta', texto: t.replace(/\s*\([^)]*\)\.?$/, '').replace(/([^.])\.$/, '$1').replace(/(Sr\. o Sra|Dr\. o Dra)$/, '$1.'), ruta: rutaCuenta(t) });
+    if (['administrador', 'gerencia', 'supervisor'].includes(me.role)) {
+      for (const x of (await porRevisarDe(me)).items.filter((y) => y.cantidad > 0)) items.push({ tipo: 'revisar', texto: x.titulo, cantidad: x.cantidad, ruta: x.ruta });
+    }
+    if (me.role === 'finanzas') { const t = (await finanzas.panel(me)).totales; if (t.listoCantidad) items.push({ tipo: 'pagar', texto: 'Pagos listos para hacer', cantidad: t.listoCantidad, ruta: 'finHoy' }); }
+    if (['representante', 'medico'].includes(me.role)) {
+      const rs = (await data.list('recetas')).filter((r) => (r.cargadoPor ?? r.promotoraId) === me.id);
+      const faltan = me.role === 'representante' ? rs.filter((r) => faltanDatosReceta(r).length).length : 0;
+      if (faltan) items.push({ tipo: 'accion', texto: 'Recetas con datos por completar', cantidad: faltan, ruta: 'misRecetas?faltan=1' });
+      const rech = rs.filter((r) => r.estado === 'rechazada' && String(r.decididoAt ?? '').slice(0, 7) === hoyRD(now ? now() : new Date()).slice(0, 7)).length;
+      if (rech) items.push({ tipo: 'accion', texto: 'Recetas rechazadas este mes (mira el motivo)', cantidad: rech, ruta: 'misRecetas' });
+    }
+    if (['representante', 'dependiente'].includes(me.role)) {
+      const vs = (await data.list('vouchers')).filter((v) => v.registradoPor === me.id || v.dependienteId === me.id);
+      const corregir = vs.filter((v) => v.estado === 'rechazado' && v.corregible).length;
+      if (corregir) items.push({ tipo: 'accion', texto: 'Vouchers para corregir y reenviar', cantidad: corregir, ruta: 'misVouchers' });
+      const sinMeds = vs.filter((v) => v.estado === 'pendiente' && !(v.items ?? []).length).length;
+      if (sinMeds) items.push({ tipo: 'accion', texto: 'Vouchers sin medicamentos', cantidad: sinMeds, ruta: 'misVouchers?faltan=1' });
+    }
+    return { items };
+  }
+  ruta('GET', '/api/por-revisar', async ({ me }) => porRevisarDe(me));
+  // Lo que cada persona tiene pendiente para el "Para hoy" de su Inicio (cuenta incompleta y lo que le toca hacer).
+  ruta('GET', '/api/mis-pendientes', async ({ me }) => misPendientesDe(me));
   // Reporte de pagos (con datos bancarios) y pago de comisiones de dependientes.
   ruta('GET', '/api/finanzas/reporte', async ({ me, q }) => finanzas.reporte(me, { estado: q.get('estado') || 'por_pagar', tipo: q.get('tipo') || 'todos', mes: q.get('mes') || null }));
   ruta('POST', /^\/api\/finanzas\/comisiones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarComision(me, p[1], body ?? {}) }));
@@ -889,7 +917,72 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     pedidos: (me) => tienda.listarPedidos(me, {}),
   });
   // Correos programados (pendientes semanales y resumen diario de médicos) y estado del correo para la administración.
-  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  // Avisos programados de cada perfil (corren una vez por día, a partir de las 8:00 a. m. de Santo Domingo).
+  const SISTEMA = { id: null, status: 'activo', role: 'administrador', fullName: 'Sistema' };
+  const RDf = (v) => new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(v ?? 0);
+  const MESES_TXT = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const mesTxt = (m) => `${MESES_TXT[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+  const tareasAvisos = [
+    { // Lunes: resumen de la semana a la administración y la gerencia.
+      clave: 'resumen_gestion', cuando: ({ lunes }) => lunes,
+      correr: async () => {
+        let enviados = 0;
+        for (const u of (await store.listUsers()).filter((x) => x.status === 'activo' && ['administrador', 'gerencia'].includes(x.role))) {
+          const pr = await porRevisarDe(u);
+          const fin = await finanzas.panel(u).catch(() => null);
+          const lineas = pr.items.filter((x) => x.cantidad > 0).map((x) => `• ${x.titulo}: ${x.cantidad}`);
+          if (fin?.totales?.listoCantidad) lineas.push(`• Pagos listos: ${fin.totales.listoCantidad} por ${RDf(fin.totales.listo)}${fin.totales.sinCuenta ? ` (${fin.totales.sinCuenta} sin cuenta de banco)` : ''}`);
+          if (!lineas.length) continue;
+          await n.notificar(u.id, { tipo: 'resumen', titulo: 'Resumen de la semana', texto: `Esto espera una decisión en FERSUAZ.NET:\n\n${lineas.join('\n')}`, enlace: '#porRevisar' });
+          enviados++;
+        }
+        return { enviados };
+      },
+    },
+    { // Lunes a viernes: a cada supervisor con equipo, lo que su equipo tiene por revisar (correo solo los lunes).
+      clave: 'aviso_supervisores', cuando: ({ diaSemana }) => diaSemana >= 1 && diaSemana <= 5,
+      correr: async (h) => {
+        const lunes = new Date(`${h}T12:00:00Z`).getUTCDay() === 1; let enviados = 0;
+        for (const u of (await store.listUsers()).filter((x) => x.status === 'activo' && x.role === 'supervisor')) {
+          const pr = await porRevisarDe(u);
+          if (!pr.conEquipo || !pr.total) continue;
+          await n.notificar(u.id, { tipo: 'equipo', titulo: `Tu equipo tiene ${pr.total} cosa(s) por revisar`, texto: pr.items.filter((x) => x.cantidad > 0).map((x) => `• ${x.titulo}: ${x.cantidad}`).join('\n'), enlace: '#porRevisar' }, { conCorreo: lunes });
+          enviados++;
+        }
+        return { enviados };
+      },
+    },
+    { // Días 1 a 5: si quedan meses de aportes del mes anterior sin cerrar, se recuerda a la gestión.
+      clave: 'aviso_cierre_aportes', cuando: ({ fecha }) => Number(fecha.slice(8, 10)) <= 5,
+      correr: async (h) => {
+        const d = new Date(`${h.slice(0, 7)}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); const mes = d.toISOString().slice(0, 7);
+        const faltan = [];
+        for (const tipo of ['anual', 'mensual', 'rango']) {
+          const v = await aportes.previsualizar(SISTEMA, tipo, mes).catch(() => null);
+          const abiertos = (v?.items ?? []).filter((x) => !x.cerrado).length;
+          if (abiertos) faltan.push(`• Aporte ${tipo === 'rango' ? 'por rango' : tipo}: ${abiertos} médico(s)`);
+        }
+        if (!faltan.length) return { pendientes: 0 };
+        await n.notificarRoles(['administrador', 'gerencia'], { tipo: 'aporte', titulo: `Falta cerrar ${mesTxt(mes)} en los aportes`, texto: `Cierra el mes para calcular lo de cada médico y avisarle:\n\n${faltan.join('\n')}`, enlace: '#aportes?sec=cerrar' });
+        return { pendientes: faltan.length };
+      },
+    },
+    { // Día 15: a cada representante por debajo de la mitad de su meta, lo que le falta.
+      clave: 'aviso_metas_mitad', cuando: ({ fecha }) => fecha.slice(8, 10) === '15',
+      correr: async () => {
+        const { items = [] } = await metas.avance(SISTEMA, {}).catch(() => ({}));
+        let enviados = 0;
+        for (const it of items) {
+          const bajas = (it.metricas ?? []).filter((m) => m.porcentaje != null && m.porcentaje < 50);
+          if (!bajas.length) continue;
+          await n.notificar(it.representante.id, { tipo: 'metas', titulo: 'Vas por la mitad del mes', texto: `Para llegar a tu meta te falta:\n\n${bajas.map((m) => `• ${m.nombre}: ${m.valor ?? 0} de ${m.meta} (${m.porcentaje} %)`).join('\n')}\n\nTodavía estás a tiempo.`, enlace: '#metas' });
+          enviados++;
+        }
+        return { enviados };
+      },
+    },
+  ];
+  const recordatorios = createRecordatorios({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()), tareas: tareasAvisos });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });

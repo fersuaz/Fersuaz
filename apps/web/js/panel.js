@@ -7616,11 +7616,20 @@ V.inicio = async () => {
   if (yo.role === 'finanzas') return [h('div', { class: 'inicio' }, inicioFinanzas(await api('GET', '/api/finanzas/panel')))];
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
-  // Tarea pendiente: datos por completar (recetas sin médico o lugar; vouchers sin medicamentos).
-  const tarea = ['representante', 'dependiente'].includes(r.tipo) ? await tareaDatosPendientes() : null;
-  if (tarea && Array.isArray(partes)) partes.splice(1, 0, tarea);
+  // "Para hoy": lo que le falta a su cuenta y lo que tiene por hacer, en todos los perfiles, arriba del Inicio.
+  const hoyCaja = await paraHoy();
+  if (hoyCaja && Array.isArray(partes)) partes.splice(partes[1] ? 2 : 1, 0, hoyCaja);
   return [h('div', { class: 'inicio' }, partes)];
 };
+/** Tarjeta "Para hoy" con enlaces a cada pantalla. Sin pendientes, no se muestra. */
+async function paraHoy() {
+  let r; try { r = await api('GET', '/api/mis-pendientes'); } catch { return null; }
+  if (!r.items.length) return null;
+  const ico = { cuenta: '!', revisar: '✓', accion: '→', pagar: '$' };
+  const fila = (x) => { const cuerpo = [h('span', { class: `ph-ico ph-${x.tipo}`, 'aria-hidden': 'true' }, ico[x.tipo] ?? '•'), h('span', { class: 'ph-txt' }, x.texto), x.cantidad ? h('strong', { class: 'ph-num' }, fmtN.format(x.cantidad)) : null];
+    return h('li', {}, x.ruta ? h('a', { href: `#${x.ruta}` }, ...cuerpo) : h('div', {}, ...cuerpo)); };
+  return h('section', { class: 'tarjeta ph', 'aria-labelledby': 'ph-t' }, h('h2', { id: 'ph-t' }, 'Para hoy'), h('ul', { class: 'ph-lista' }, ...r.items.map(fila)));
+}
 
 /** Recetas propias sin médico o sin establecimiento (representantes) y vouchers propios sin medicamentos (dependientes). */
 async function datosPendientes() {
