@@ -6,6 +6,7 @@ import { STATUS } from './roles.js';
 import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes, precioFarmacia, margenDe, leerMargen, MARGEN_FARMACIA_DEFECTO, unidadesEfectivas } from './calculos.js';
 import { esFechaISO, hoyRD, periodoDe, rangoDe } from './periodos.js';
 import { normalizeName } from './validation.js';
+import { equipoDe } from './equipo.js';
 import { guardarAdjunto } from './adjuntos.js';
 import { claveMed, codigoMed, gruposRepetidos } from './medicamentos-dup.js';
 import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
@@ -59,6 +60,11 @@ export const telefonoVisible = (d) => (d ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${
 const telefonoOculto = (d) => (d ? `···-···-${d.slice(6)}` : '');
 
 export function createComercial({ data, users, files, audit, now = () => new Date() }) {
+  /** Supervisor con equipo asignado: solo revisa lo que cargaron sus representantes. */
+  async function fueraDeEquipo(actor, autorId, msg) {
+    const eq = await equipoDe(users, actor);
+    if (eq && !eq.has(autorId)) throw new HttpError(403, msg);
+  }
   const hoy = () => hoyRD(now());
   /** Mes (AAAA-MM) en hora de Santo Domingo de una fecha ISO. */
   const mesDe = (iso) => hoyRD(new Date(iso)).slice(0, 7);
@@ -539,12 +545,15 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (cargaPorDependiente(actor)) return conNombres(await data.list('vouchers', { registradoPor: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       permitir(tieneRol(actor, GESTION));
       const where = {}; if (filtro.estado) where.estado = filtro.estado; if (filtro.dependienteId) where.dependienteId = filtro.dependienteId;
-      return conNombres(await data.list('vouchers', where));
+      // Supervisor con equipo: solo los vouchers que cargaron sus representantes.
+      const eq = await equipoDe(users, actor);
+      return conNombres((await data.list('vouchers', where)).filter((v) => !eq || eq.has(v.registradoPor)));
     },
     async decidir(actor, id, aprobar, motivo, { corregible = false } = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');
       const v = await data.get('vouchers', id);
       if (!v) throw new HttpError(404, 'El voucher no existe.');
+      await fueraDeEquipo(actor, v.registradoPor, 'Ese voucher no es de tu equipo.');
       if (v.estado !== 'pendiente') throw new HttpError(409, 'Este voucher ya fue revisado.');
       if (await periodoCerrado(v.dependienteId, v.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.');
       const m = normalizeName(motivo);
@@ -758,6 +767,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor']), 'No tienes permiso para revisar recetas.');
       const r = await data.get('recetas', String(id));
       if (!r) throw new HttpError(404, 'La receta no existe.');
+      await fueraDeEquipo(actor, r.cargadoPor ?? r.promotoraId, 'Esa receta no es de tu equipo.');
       if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Esta receta ya fue revisada.');
       const m = normalizeName(motivo);
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
@@ -775,6 +785,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       // Quien la cargó completa después el médico y el establecimiento (aunque ya esté aprobada); no cambia otra cosa.
       const propia = !gestion && esActivo(actor) && (r.cargadoPor ?? r.promotoraId) === actor.id;
       permitir(gestion || propia, 'No tienes permiso para revisar recetas.');
+      if (gestion) await fueraDeEquipo(actor, r.cargadoPor ?? r.promotoraId, 'Esa receta no es de tu equipo.');
       if (propia) {
         if (['rechazada', 'rechazado', 'anulada'].includes(r.estado)) throw new HttpError(409, 'Esta receta ya no se puede completar.');
         // Completa lo que faltó al subir: médico, lugar y paciente (siempre); medicamentos solo mientras está pendiente.
@@ -874,7 +885,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     async listarRecetas(actor, { mes, estado } = {}) {
       let rs;
       if (cargaRecetas(actor) || esMedico(actor)) rs = (await data.list('recetas')).filter((r) => (r.cargadoPor ?? r.promotoraId) === actor.id);
-      else { permitir(tieneRol(actor, GESTION)); rs = await data.list('recetas'); }
+      else { permitir(tieneRol(actor, GESTION)); const eq = await equipoDe(users, actor); rs = (await data.list('recetas')).filter((r) => !eq || eq.has(r.cargadoPor ?? r.promotoraId)); }
       if (mes) rs = rs.filter((r) => r.fecha.startsWith(mes));
       if (estado) rs = rs.filter((r) => (r.estado ?? 'aprobada') === estado);
       const nombres = Object.fromEntries((await users.listUsers()).map((u) => [u.id, { nombre: u.fullName, rol: u.role, posicion: u.position }]));

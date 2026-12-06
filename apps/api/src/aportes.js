@@ -421,6 +421,29 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
   }
+  /**
+   * "Este mes" del médico: sus recetas del mes (cargadas, aprobadas, por revisar, rechazadas) y, si está en el
+   * aporte por rango, en qué rango va y cuántas recetas válidas le faltan para el siguiente.
+   */
+  async function esteMes(actor) {
+    permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
+    const med = (await data.list('medicos')).find((m) => m.usuarioId === actor.id);
+    const mes = mesHoy();
+    const [y, mm] = mes.split('-').map(Number); const ultimo = new Date(Date.UTC(y, mm, 0)).getUTCDate();
+    const quedan = Math.max(0, ultimo - Number(hoy().slice(8, 10)));
+    if (!med) return { mes, quedan, recetas: null, rango: null };
+    const todas = (await data.list('recetas')).filter((r) => String(r.fecha).startsWith(mes) && (r.medicoId === med.id || r.cargadoPor === actor.id));
+    const recetas = { cargadas: todas.filter((r) => r.cargadoPor === actor.id).length, aprobadas: todas.filter((r) => r.medicoId === med.id && recetaAprobada(r)).length,
+      pendientes: todas.filter((r) => r.estado === 'pendiente').length, rechazadas: todas.filter((r) => r.estado === 'rechazada').length };
+    let rango = null;
+    const pr = (await data.list('aporteParticipaciones', { medicoId: med.id, tipo: 'rango' })).find((p) => p.estadoManual !== 'cerrado');
+    const cfg = pr ? await vigente('rango') : null;
+    if (pr && cfg) {
+      const ev = evaluarMesRango({ config: cfg.config, recetas: await recetasDe(med.id, mes) });
+      rango = { validas: ev.recetas, actual: ev.rango ?? null, generado: ev.generado, siguiente: ev.siguiente ?? null, valorPorReceta: ev.valorPorReceta ?? null, minRecetas: ev.minRecetas ?? null };
+    }
+    return { mes, quedan, recetas, rango };
+  }
   /** Solicitud de cambio de modalidad que hizo el médico desde su perfil (o null). */
   const solicitudDe = (m) => (m?.aporteCambioTipo ? { tipo: m.aporteCambioTipo, motivo: m.aporteCambioMotivo ?? null, fecha: m.aporteCambioAt ? String(m.aporteCambioAt).slice(0, 10) : null } : null);
   /**
@@ -707,5 +730,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
+  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar, esteMes };
 }

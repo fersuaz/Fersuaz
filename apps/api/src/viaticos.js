@@ -1,6 +1,7 @@
 // Rutas y viáticos (prompt maestro, módulos 6, 7, 9 a 13).
 // Reglas: el salario no entra; nada se inventa (si falta un dato, se dice cuál); el hotel nunca se aprueba solo;
 // los movimientos aprobados no se borran; los km son estimados manuales hasta conectar un proveedor de mapas.
+import { equipoDe } from './equipo.js';
 import { AuthError as HttpError } from './auth.js';
 import { STATUS, POSITIONS } from './roles.js';
 import { calcularCombustible, calcularAlimentacion, calcularHospedaje, calcularPresupuesto, detectarDuplicados, aplicarTope, calcularTransportePublico, semanasDelMes, descontarDesayunos } from './calculos.js';
@@ -180,7 +181,8 @@ export function createViaticos({ data, users, files, audit, mapas, notificar, no
   }
   async function listarRepresentantes(actor) {
     permitir(rol(actor, VEN_PERFIL));
-    const reps = (await users.listUsers()).filter((u) => u.role === 'representante' && u.status === 'activo');
+    const eq = await equipoDe(users, actor); // supervisor con equipo: solo los suyos
+    const reps = (await users.listUsers()).filter((u) => u.role === 'representante' && u.status === 'activo' && (!eq || eq.has(u.id)));
     const out = [];
     const contacto = rol(actor, ['administrador', 'gerencia']); // teléfono y correo, para corregirlos
     for (const u of reps) out.push({ id: u.id, fullName: u.fullName, position: u.position, ...(contacto ? { phone: u.phone ?? null, email: u.email ?? null } : {}), perfil: ocultarDireccion(actor, await perfilDe(u.id)) });
@@ -1154,7 +1156,8 @@ export function createViaticos({ data, users, files, audit, mapas, notificar, no
   async function consolidado(actor, mes) {
     permitir(rol(actor, VEN_PERFIL));
     if (!MES.test(String(mes))) throw new HttpError(422, 'Elige el mes.');
-    const reps = (await users.listUsers()).filter((u) => u.role === 'representante' && u.status === 'activo');
+    const eq = await equipoDe(users, actor);
+    const reps = (await users.listUsers()).filter((u) => u.role === 'representante' && u.status === 'activo' && (!eq || eq.has(u.id)));
     const filas = [];
     for (const u of reps) {
       const p = (await data.list('presupuestos', { representanteId: u.id, mes }))[0];
