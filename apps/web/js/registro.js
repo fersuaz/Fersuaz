@@ -391,8 +391,9 @@ pintarPasos();
 // Sexo: muestra el saludo que le corresponde (Sra./Sr.; si es médico, Dra./Dr.).
 function pintarTratamiento() {
   const med = form.role.value === 'medico';
-  form.querySelector('[data-trat="F"]').textContent = med ? '(Dra.)' : '(Sra.)';
-  form.querySelector('[data-trat="M"]').textContent = med ? '(Dr.)' : '(Sr.)';
+  const f = form.querySelector('[data-trat="F"]'); const m = form.querySelector('[data-trat="M"]');
+  if (f) f.textContent = med ? '(Dra.)' : '(Sra.)';
+  if (m) m.textContent = med ? '(Dr.)' : '(Sr.)';
 }
-form.addEventListener('change', (e) => { if (e.target.name === 'role') pintarTratamiento(); if (e.target.name === 'sexo') { document.getElementById('sexo-error').textContent = ''; setStatus('', ''); } });
+form.addEventListener('change', (e) => { if (e.target.name === 'role') pintarTratamiento(); if (e.target.name === 'sexo') { const se = document.getElementById('sexo-error'); if (se) se.textContent = ''; setStatus('', ''); } });
 pintarTratamiento();

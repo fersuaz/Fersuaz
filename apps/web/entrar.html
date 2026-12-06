@@ -87,6 +87,14 @@
             <input id="fullName" name="fullName" type="text" autocomplete="name" required aria-describedby="fullName-error">
             <p class="error" id="fullName-error"></p>
           </div>
+          <fieldset class="sexo-elegir" aria-describedby="sexo-error">
+            <legend>Sexo <span class="hint">(para saludarte en los correos)</span></legend>
+            <div class="sexo-opciones">
+              <label><input type="radio" name="sexo" value="F"> <span>Femenino <small data-trat="F">(Sra.)</small></span></label>
+              <label><input type="radio" name="sexo" value="M"> <span>Masculino <small data-trat="M">(Sr.)</small></span></label>
+            </div>
+            <p class="error" id="sexo-error"></p>
+          </fieldset>
           <div class="row2">
             <div class="field">
               <label for="email">Correo electrónico</label>
@@ -107,8 +115,13 @@
             </select>
             <p class="error" id="position-error"></p>
           </div>
+          <div class="field" data-for="representante" hidden>
+            <label for="foto">Tu foto <span class="hint">(opcional; sale en tu ficha de ruta)</span></label>
+            <input id="foto" name="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="foto-error">
+            <p class="error" id="foto-error"></p>
+          </div>
           <fieldset class="farmacia-buscar" data-for="dependiente" hidden>
-            <legend>Tu farmacia</legend>
+            <legend>¿En qué farmacia trabajas?</legend>
             <p class="hint">Elige la provincia y el municipio, y busca tu farmacia. Si está en nuestra lista, tu cuenta queda activa de inmediato.</p>
             <div class="row2">
               <div class="field">
@@ -118,7 +131,8 @@
               </div>
               <div class="field">
                 <label for="dep-municipio">Municipio</label>
-                <select id="dep-municipio" name="depMunicipio" disabled><option value="">Elige primero la provincia</option></select>
+                <select id="dep-municipio" name="depMunicipio" disabled aria-describedby="municipio-error"><option value="">Elige primero la provincia</option></select>
+                <p class="error" id="municipio-error"></p>
               </div>
             </div>
             <div class="field">
@@ -132,7 +146,7 @@
               <label for="pharmacy">Nombre de tu farmacia</label>
               <input id="pharmacy" name="pharmacy" type="text" aria-describedby="pharmacy-error">
               <p class="error" id="pharmacy-error"></p>
-              <p class="hint">La gerencia revisará tu solicitud y la agregará al catálogo.</p>
+              <p class="hint">La agregamos al catálogo en la provincia y el municipio que elegiste, y quedas ligada a ella. La gerencia la valida y aprueba tu cuenta.</p>
             </div>
           </fieldset>
           <fieldset class="farmacia-buscar medico-reg" data-for="medico" hidden>
@@ -173,6 +187,14 @@
               <button type="button" class="btn-sec" id="med-m-agregar">Agregar este lugar</button>
               <p class="hint">Lo agregamos a la lista y la gerencia lo revisa.</p>
             </div>
+          </fieldset>
+          <fieldset class="aporte-tipo" data-for="medico" hidden aria-describedby="aporteTipo-error">
+            <legend>Tipo de aporte que te interesa</legend>
+            <p class="hint">La gerencia lo revisa y te confirma el tipo al aprobar tu cuenta.</p>
+            <label class="aporte-op"><input type="radio" name="aporteTipo" value="anual"><span><strong>Anual</strong><small>Se paga al completar el ciclo del año, según los meses con recetas de medicamentos FERSUAZ.</small></span></label>
+            <label class="aporte-op"><input type="radio" name="aporteTipo" value="mensual"><span><strong>Mensual</strong><small>Un monto fijo por cada mes que cumple las condiciones.</small></span></label>
+            <label class="aporte-op"><input type="radio" name="aporteTipo" value="rango"><span><strong>Por rango</strong><small>Según la cantidad de recetas válidas de cada mes.</small></span></label>
+            <p class="error" id="aporteTipo-error"></p>
           </fieldset>
           <div class="field">
             <label for="password">Contraseña</label>
