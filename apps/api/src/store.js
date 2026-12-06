@@ -57,7 +57,7 @@ export class PostgresStore {
   #map(r) {
     return r && {
       id: r.id, fullName: r.full_name, email: r.email, phone: r.phone, role: r.role,
-      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, passwordHash: r.password_hash, status: r.status,
+      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, supervisorId: r.supervisor_id ?? null, passwordHash: r.password_hash, status: r.status,
       approvedBy: r.approved_by, createdAt: r.created_at,
     };
   }
@@ -89,8 +89,8 @@ export class PostgresStore {
        email = COALESCE($4, email), password_hash = COALESCE($5, password_hash), position = COALESCE($6, position),
        farmacia_id = CASE WHEN $7::boolean THEN $8::uuid ELSE farmacia_id END,
        debe_cambiar_clave = COALESCE($9, debe_cambiar_clave), phone = COALESCE($10, phone), full_name = COALESCE($11, full_name), username = COALESCE($12, username),
-       sexo = COALESCE($13, sexo), updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null],
+       sexo = COALESCE($13, sexo), supervisor_id = CASE WHEN $14::boolean THEN $15::uuid ELSE supervisor_id END, updated_at = now() WHERE id = $1 RETURNING *`,
+      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null, 'supervisorId' in patch, patch.supervisorId ?? null],
     );
     return this.#map(rows[0]);
   }

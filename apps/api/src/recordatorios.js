@@ -5,6 +5,8 @@
  * - Día 18, 8:00 a. m.: aviso a la gestión de que Close Up se actualizó.
  * - De lunes a viernes, 8:00 a. m.: a quien cargó recetas o vouchers con datos por completar, cuántos le faltan
  *   (campana todos los días; también por correo los lunes).
+ * - Tareas que manda el servidor (`tareas`): resumen semanal de la gestión (lunes), pendientes del equipo a cada
+ *   supervisor (lunes a viernes), cierre de los aportes del mes anterior (días 1 a 5) y metas a mitad de mes (día 15).
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
  */
 import { STATUS } from './roles.js';
@@ -55,7 +57,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date() }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), tareas = [] }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -154,6 +156,12 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
       await marcar('aviso_closeup', h);
       await notificarRoles(['administrador', 'gerencia'], { tipo: 'closeup', titulo: 'Close Up se actualizó hoy', texto: 'Registra el porcentaje de prescripción de cada médico por categoría (C1 a C7) y envíales su reporte. Los de aporte anual van primero.', enlace: `#closeUp?mes=${h.slice(0, 7)}` });
       corrio.push(['avisoCloseUp', { enviado: true }]);
+    }
+    // Tareas de otros módulos (resumen semanal de la gestión, supervisores, cierre de aportes, metas a mitad de mes).
+    for (const t of tareas) {
+      if (!t.cuando({ fecha: h, diaSemana, lunes }) || (await ultima(t.clave))?.valor?.fecha === h) continue;
+      await marcar(t.clave, h);
+      try { corrio.push([t.clave, await t.correr(h)]); } catch (e) { corrio.push([t.clave, { error: e.message }]); }
     }
     return { corrio };
   }
