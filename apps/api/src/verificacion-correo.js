@@ -1,0 +1,143 @@
+// Verificación del correo con un código de 6 dígitos y bienvenida a FERSUAZ.NET.
+// Se pide solo si la administración la activó (configuracion.verificacion_correo) y Amazon SES está configurado:
+// así nadie queda fuera mientras el correo no funciona. Del código se guarda solo su huella (HMAC).
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { AuthError } from './auth.js';
+
+export const VENCE_MIN = 15;
+export const MAX_INTENTOS = 5;
+export const ESPERA_REENVIO_S = 60;
+export const MAX_POR_HORA = 5;
+
+/** Muestra el correo sin revelarlo completo: an•••@gmail.com */
+export function enmascarar(correo) {
+  const [u, d] = String(correo ?? '').split('@');
+  if (!d) return '';
+  return `${u.slice(0, Math.min(2, u.length))}${'•'.repeat(Math.max(3, Math.min(6, u.length - 2)))}@${d}`;
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const marco = (cuerpo, pie) => `<!doctype html><html lang="es"><body style="margin:0;background:#F5F8FB;font-family:Arial,Helvetica,sans-serif;color:#0F2A44">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F8FB;padding:32px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #C7D6E3">
+<tr><td style="background:#003463;padding:22px 28px;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:.5px"><span style="color:#8FC3DB">FER</span>SUAZ</td></tr>
+<tr><td style="padding:28px">${cuerpo}</td></tr>
+<tr><td style="padding:16px 28px;background:#E9F0F6;color:#52677A;font-size:12px">${pie}</td></tr>
+</table></td></tr></table></body></html>`;
+
+/** Correo con el código. */
+export function correoCodigo({ nombre, codigo }) {
+  const asunto = `${codigo} es tu código de FERSUAZ.NET`;
+  const texto = `Hola ${nombre},\n\nTu código para verificar tu correo en FERSUAZ.NET es: ${codigo}\n\nVence en ${VENCE_MIN} minutos. Escríbelo en la pantalla donde te lo pidieron.\n\nSi no fuiste tú, ignora este correo. Nadie de FERSUAZ te pedirá este código.`;
+  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
+<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Verifica tu correo</h1>
+<p style="margin:0 0 18px;font-size:16px;line-height:1.5">Escribe este código en FERSUAZ.NET para confirmar que este correo es tuyo.</p>
+<div style="margin:0 0 18px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(codigo)}</div>
+<p style="margin:0;font-size:14px;color:#52677A">Vence en ${VENCE_MIN} minutos.</p>`, 'Si no fuiste tú, ignora este correo. Nadie de FERSUAZ te pedirá este código.');
+  return { asunto, texto, html };
+}
+
+const QUE_HACER = {
+  medico: ['Carga las fotos de tus recetas en "Cargar recetas".', 'Sigue tu aporte y sus fechas de pago en "Mi aporte".', 'Revisa tus datos y tu cuenta de banco en "Mi perfil".'],
+  dependiente: ['Carga tus vouchers en "Cargar vouchers".', 'Sigue tu comisión del período.', 'Registra tu cuenta de banco para que te paguen.'],
+  representante: ['Mira tu jornada y tu ruta del día.', 'Carga recetas y vouchers desde el celular.', 'Revisa tus metas y tu desempeño.'],
+};
+/** Bienvenida, una sola vez, al verificar el correo. */
+export function correoBienvenida({ nombre, role, sitio }) {
+  const pasos = QUE_HACER[role] ?? ['Entra a tu panel y revisa tus pendientes.', 'Las notificaciones llegan a la campana y a este correo.'];
+  const url = `${sitio}/panel.html`;
+  const asunto = 'Bienvenido a FERSUAZ.NET';
+  const texto = `Hola ${nombre},\n\nTu correo quedó verificado. Bienvenido a FERSUAZ.NET, la plataforma del Laboratorio FERSUAZ.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nA este correo te llegarán los avisos importantes de tu cuenta.\n\nEntrar: ${url}`;
+  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
+<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Bienvenido a FERSUAZ.NET</h1>
+<p style="margin:0 0 14px;font-size:16px;line-height:1.5">Tu correo quedó verificado. Desde ahora te llegarán aquí los avisos importantes de tu cuenta.</p>
+<ol style="margin:0 0 22px;padding-left:20px;font-size:15px;line-height:1.6">${pasos.map((p) => `<li style="margin-bottom:6px">${esc(p)}</li>`).join('')}</ol>
+<a href="${esc(url)}" style="display:inline-block;background:#003463;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Abrir FERSUAZ.NET</a>`, 'Laboratorio FERSUAZ. Nunca te pediremos tu contraseña ni tus códigos por correo.');
+  return { asunto, texto, html };
+}
+
+export function createVerificacionCorreo({ store, data, correo, secreto, sitio, ahora = () => new Date(), log = console }) {
+  const huella = (userId, codigo) => createHmac('sha256', String(secreto)).update(`${userId}:${codigo}`).digest('hex');
+  let cache = null; // { activa, hasta }
+
+  async function configuracion() {
+    const t = ahora().getTime();
+    if (cache && cache.hasta > t) return cache;
+    const [c] = await data.list('configuracion', { clave: 'verificacion_correo' });
+    cache = { activa: c?.valor?.activa === true, fila: c ?? null, hasta: t + 30e3 };
+    return cache;
+  }
+  /** ¿Hay que pedirle el código a esta persona antes de dejarla usar el panel? */
+  async function requiere(u) {
+    if (!u?.email || u.correoVerificadoEn || u.status !== 'activo' || !correo?.activo) return false;
+    return (await configuracion()).activa;
+  }
+  async function activar(actor, activa) {
+    if (!['administrador', 'gerencia'].includes(actor.role)) throw new AuthError(403, 'Solo la administración y la gerencia cambian esto.');
+    if (activa && !correo?.activo) throw new AuthError(409, 'Primero hay que guardar las claves de Amazon SES: sin correo no llegan los códigos.');
+    const { fila } = await configuracion();
+    const valor = { activa: Boolean(activa), desde: ahora().toISOString() };
+    if (fila) await data.update('configuracion', fila.id, { valor, actualizadoPor: actor.id }); else await data.insert('configuracion', { clave: 'verificacion_correo', valor, actualizadoPor: actor.id });
+    cache = null;
+    await store.addAudit({ actorId: actor.id, action: activa ? 'verificacion_correo_activada' : 'verificacion_correo_desactivada', entity: 'configuracion', entityId: 'verificacion_correo' });
+    return estado();
+  }
+  async function estado() {
+    const usuarios = (await store.listUsers()).filter((u) => u.status === 'activo' && u.email);
+    const c = await configuracion();
+    return { activa: c.activa, correoActivo: Boolean(correo?.activo), conCorreo: usuarios.length, verificados: usuarios.filter((u) => u.correoVerificadoEn).length };
+  }
+
+  // Hora de envío = vencimiento menos 15 min (mismo reloj que la verificación, sin depender de la base).
+  const momento = (x) => new Date(x.expira).getTime() - VENCE_MIN * 60e3;
+  async function enviar(u) {
+    if (!u.email) throw new AuthError(409, 'Tu cuenta no tiene correo. Pide a la administración que lo agregue.');
+    if (u.correoVerificadoEn) return { yaVerificado: true };
+    if (!correo?.activo) throw new AuthError(409, 'El envío de correos todavía no está activo. Intenta más tarde.');
+    const t = ahora().getTime();
+    const previos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => t - momento(x) < 3600e3);
+    const ultimo = previos.sort((a, b) => momento(b) - momento(a))[0];
+    if (ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) {
+      const s = Math.ceil((ESPERA_REENVIO_S * 1e3 - (t - momento(ultimo))) / 1e3);
+      throw new AuthError(429, `Ya te enviamos un código. Puedes pedir otro en ${s} segundos.`);
+    }
+    if (previos.length >= MAX_POR_HORA) throw new AuthError(429, 'Pediste muchos códigos seguidos. Espera una hora e intenta de nuevo.');
+    // Los códigos anteriores dejan de servir: solo vale el último.
+    for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
+    const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
+    await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null });
+    const m = correoCodigo({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo });
+    try { await correo.enviar({ para: u.email, ...m }); }
+    catch (e) { log.error?.('Código de verificación no enviado:', e.message); throw new AuthError(502, 'No pudimos enviar el código a tu correo. Revisa que esté bien escrito o intenta en unos minutos.'); }
+    await store.addAudit({ actorId: u.id, action: 'codigo_correo_enviado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
+    return { enviadoA: enmascarar(u.email), venceMin: VENCE_MIN };
+  }
+
+  async function verificar(u, codigoTexto) {
+    if (u.correoVerificadoEn) return { verificado: true };
+    const codigo = String(codigoTexto ?? '').replace(/\D/g, '');
+    if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigo: 'Escribe los 6 números del código.' });
+    const t = ahora().toISOString();
+    const vivo = (await data.list('codigosCorreo', { userId: u.id }))
+      .filter((x) => !x.usadoEn && x.correo === u.email && x.expira > t)
+      .sort((a, b) => momento(b) - momento(a))[0];
+    if (!vivo) throw new AuthError(410, 'El código venció o ya no es válido. Pide uno nuevo.');
+    if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.');
+    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huella(u.id, codigo), 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const intentos = (vivo.intentos ?? 0) + 1;
+      await data.update('codigosCorreo', vivo.id, { intentos });
+      const quedan = MAX_INTENTOS - intentos;
+      throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigo: 'Código incorrecto.' });
+    }
+    await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+    await store.updateUser(u.id, { correoVerificadoEn: t });
+    await store.addAudit({ actorId: u.id, action: 'correo_verificado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
+    // La bienvenida no detiene la verificación si falla.
+    try { await correo.enviar({ para: u.email, ...correoBienvenida({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', role: u.role, sitio }) }); }
+    catch (e) { log.error?.('Bienvenida no enviada:', e.message); }
+    return { verificado: true };
+  }
+
+  return { requiere, enviar, verificar, activar, estado };
+}
