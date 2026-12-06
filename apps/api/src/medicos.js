@@ -329,7 +329,10 @@ export function createMedicos({ data, audit, lector, users }) {
       finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
     }
     if (input.tratamiento !== undefined && !['Dr.', 'Dra.'].includes(input.tratamiento)) invalido({ tratamiento: 'Elige Dr. o Dra.' });
-    const out = await data.update('medicos', m.id, { ...(input.tratamiento !== undefined ? { tratamiento: input.tratamiento } : {}), especialidad: r.datos.especialidad, lugares: finales, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio });
+    // Teléfono: lo corrige el propio médico (dominicano, 10 dígitos).
+    let tel;
+    if (input.telefono !== undefined) { tel = input.telefono ? telefonoRD(input.telefono) : null; if (input.telefono && !tel) invalido({ telefono: 'Escribe un teléfono dominicano de 10 dígitos (809, 829 u 849).' }); }
+    const out = await data.update('medicos', m.id, { ...(input.tratamiento !== undefined ? { tratamiento: input.tratamiento } : {}), ...(tel !== undefined ? { telefono: tel } : {}), especialidad: r.datos.especialidad, lugares: finales, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio });
     await audit({ actorId: actor.id, action: 'medico_perfil', entity: 'medico', entityId: m.id, after: { especialidad: out.especialidad, lugares: finales.length } });
     return out;
   }

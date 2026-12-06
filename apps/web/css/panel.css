@@ -2339,3 +2339,17 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .ph-ico { width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .85rem; background: #E9F0F6; color: #003463; }
 .ph-cuenta { background: #FBEDE9; color: #C0462C; }
 .ph-num { font: 600 1rem Poppins, system-ui, sans-serif; color: #003463; font-variant-numeric: tabular-nums; }
+
+/* Médico: "Este mes" y edición de lugares de trabajo. */
+.em { padding: 1.1rem 1.25rem; margin: 1rem 0; }
+.em-cab { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.em-cab h2 { margin: 0; font: 600 1.1rem/1.3 Poppins, system-ui, sans-serif; color: #003463; }
+.em-cifras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin: .9rem 0 0; }
+.em-cifras > div { background: #F5F8FB; border-radius: 12px; padding: .65rem .8rem; }
+.em-cifras dt { font-size: .8rem; color: #52677A; }
+.em-cifras dd { margin: .15rem 0 0; font: 600 1.35rem/1.1 Poppins, system-ui, sans-serif; color: #003463; font-variant-numeric: tabular-nums; }
+.em-rango { margin: .9rem 0 0; padding: .65rem .8rem; border-left: 4px solid #3085AC; background: #F5F8FB; border-radius: 8px; }
+@media (max-width: 560px) { .em-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lm-elegidos { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; gap: .4rem; }
+.lm-elegidos li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .5rem .7rem; border: 1px solid #C7D6E3; border-radius: 10px; }
+.lm-elegidos small { display: block; color: #52677A; }

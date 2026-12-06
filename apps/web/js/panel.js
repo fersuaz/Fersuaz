@@ -3622,7 +3622,8 @@ V.miPerfilMedico = async () => {
   const trabajo = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Dónde trabajas'),
     lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', ')))))) : h('p', { class: 'hint' }, 'Todavía no hay lugares de trabajo en tu ficha.'),
-    h('p', { class: 'hint mp-nota' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.'));
+    h('div', { class: 'acciones' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarLugaresMedico(m)) router(); } }, 'Cambiar mis lugares de trabajo')),
+    h('p', { class: 'hint mp-nota' }, 'Un lugar nuevo queda pendiente de validar por la gerencia. Para cambiar tu especialidad, escribe a la gerencia.'));
   // Tipo de aporte: el que está abierto; si aún no hay, el que eligió al registrarse.
   const abierto = aportes.find((x) => x.estado !== 'cerrado');
   const tipoAporte = abierto?.tipo ?? m.aporteConfirmado ?? m.aporteSolicitado ?? yo.aporteElegido ?? null;
@@ -3643,7 +3644,9 @@ V.miPerfilMedico = async () => {
   const datos = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Mis datos'),
     h('div', { class: 'mp-trat' }, h('p', { class: 'hint', style: 'margin:0 0 .4rem' }, 'Cómo te saludamos en los correos'), segmentos('Saludo en los correos', [['Dr.', 'Dr.'], ['Dra.', 'Dra.']], m.tratamiento ?? (p.tratamientoSugerido ?? 'Dr.'), async (t) => { try { await api('POST', '/api/medico/perfil', { tratamiento: t }); aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); } })),
-    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
+    h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), h('div', { class: 'mp-dato' }, h('dt', {}, 'Teléfono'), h('dd', {}, m.telefono || yo.phone || 'Sin registrar', ' ', h('button', { class: 'btn-enlace', type: 'button', onclick: async () => {
+      const t = await confirmar('Tu teléfono', 'Lo usamos para avisarte de tus aportes y pagos.', { okTexto: 'Guardar', pedirMotivo: true, etiquetaMotivo: 'Teléfono (809, 829 u 849)' });
+      if (!t) return; try { await api('POST', '/api/medico/perfil', { telefono: t }); aviso('Listo. Teléfono guardado.', 'ok'); router(); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); } } }, 'Cambiar'))), dato('Centro', real(m.centro))));
   return [hero, h('div', { class: 'pm-grid mp-grid' },
     h('div', { class: 'mp-principal' }, misAportes, trabajo),
     h('aside', { class: 'pm-lado' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true }), datos))];
@@ -3669,6 +3672,62 @@ async function solicitarCambioAporte(actual, previa) {
     err.replaceChildren();
     if (!tipo.value) { err.append(h('div', { class: 'aviso error' }, 'Elige el tipo de aporte.')); continue; }
     try { const r = await api('POST', '/api/medico/aporte/cambio', { tipo: tipo.value, motivo: motivo.value }); yo.aporteSolicitud = r.solicitud; aviso('Listo. Enviamos tu solicitud a la gerencia.'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+/** "Este mes" del médico: sus recetas y, en el aporte por rango, cuánto le falta para el siguiente rango. */
+async function tarjetaEsteMes() {
+  let r; try { r = await api('GET', '/api/medico/este-mes'); } catch { return null; }
+  if (!r.recetas) return null;
+  const c = r.recetas; const rg = r.rango;
+  const rangoTxt = !rg ? null : rg.siguiente ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s)${rg.actual ? ` (rango ${fmtN.format(rg.actual.min)}${rg.actual.max != null ? ` a ${fmtN.format(rg.actual.max)}` : ' o más'}: ${RD(rg.generado)})` : ''}. Te faltan ${fmtN.format(rg.siguiente.faltan)} para el siguiente rango (${RD(rg.siguiente.monto)}).`
+    : rg.actual ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s): estás en el rango más alto (${RD(rg.generado)}).` : rg.minRecetas ? `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s); desde ${fmtN.format(rg.minRecetas)} se pagan.` : `Llevas ${fmtN.format(rg.validas)} receta(s) válida(s).`;
+  return h('section', { class: 'tarjeta em', 'aria-labelledby': 'em-t' },
+    h('div', { class: 'em-cab' }, h('h2', { id: 'em-t' }, `Este mes: ${nombreMesLargo(r.mes)}`), h('span', { class: 'chip' }, r.quedan ? `Quedan ${fmtN.format(r.quedan)} día(s)` : 'Último día')),
+    h('dl', { class: 'em-cifras' }, ...[['Cargadas por ti', c.cargadas], ['Aprobadas', c.aprobadas], ['Por revisar', c.pendientes], ['Rechazadas', c.rechazadas]].map(([t, v]) => h('div', {}, h('dt', {}, t), h('dd', {}, fmtN.format(v))))),
+    rangoTxt ? h('p', { class: 'em-rango' }, rangoTxt) : null,
+    c.rechazadas ? h('p', { class: 'hint' }, h('a', { href: '#misRecetas' }, 'Mira el motivo de las rechazadas'), ' y vuelve a cargarlas si corresponde.') : null);
+}
+/** El médico cambia sus lugares de trabajo: quita los que ya no y agrega de la lista (o uno nuevo, pendiente de validar). */
+async function editarLugaresMedico(m) {
+  const div = await division();
+  const elegidos = new Map((m.lugares ?? []).map((l) => [l.establecimientoId, { establecimientoId: l.establecimientoId, nombre: l.nombre, municipio: l.municipio, provincia: l.provincia }]));
+  const lista = h('ul', { class: 'lm-elegidos' });
+  const pintar = () => lista.replaceChildren(...[...elegidos.values()].map((l) => h('li', {}, h('span', {}, l.nombre, h('small', {}, [l.municipio, l.provincia].filter(Boolean).join(', '))),
+    h('button', { type: 'button', class: 'btn-enlace', disabled: elegidos.size === 1, onclick: () => { elegidos.delete(l.establecimientoId); pintar(); } }, 'Quitar'))));
+  const prov = h('select', { id: 'lm-prov' }, h('option', { value: '' }, 'Provincia'), ...div.provincias.map((p) => h('option', { value: p }, p)));
+  const mun = h('select', { id: 'lm-mun', disabled: true }, h('option', { value: '' }, 'Municipio'));
+  const res = h('select', { id: 'lm-lugar', disabled: true }, h('option', { value: '' }, 'Elige el lugar'));
+  const nuevo = h('input', { id: 'lm-nuevo', placeholder: 'Si no está, escribe su nombre' });
+  let lugaresZona = [];
+  prov.addEventListener('change', () => { mun.replaceChildren(h('option', { value: '' }, 'Municipio'), ...(div.municipios[prov.value] ?? []).map((x) => h('option', { value: x }, x))); mun.disabled = !prov.value; res.disabled = true; });
+  mun.addEventListener('change', async () => {
+    lugaresZona = mun.value ? (await api('GET', `/api/publico/establecimientos?${new URLSearchParams({ provincia: prov.value, municipio: mun.value })}`).catch(() => ({ items: [] }))).items : [];
+    res.replaceChildren(h('option', { value: '' }, lugaresZona.length ? 'Elige el lugar' : 'No hay lugares registrados aquí'), ...lugaresZona.map((x) => h('option', { value: x.id }, x.nombre))); res.disabled = !lugaresZona.length;
+  });
+  const err = h('div', { role: 'alert' });
+  const agregar = h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => {
+    err.replaceChildren();
+    if (res.value) { const x = lugaresZona.find((y) => y.id === res.value); elegidos.set(x.id, { establecimientoId: x.id, nombre: x.nombre, municipio: x.municipio, provincia: x.provincia }); pintar(); res.value = ''; return; }
+    if (nuevo.value.trim().length >= 3 && prov.value && mun.value) {
+      try { const r = await api('POST', '/api/publico/establecimientos', { nombre: nuevo.value.trim(), tipo: 'clinica', provincia: prov.value, municipio: mun.value }); elegidos.set(r.item.id, { establecimientoId: r.item.id, nombre: r.item.nombre, municipio: r.item.municipio, provincia: r.item.provincia }); nuevo.value = ''; pintar(); }
+      catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
+      return;
+    }
+    err.append(h('div', { class: 'aviso error' }, 'Elige provincia y municipio, y luego el lugar o escribe su nombre.'));
+  } }, 'Agregar');
+  pintar();
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = 'Mis lugares de trabajo';
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Debe quedar al menos uno.'), lista,
+    h('h3', { class: 'rev-sub' }, 'Agregar un lugar'), h('div', { class: 'ap-fechas' }, h('div', { class: 'field' }, h('label', { for: 'lm-prov' }, 'Provincia'), prov), h('div', { class: 'field' }, h('label', { for: 'lm-mun' }, 'Municipio'), mun)),
+    h('div', { class: 'field' }, h('label', { for: 'lm-lugar' }, 'Clínica u hospital'), res), h('div', { class: 'field' }, h('label', { for: 'lm-nuevo' }, '¿No está? Escribe su nombre'), nuevo), h('div', { class: 'acciones' }, agregar), err);
+  $('#dialogo-ok').textContent = 'Guardar lugares';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((r2) => d.addEventListener('close', () => r2(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    try { await api('POST', '/api/medico/perfil', { lugares: [...elegidos.values()].map((l) => ({ establecimientoId: l.establecimientoId })) }); aviso('Listo. Tus lugares de trabajo se actualizaron.', 'ok'); return true; }
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
   }
 }
@@ -5696,7 +5755,15 @@ V.cuenta = async () => {
       try { await api('POST', '/api/auth/mis-datos', { sexo: sx }); yo.sexo = sx; aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); }
     }),
     u.sexo ? null : h('p', { class: 'hint', style: 'margin:.6rem 0 0' }, 'Todavía no lo has elegido.'));
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fc);
+  // Dependiente o encargado de farmacia: su farmacia, de un vistazo.
+  let farm = null;
+  if (u.role === 'dependiente') {
+    const fx = (await api('GET', '/api/inicio').catch(() => ({}))).farmacia;
+    farm = h('section', { class: 'tarjeta' }, h('h2', {}, 'Mi farmacia'), fx ? h('dl', { class: 'credenciales-lista datos-lista' }, ...[['Farmacia', fx.nombre], ['Provincia', fx.provincia], ['Municipio', fx.municipio], ['Sector', fx.sector], ['Dirección', fx.direccion]].filter(([, v]) => v).flatMap(([t, v]) => [h('dt', {}, t), h('dd', {}, v)]))
+      : h('p', { class: 'hint' }, 'Todavía no estás ligada a una farmacia del catálogo. Elígela en tu Inicio.'),
+      h('div', { class: 'acciones' }, h('a', { class: 'btn-sec btn-peq', href: '#voucher' }, 'Cargar vouchers o reporte de farmacia'), h('a', { class: 'btn-sec btn-peq', href: '#comision' }, 'Mis pagos de comisión')));
+  }
+  return vista(u.role === 'dependiente' ? 'Mi perfil' : 'Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, farm, trat, f, fc);
 };
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');
@@ -7334,8 +7401,9 @@ async function inicioMedico(r) {
     h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(p.totales.generado))), h('div', {}, h('dt', {}, 'Pagado'), h('dd', {}, RD(p.totales.pagado))), p.totales.porPagar ? h('div', {}, h('dt', {}, 'Por pagar'), h('dd', {}, RD(p.totales.porPagar))) : null),
     h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
   return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
-    cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
+    // La cuenta de banco que falta ya sale en "Para hoy".
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Mis recetas')),
+    await tarjetaEsteMes(),
     h('ul', { class: 'bi-cartas' },
       cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: !tot.porPagar ? 'Nada pendiente' : items.every((p) => p.tipo === 'anual') ? 'Al cumplir los meses mínimos de cada medicamento' : items.some((p) => p.tipo === 'anual') ? 'Mensual y rango: 4.ª semana del mes siguiente' : 'Se paga la 4.ª semana del mes siguiente', destacada: true }),
       cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
@@ -7660,6 +7728,7 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  cuenta: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
   porRevisar: '<path d="M4 7h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M4 12h4.5l1.5 2h4l1.5-2H20"/><path d="M8 4h8"/>',
   miEquipo: '<circle cx="9" cy="8.5" r="3"/><circle cx="17" cy="9.5" r="2.3"/><path d="M3.5 19c.6-3 2.7-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15 14.6c2.6-.3 4.6 1.1 5.3 3.9"/>',
   equipos: '<circle cx="12" cy="6.5" r="2.5"/><circle cx="6" cy="17" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M12 9v3M6 14.8V12h12v2.8"/>',
@@ -8353,7 +8422,7 @@ function menuPara(u) {
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['aporte', null], ['reportesFarmacia', null]]]];
-  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]]];
+  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco'], ['cuenta', 'Mi perfil']]]];
   if (u.role === 'representante') {
     const s = [];
     if (u.position === 'Promotora') {

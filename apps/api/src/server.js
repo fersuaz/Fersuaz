@@ -480,6 +480,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/aportes', async ({ me, q }) => aportes.listar(me, { tipo: q.get('tipo') || undefined }));
   ruta('GET', '/api/aportes/mios', async ({ me }) => aportes.mios(me));
   ruta('POST', '/api/medico/aporte/cambio', async ({ me, body }) => aportes.solicitarCambio(me, body ?? {}));
+  ruta('GET', '/api/medico/este-mes', async ({ me }) => aportes.esteMes(me));
   // Médicos registrados sin aporte, y unir su cuenta con la ficha que ya existía (la del Excel) para no duplicar.
   ruta('GET', '/api/aportes/por-asignar', async ({ me }) => aportes.porAsignar(me));
   ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/vincular$/, async ({ me, p, body }) => {
