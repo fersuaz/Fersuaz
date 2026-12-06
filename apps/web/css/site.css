@@ -17,6 +17,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* Zonas que tapa el sistema en el iPhone con la app instalada (hora arriba, barra de inicio abajo, muesca de lado). Valen 0 en los demás. */
+:root { --arriba: env(safe-area-inset-top, 0px); --abajo: env(safe-area-inset-bottom, 0px); }
+body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
 html { scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--canvas); color: var(--tinta);
@@ -33,7 +36,7 @@ a { color: inherit; }
 /* Barra */
 .bar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
-  padding: 1.1rem var(--gutter); background: color-mix(in srgb, var(--canvas) 86%, transparent);
+  padding: calc(1.1rem + var(--arriba)) var(--gutter) 1.1rem; background: color-mix(in srgb, var(--canvas) 86%, transparent);
   backdrop-filter: blur(10px); border-bottom: 1px solid var(--linea);
 }
 .brand { display: inline-flex; line-height: 0; }
