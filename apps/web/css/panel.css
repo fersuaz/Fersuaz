@@ -2353,3 +2353,17 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .lm-elegidos { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; gap: .4rem; }
 .lm-elegidos li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .5rem .7rem; border: 1px solid #C7D6E3; border-radius: 10px; }
 .lm-elegidos small { display: block; color: #52677A; }
+
+/* Celular: barra de navegación fija abajo (4 accesos del perfil + "Más"). */
+.barra-inferior { display: none; }
+@media (max-width: 767px) {
+  .barra-inferior { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; background: #fff; border-top: 1px solid var(--linea); padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(15, 42, 68, .06); }
+  .barra-inferior a, .barra-inferior button { display: grid; justify-items: center; gap: .15rem; padding: .35rem .15rem; border: 0; background: none; color: var(--texto-2); font: 500 .72rem/1.15 Figtree, system-ui, sans-serif; text-decoration: none; text-align: center; border-radius: 10px; min-height: 48px; cursor: pointer; }
+  .barra-inferior a span, .barra-inferior button span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .barra-inferior svg { width: 22px; height: 22px; }
+  .barra-inferior .bi-ico { font-size: 1.15rem; line-height: 22px; }
+  .barra-inferior a[aria-current="page"] { color: var(--marino); background: var(--panel); font-weight: 600; }
+  .barra-inferior a:focus-visible, .barra-inferior button:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; }
+  .panel-body, main.vista, .vista { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)) !important; }
+  .soporte-flotante { bottom: calc(4.75rem + env(safe-area-inset-bottom)) !important; }
+}

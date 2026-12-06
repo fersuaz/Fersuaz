@@ -8478,6 +8478,22 @@ function pintarMenu(secciones, actual) {
   $('#menu').replaceChildren(...secciones.filter((x) => x[2] !== 'pie').map(grupo));
   $('#menu-pie').replaceChildren(...secciones.filter((x) => x[2] === 'pie').flatMap(([, items]) => items.filter(([, l]) => l).map(enlace)));
   $('#menu-pie').hidden = !$('#menu-pie').children.length;
+  pintarBarraInferior(secciones, padre);
+}
+/**
+ * Celular: barra fija abajo con las 4 primeras pantallas del perfil y "Más" (abre el menú completo).
+ * En pantallas grandes no se muestra (CSS).
+ */
+function pintarBarraInferior(secciones, actual) {
+  let barra = document.getElementById('barra-inferior');
+  if (!barra) { barra = h('nav', { id: 'barra-inferior', class: 'barra-inferior', 'aria-label': 'Accesos rápidos' }); document.body.append(barra); }
+  const items = secciones.filter((x) => x[2] !== 'pie').flatMap(([, xs]) => xs.filter(([, l]) => l)).slice(0, 4);
+  const CORTO = { receta: 'Cargar', voucher: 'Cargar', misRecetas: 'Recetas', misVouchers: 'Vouchers', comision: 'Comisión', miAnual: 'Mi aporte', miMensual: 'Mi aporte', miRango: 'Mi aporte',
+    porRevisar: 'Revisar', miEquipo: 'Equipo', revisarRecetas: 'Recetas', revisar: 'Vouchers', finHoy: 'Hoy', finPorPagar: 'Por pagar', finReporte: 'Reporte', finPendientes: 'Pendientes',
+    miRuta: 'Mi ruta', operativo: 'Operativo', tareas: 'Tareas', planRuta: 'Ruta', cronogramas: 'Cronogramas', jornadas: 'Jornadas', miCloseUp: 'Close Up' };
+  const corta = (id, l) => CORTO[id] ?? (l.length > 12 ? l.split(' ')[0] : l);
+  const mas = h('button', { type: 'button', class: 'bi-mas', 'aria-controls': 'lateral', onclick: () => abrirCajon() }, h('span', { class: 'bi-ico', 'aria-hidden': 'true' }, '☰'), h('span', {}, 'Más'));
+  barra.replaceChildren(...items.map(([id, label]) => h('a', { href: `#${id}`, 'aria-current': id === actual ? 'page' : null, 'aria-label': label }, icono(id), h('span', {}, corta(id, label)))), mas);
 }
 
 // ---------------------------------------------------------------- menú lateral: colapsar, panel deslizable y perfil
