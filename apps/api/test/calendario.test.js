@@ -90,6 +90,18 @@ test('calendario: carga una vez, permisos por rol, edición, flujo con aprobaci�
     assert.equal(co.body.comentarios.at(-1).nombre, 'adm Ejemplo');
     assert.deepEqual(co.body.historial.filter((h) => h.accion === 'estado').map((h) => h.a), ['diseno', 'revision', 'aprobacion_medica', 'aprobado']);
 
+    // El equipo no ve diseños sin aprobar; la gestión los aprueba en lote (los que llevan producto quedan fuera).
+    const ev2 = l.body.items.find((e) => e.codigo === 'EV-002'); assert.ok(ev2.historia && ev2.aprobableEnLote);
+    assert.equal((await call('GET', `/api/calendario/${ev2.id}`, null, rep.t)).body.historia, null);
+    assert.equal((await call('GET', `/api/calendario/${ev2.id}`, null, rep.t)).body.historiaEnRevision, true);
+    assert.equal((await call('POST', '/api/calendario/aprobar-lote', { ids: [ev2.id] }, rep.t)).status, 403);
+    await call('POST', `/api/calendario/${ev2.id}`, { producto: 'Producto Ejemplo' }, adm.t);
+    const ev3 = l.body.items.find((e) => e.codigo === 'EV-003');
+    const lote = await call('POST', '/api/calendario/aprobar-lote', { ids: [ev2.id, ev3.id] }, adm.t);
+    assert.deepEqual(lote.body, { aprobados: 1, omitidos: ['EV-002'] });
+    const vistoRep = await call('GET', `/api/calendario/${ev3.id}`, null, rep.t);
+    assert.equal(vistoRep.body.estado, 'aprobado'); assert.match(vistoRep.body.historia, /EV-003\.jpg$/);
+
     // Alertas: el evento movido al 7 de diciembre toca a 3 días si hoy es 4 de diciembre.
     const avisos = [];
     const cal2 = createCalendario({ data, users: store, notificar: async (id, m, o) => avisos.push([id, m, o]), hoy: () => '2026-12-04' });

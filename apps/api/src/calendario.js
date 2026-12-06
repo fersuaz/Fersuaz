@@ -14,6 +14,10 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 export const ESTADOS = ['pendiente', 'planificacion', 'diseno', 'revision', 'aprobacion_medica', 'aprobado', 'programado', 'publicado', 'cancelado'];
 export const ESTADO_TXT = { pendiente: 'Pendiente', planificacion: 'Planificación', diseno: 'Diseño', revision: 'Revisión', aprobacion_medica: 'Aprobación médica', aprobado: 'Aprobado', programado: 'Programado', publicado: 'Publicado', cancelado: 'Cancelado' };
 export const ALERTAS_DEFECTO = [30, 15, 7, 3, 1, 0];
+export const APROBADOS = ['aprobado', 'programado', 'publicado'];
+const ANTES_DE_APROBAR = ['pendiente', 'planificacion', 'diseno', 'revision'];
+/** Puede aprobarse en lote: tiene diseño, no lleva producto (eso pide aprobación médica) y aún no está aprobado. */
+export const aprobableEnLote = (ev) => Boolean(ev.historia) && !ev.producto && ANTES_DE_APROBAR.includes(ev.estado);
 
 /** Nivel de impacto por puntuación (alto 80 a 100, medio 50 a 79, complementario 0 a 49). Familia fundadora: alto por decisión editorial. */
 export function nivelImpacto(ev) {
@@ -80,8 +84,12 @@ export function createCalendario({ data, users, audit = async () => {}, notifica
 
   /** Lo que ve cada rol: la gestión, todo; el resto del equipo, lo interno y lo externo, sin el prompt de imagen. */
   const vista = (a, ev) => {
-    const out = { ...ev, impacto: nivelImpacto(ev), fechaCelebra: fechaDe(ev), siguientes: edita(a) ? siguientesEstados(ev) : [] };
-    if (!edita(a)) { out.contenido = { ...ev.contenido }; delete out.contenido.prompt; delete out.historial; delete out.comentarios; }
+    const out = { ...ev, impacto: nivelImpacto(ev), fechaCelebra: fechaDe(ev), siguientes: edita(a) ? siguientesEstados(ev) : [], aprobableEnLote: edita(a) && aprobableEnLote(ev) };
+    if (!edita(a)) {
+      out.contenido = { ...ev.contenido }; delete out.contenido.prompt; delete out.historial; delete out.comentarios;
+      // El equipo solo descarga diseños aprobados por la gestión.
+      if (!APROBADOS.includes(ev.estado)) { out.historiaEnRevision = Boolean(ev.historia); out.historia = null; }
+    }
     return out;
   };
 
@@ -173,6 +181,21 @@ export function createCalendario({ data, users, audit = async () => {}, notifica
       const out = await data.update('calendario', id, patch);
       await audit({ actorId: actor.id, action: 'calendario_estado', entity: 'calendario', entityId: id, before: { estado: ev.estado }, after: { estado } });
       return vista(actor, out);
+    },
+
+    /** Aprueba en lote los diseños ya revisados (sin producto). Queda en el historial de cada fecha quién y cuándo. */
+    async aprobarLote(actor, { ids, nota } = {}) {
+      permitir(edita(actor), 'Solo la administración y la gerencia aprueban diseños.');
+      if (!Array.isArray(ids) || !ids.length) invalido({ ids: 'Elige las fechas a aprobar.' });
+      let aprobados = 0; const omitidos = [];
+      for (const id of ids.slice(0, 300)) {
+        const ev = await data.get('calendario', String(id));
+        if (!ev || !aprobableEnLote(ev)) { if (ev) omitidos.push(ev.codigo); continue; }
+        await data.update('calendario', ev.id, { estado: 'aprobado', historial: [...(ev.historial ?? []), { at: new Date().toISOString(), por: actor.id, accion: 'estado', de: ev.estado, a: 'aprobado', nota: String(nota ?? '').trim() || 'Aprobación en lote de diseños revisados' }] });
+        aprobados++;
+      }
+      await audit({ actorId: actor.id, action: 'calendario_aprobacion_lote', entity: 'calendario', entityId: null, after: { aprobados, omitidos } });
+      return { aprobados, omitidos };
     },
 
     async comentar(actor, id, { texto } = {}) {

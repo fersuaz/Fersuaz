@@ -870,6 +870,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Calendario corporativo 2026-2027: se carga una vez (sin duplicar ni pisar lo editado) y avisa a la gestión.
   const calendario = createCalendario({ data, users: store, audit: (e) => store.addAudit(e), notificar: (id, m, o) => n.notificar(id, m, o), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/calendario', async ({ me, q }) => calendario.listar(me, Object.fromEntries(q)));
+  ruta('POST', '/api/calendario/aprobar-lote', async ({ me, body }) => calendario.aprobarLote(me, body ?? {}));
   ruta('GET', /^\/api\/calendario\/([\w-]+)$/, async ({ me, p }) => calendario.detalle(me, p[1]));
   ruta('POST', /^\/api\/calendario\/([\w-]+)$/, async ({ me, p, body }) => calendario.actualizar(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/calendario\/([\w-]+)\/estado$/, async ({ me, p, body }) => calendario.cambiarEstado(me, p[1], body ?? {}));
