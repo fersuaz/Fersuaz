@@ -53,11 +53,48 @@ if (location.hash === '#recuperar') { showTab('entrar', { push: false }); openRe
 
 const say = (id, kind, text) => { const s = document.getElementById(id); s.dataset.kind = kind; s.textContent = text; };
 
-rec.addEventListener('submit', (e) => {
-  e.preventDefault();
+// Recuperar acceso en dos pasos: 1) el correo recibe un código de 6 números; 2) código + contraseña nueva.
+const paso2 = document.getElementById('rec-paso2');
+const recBtn = rec.querySelector('button[type="submit"]');
+const reenviar = document.getElementById('rec-reenviar');
+const baseApi = () => apiBase() || (['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:8080' : '');
+const postJson = async (ruta, datos) => {
+  const r = await fetch(`${baseApi()}${ruta}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(datos) });
+  return { ok: r.ok, body: await r.json().catch(() => ({})) };
+};
+async function pedirCodigo() {
   if (!rec.email.value.trim()) return say('status-recuperar', 'error', 'Escribe el correo de tu cuenta.');
-  // El envío por correo (AWS SES) aún no está configurado: se dice con claridad.
-  say('status-recuperar', 'error', 'La recuperación por correo todavía no está activa. Pide a tu supervisor o a la gerencia que restablezca tu acceso.');
+  if (!baseApi()) return say('status-recuperar', 'error', 'La recuperación todavía no está conectada al servidor.');
+  recBtn.disabled = true;
+  try {
+    const { ok, body } = await postJson('/api/auth/recuperar', { email: rec.email.value.trim() });
+    if (!ok) return say('status-recuperar', 'error', body.error ?? 'No pudimos enviar el código. Intenta de nuevo.');
+    paso2.hidden = false; reenviar.hidden = false; rec.email.readOnly = true;
+    recBtn.textContent = 'Cambiar mi contraseña';
+    document.getElementById('rec-ayuda').textContent = 'Escribe el código que te llegó y tu contraseña nueva. El código vence en 15 minutos.';
+    say('status-recuperar', 'ok', body.mensaje);
+    rec.codigo.focus();
+  } catch { say('status-recuperar', 'error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); }
+  finally { recBtn.disabled = false; }
+}
+reenviar.addEventListener('click', pedirCodigo);
+rec.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (paso2.hidden) return pedirCodigo();
+  if (rec.codigo.value.replace(/\D/g, '').length !== 6) return say('status-recuperar', 'error', 'Escribe los 6 números del código.');
+  if (rec.nueva.value !== rec.repetir.value) return say('status-recuperar', 'error', 'Las contraseñas nuevas no coinciden.');
+  recBtn.disabled = true;
+  try {
+    const { ok, body } = await postJson('/api/auth/recuperar/confirmar', { email: rec.email.value.trim(), codigo: rec.codigo.value, nueva: rec.nueva.value });
+    if (!ok) return say('status-recuperar', 'error', body.fields?.nueva ?? body.error ?? 'No pudimos cambiar tu contraseña.');
+    // Listo: vuelve a iniciar sesión con el correo puesto.
+    const email = rec.email.value.trim();
+    rec.reset(); rec.email.readOnly = false; paso2.hidden = true; reenviar.hidden = true; recBtn.textContent = 'Enviarme un código';
+    openRecover(false); login.email.value = email;
+    say('status-entrar', 'ok', 'Listo, tu contraseña quedó cambiada. Inicia sesión con la nueva.');
+    login.password.focus();
+  } catch { say('status-recuperar', 'error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); }
+  finally { recBtn.disabled = false; }
 });
 
 // Recordarme: el correo se recuerda en este equipo; la sesión dura lo que dure la pestaña salvo que se marque.

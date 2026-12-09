@@ -11,7 +11,7 @@ import { createTerritorio, provinciaOficial, municipioOficial } from './territor
 import { normalizeName, leerCoordenadas, tratamientoPorSexo } from './validation.js';
 import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
-import { SinCorreo, crearCorreo, bienvenida, plantilla } from './correo.js';
+import { SinCorreo, crearCorreo, bienvenida, plantilla, explicarSes } from './correo.js';
 import { canApprove } from './roles.js';
 import { actualizarDesdeMicm } from './combustible-micm.js';
 import { SinLugares, crearLugares } from './lugares.js';
@@ -325,6 +325,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/auth/me', async ({ me }) => ({ user: { ...publico(me), verificarCorreo: await verifCorreo.requiere(me) } }));
   // Verificación del correo: código de 6 dígitos (vence en 15 min) y bienvenida al confirmarlo.
   ruta('POST', '/api/auth/verificar-correo/enviar', async ({ me }) => verifCorreo.enviar(me));
+  // Recuperar la contraseña con un código al correo (sin sesión).
+  ruta('POST', '/api/auth/recuperar', async ({ body }) => verifCorreo.recuperarEnviar(body?.email), { auth: false });
+  ruta('POST', '/api/auth/recuperar/confirmar', async ({ body }) => verifCorreo.recuperarConfirmar(body ?? {}), { auth: false });
   ruta('POST', '/api/auth/verificar-correo', async ({ me, body }) => verifCorreo.verificar(me, body?.codigo));
   ruta('GET', '/api/correo/verificacion', async ({ me }) => { soloAdmin(me); return verifCorreo.estado(); });
   ruta('POST', '/api/correo/verificacion', async ({ me, body }) => { soloAdmin(me); return verifCorreo.activar(me, body?.activa === true); });
@@ -889,7 +892,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const recordatorios = createRecordatorios({ calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
-  ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); return { enviado: true, para: me.email }; });
+  ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(502, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });
   ruta('POST', '/api/correo/recordatorios', async ({ me, body }) => { soloAdmin(me); return body?.tipo === 'medicos' ? recordatorios.resumenMedicos(String(body?.fecha ?? '')) : recordatorios.pendientesSemanal(); });
   // Close Up (se actualiza el 18 de cada mes): la gestión registra el % de prescripción por categoría y se lo envía al médico.
   const closeUp = createCloseUp({ data, users: store, notificar: (id, m) => n.notificar(id, m), audit: (e) => store.addAudit(e),

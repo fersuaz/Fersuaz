@@ -31,6 +31,17 @@ export class SesCorreo {
   }
 }
 
+/** Lo que respondió Amazon SES, dicho en español y con qué hacer. */
+export function explicarSes(msg, para = '') {
+  const m = String(msg ?? '');
+  if (/not verified|sandbox/i.test(m)) return `Amazon no envió el correo: tu cuenta de Amazon SES sigue en modo de prueba y ${para || 'ese correo'} no está verificado. Pide en Amazon SES "Request production access", o verifica ese correo en Amazon SES → Identities.`;
+  if (/not authorized|AccessDenied/i.test(m)) return 'El usuario fersuaz-ses no tiene permiso para enviar correos: en IAM, dale la política AmazonSESFullAccess.';
+  if (/signature|security token|InvalidClientTokenId|UnrecognizedClient|403/i.test(m)) return 'Amazon no aceptó las claves: revisa que SES_ACCESS_KEY y SES_SECRET_KEY en GitHub sean las del usuario fersuaz-ses y vuelve a publicar la API.';
+  if (/MAIL FROM|From.*domain|identity/i.test(m)) return 'Amazon no reconoce el remitente: el dominio fersuaz.net debe estar verificado en la misma región (Ohio, us-east-2).';
+  if (/contactar/i.test(m)) return 'No se pudo contactar a Amazon SES. Intenta en unos minutos.';
+  return `Amazon no envió el correo (${m.slice(0, 160)}).`;
+}
+
 export function crearCorreo(env = process.env) {
   const { SES_ACCESS_KEY, SES_SECRET_KEY, SES_REGION, SES_REMITENTE } = env;
   return SES_ACCESS_KEY && SES_SECRET_KEY && SES_REMITENTE
