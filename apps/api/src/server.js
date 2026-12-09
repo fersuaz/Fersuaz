@@ -198,7 +198,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const medicosDup = createMedicosDup({ data, audit: (e) => store.addAudit(e) });
   const movimiento = createMovimiento({ data, users: store });
   const kpis = createKpis({ data, users: store });
-  const aportes = createAportes({ data, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m),
+  const aportes = createAportes({ data, usuarios: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m),
     correoMedico: async (medico, m) => { const email = await banco.correoMedico(medico.id); return email ? n.correoA(email, medico.nombre, m) : { enviado: false }; } });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   const desTerr = createDesempenoTerritorios({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
@@ -489,6 +489,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/medico/aporte/cambio', async ({ me, body }) => aportes.solicitarCambio(me, body ?? {}));
   // Médicos registrados sin aporte, y unir su cuenta con la ficha que ya existía (la del Excel) para no duplicar.
   ruta('GET', '/api/aportes/por-asignar', async ({ me }) => aportes.porAsignar(me));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/no-es-el-mismo$/, async ({ me, p, body }) => aportes.noEsElMismo(me, p[1], body?.otroId));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/quitar$/, async ({ me, p, body }) => aportes.quitarDePorAsignar(me, p[1], body?.motivo));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/devolver$/, async ({ me, p }) => aportes.devolverAPorAsignar(me, p[1]));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/cuenta\/([\w-]+)\/ficha$/, async ({ me, p }) => aportes.crearFichaDeCuenta(me, p[1]));
   ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/vincular$/, async ({ me, p, body }) => {
     if (!['administrador', 'gerencia'].includes(me.role) || me.status !== 'activo') throw new AuthError(403, 'Solo la administración o la gerencia unen médicos.');
     const reg = await data.get('medicos', p[1]);

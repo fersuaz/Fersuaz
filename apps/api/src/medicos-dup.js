@@ -60,6 +60,8 @@ export function parecidosA(med, medicos, limite = 5) {
   const out = [];
   for (const m of medicos) {
     if (m.id === med.id || m.estado === 'inactivo' || m.fusionadoCon) continue;
+    // La gestión ya dijo que no son la misma persona (en cualquiera de los dos sentidos).
+    if ((med.noEsMismo ?? []).includes(m.id) || (m.noEsMismo ?? []).includes(med.id)) continue;
     const x = claveMedico(m.nombre).split(' ').filter(Boolean);
     if (!x.length) continue;
     const comunes = x.filter((t) => w.has(t)).length;
