@@ -988,7 +988,7 @@ async function avisoComisionCuenta(enviados) {
   if (cuenta) {
     const { d, espera } = dialogoPR('¡Listo! Tus vouchers van en camino 🧾', h('div', { class: 'vc-aviso' },
       h('p', { class: 'vc-aviso-ok' }, n, '.'),
-      h('p', {}, 'Cuando se apruebe cada voucher, tu comisión se depositará en esta cuenta:'),
+      h('p', {}, 'Cuando tu mes esté aprobado y completo, lo que te corresponde se deposita en esta cuenta:'),
       h('div', { class: 'vc-cuenta' },
         h('span', { class: 'vc-cuenta-banco' }, cuenta.bancoNombre),
         h('strong', { class: 'vc-cuenta-num' }, ultimos(cuenta.numero)),
@@ -1012,7 +1012,7 @@ V.voucher = async () => {
   const segCarga = yo.role === 'dependiente' ? segmentos('Qué vas a cargar', [['vouchers', 'Vouchers'], ['reporte', 'Cargar reporte']], param('modo') === 'reporte' ? 'reporte' : 'vouchers', (id) => irA('voucher', id === 'reporte' ? { modo: 'reporte' } : {})) : null;
   if (segCarga && param('modo') === 'reporte') return reporteFarmacia(segCarga);
   const carga = yo.role === 'representante';
-  const [meds, deps, pct0, cat] = await Promise.all([medicamentos(), carga ? api('GET', '/api/vouchers/dependientes').then((x) => x.items) : null, carga ? null : api('GET', '/api/vouchers/porcentaje').then((x) => x.item.porcentaje), api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] }))]);
+  const [meds, deps, pct0, cat] = await Promise.all([medicamentos(), carga ? api('GET', '/api/vouchers/dependientes').then((x) => x.items) : null, null, api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] }))]);
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };
   if (!meds.length) return vista('Cargar vouchers', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay medicamentos en el catálogo'), 'La gerencia debe agregarlos antes de cargar vouchers.'));
   if (carga && !deps.length) return vista('Cargar vouchers', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay dependientes en farmacias de tu zona'), 'Aparecen aquí cuando una dependiente se registra con una farmacia de tus provincias.'));
@@ -1029,7 +1029,7 @@ V.voucher = async () => {
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
     // Las promotoras registran medicamento, médico, centro y especialidad, sin precio ni margen.
-    nombre: 'voucher', fechaComun: true, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: () => pct, medsOpcional: true,
+    nombre: 'voucher', fechaComun: true, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: carga ? () => pct : undefined, medsOpcional: true,
     // A la dependiente no se le piden datos del médico ni del paciente: solo el medicamento y el monto.
     extras: yo.role === 'dependiente' ? null : () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
@@ -1411,7 +1411,7 @@ V.misVouchers = async () => {
   if (aCorregir) return corregirVoucher(aCorregir);
   const pintar = async () => router();
   const vendedor = yo.role === 'representante';
-  const ESTADOS_V = { pendiente: 'Pendiente', aprobado: 'Aprobado', rechazado: 'Rechazado', anulado: 'Anulado' };
+  const ESTADOS_V = { pendiente: 'En revisión', aprobado: 'Aprobado', rechazado: 'Declinado', anulado: 'Anulado' };
   const unicos = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const filas = items.slice().reverse();
   const campos = [
@@ -1434,14 +1434,21 @@ V.misVouchers = async () => {
     ...(vendedor ? [{ t: 'Dependiente', v: (v) => [v.dependiente, v.farmacia ? h('small', { style: 'display:block;color:var(--texto-2)' }, v.farmacia) : null] }] : [{ t: 'Cargado por', v: (v) => v.cargadoPor ?? 'Tú' }]),
     { t: 'Medicamentos', v: (v) => (v.items.length ? medsTexto(v.items) : yo.role === 'dependiente' && sinMeds(v) ? h('button', { class: 'btn btn-peq', type: 'button', onclick: () => agregarMedsVoucher(v) }, 'Agregar medicamentos') : h('span', { class: 'hint' }, 'Sin medicamentos: la revisión los agrega')) },
     ...(yo.role === 'dependiente' ? [] : [{ t: 'Médico', v: (v) => v.medico ?? h('span', { style: 'color:var(--texto-2)' }, 'Sin médico') }]),
-    { t: 'Total', num: true, v: (v) => RD(v.total) }, { t: 'Estado', v: (v) => [chip(v.estado), v.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, v.motivo) : null, v.estado === 'rechazado' && v.corregible ? h('small', { style: 'display:block;color:#C0462C;font-weight:600' }, `Corrígelo antes del ${fecha(finDeMes())}`) : null, v.nota ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Nota: ${v.nota}`) : null] },
+    { t: 'Total', num: true, v: (v) => RD(v.total) }, { t: 'Estado', v: (v) => [yo.role === 'dependiente' ? h('span', { class: `chip ${v.estado}` }, ESTADOS_V[v.estado] ?? v.estado) : chip(v.estado), v.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, v.motivo) : null, v.estado === 'rechazado' && v.corregible ? h('small', { style: 'display:block;color:#C0462C;font-weight:600' }, `Corrígelo antes del ${fecha(finDeMes())}`) : null, v.nota ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Nota: ${v.nota}`) : null] },
     { t: '', v: (v) => v.estado === 'rechazado' && v.corregible ? h('button', { class: 'btn btn-peq', onclick: () => irA('misVouchers', { corregir: v.id }) }, 'Corregir') : v.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await confirmar('Anular voucher', `¿Anular el voucher del ${fecha(v.fecha)} por ${RD(v.total)}? No contará para la comisión.`, { okTexto: 'Anular voucher' })) { await api('POST', `/api/vouchers/${v.id}/anular`).catch((e) => alert(e.message)); pintar(); } } }, 'Anular') : '' },
   ];
   const resumen = (vs) => { const vivos = vs.filter((v) => v.estado !== 'anulado' && v.estado !== 'rechazado'); return `Total ${RD(vivos.reduce((n, v) => n + v.total, 0))} (sin anulados ni rechazados)`; };
   const porCorregir = items.filter((v) => v.estado === 'rechazado' && v.corregible);
   const avisoCorregir = porCorregir.length ? h('div', { class: 'aviso alerta' }, h('strong', {}, `Tienes ${fmtN.format(porCorregir.length)} voucher(s) para corregir. `), `Revisa el motivo, pulsa "Corregir" y envíalos otra vez antes del ${fecha(finDeMes())}. Si no se corrigen, se eliminan al cerrar el mes.`) : null;
   const avisoFaltan = soloFaltan ? h('p', {}, h('a', { class: 'btn-enlace', href: '#misVouchers' }, 'Ver todos mis vouchers')) : null;
-  return vista(soloFaltan ? 'Vouchers sin medicamentos' : vendedor ? 'Vouchers cargados' : 'Mis vouchers', soloFaltan ? 'Agrega el medicamento y el monto de cada uno: así se revisan más rápido.' : 'Puedes anular un voucher mientras siga pendiente de revisión.', avisoFaltan, avisoCorregir,
+  // Dependiente: en qué paso va el mes y la suma de sus vouchers aprobados (sin comisión).
+  let cabDep = null;
+  if (yo.role === 'dependiente' && !soloFaltan) {
+    const prog = await api('GET', '/api/mi-progreso').catch(() => null); const m = prog?.meses?.[0];
+    if (m) cabDep = [barraEstados(nombreMesLargo(m.mes), PASOS_DEP, m.estado, notaMesDep(m)),
+      h('section', { class: 'tarjeta mm-total' }, h('p', {}, `Vouchers aprobados de ${nombreMesLargo(m.mes)}`), h('strong', {}, RD(m.totalAprobado)), h('p', {}, `${fmtN.format(m.aprobados)} aprobado(s) · ${fmtN.format(m.enRevision)} en revisión · ${fmtN.format(m.declinados)} declinado(s)`))];
+  }
+  return vista(soloFaltan ? 'Vouchers sin medicamentos' : vendedor ? 'Vouchers cargados' : 'Mis vouchers', soloFaltan ? 'Agrega el medicamento y el monto de cada uno: así se revisan más rápido.' : 'Puedes anular un voucher mientras siga en revisión.', ...(cabDep ?? []), avisoFaltan, avisoCorregir,
     listaFiltrada('misVouchers', filas, campos, (vs, activos) => (vistos = vs, tabla(cols, vs, activos ? ['Ningún voucher con estos filtros', 'Cambia o limpia los filtros.'] : ['Aún no has cargado vouchers', 'Cuando cargues uno, aparecerá aquí con su estado.'], { porPagina: 15 })), resumen));
 };
 function resumenComision(r) {
@@ -2452,6 +2459,71 @@ const miAporteDe = (tipo) => async () => {
   return detalleAporte(p.id, { soloLectura: true });
 };
 V.miAnual = miAporteDe('anual'); V.miMensual = miAporteDe('mensual'); V.miRango = miAporteDe('rango');
+// El médico ve su avance sin montos en "Mi apoyo" (prototipo aprobado el 9 dic. 2026).
+for (const k of ['miAnual', 'miMensual', 'miRango', 'miAporte']) { const orig = V[k]; V[k] = () => (yo.role === 'medico' ? V.miApoyo() : orig()); }
+
+// ---------------------------------------------------------------- avance sin montos: dependiente y médico
+const ESTADO_MES_TXT = { pendiente: 'Pendiente', en_revision: 'En revisión', aprobado: 'Aprobado', completado: 'Completado' };
+const PASOS_DEP = ['pendiente', 'en_revision', 'aprobado', 'completado'];
+const chipMes = (e) => h('span', { class: `chip cm-chip-${e}` }, ESTADO_MES_TXT[e] ?? e);
+/** Barra de pasos del mes. pasos: claves en orden; actual: la del mes. */
+function barraEstados(titulo, pasos, actual, nota) {
+  const i = Math.max(0, pasos.indexOf(actual));
+  return h('section', { class: 'tarjeta be' },
+    h('div', { class: 'be-cab' }, h('h2', {}, titulo), h('span', { class: 'hint' }, `Paso ${i + 1} de ${pasos.length}`)),
+    h('ol', { class: 'be-pasos', style: `--n:${pasos.length};--p:${pasos.length > 1 ? i / (pasos.length - 1) : 0}` },
+      ...pasos.map((k, j) => h('li', { class: j < i ? 'hecho' : j === i ? 'actual' : '', 'aria-current': j === i ? 'step' : null }, h('span', { class: 'be-punto', 'aria-hidden': 'true' }), h('span', { class: 'be-txt' }, ESTADO_MES_TXT[k])))),
+    nota ? h('p', { class: 'hint', style: 'margin:0' }, nota) : null);
+}
+function notaMesDep(m) {
+  if (m.estado === 'pendiente') return 'Todavía no has cargado vouchers este mes.';
+  if (m.estado === 'en_revision') return `Ya revisamos ${fmtN.format(m.cargados - m.enRevision)} de tus ${fmtN.format(m.cargados)} vouchers. Te avisamos cuando estén todos.`;
+  if (m.estado === 'aprobado') return 'Todos tus vouchers del mes están revisados. Te avisaremos cuando el mes esté completo.';
+  return 'Mes aprobado y completo. Gracias por acompañarnos un mes más.';
+}
+V.misMeses = async () => {
+  if (yo.role !== 'dependiente') { location.hash = '#inicio'; return []; }
+  const r = await api('GET', '/api/mi-progreso');
+  const [act, ...antes] = r.meses;
+  const fila = (m) => h('article', { class: 'tarjeta mm-mes' },
+    h('div', { class: 'mm-cab' }, h('h3', {}, nombreMesLargo(m.mes)), chipMes(m.estado)),
+    h('div', { class: 'mm-mini', 'aria-hidden': 'true' }, ...PASOS_DEP.map((k, j) => h('span', { class: j <= PASOS_DEP.indexOf(m.estado) ? 'hecho' : '' }))),
+    h('p', { class: 'hint', style: 'margin:0' }, m.cargados ? `${fmtN.format(m.cargados)} voucher(s) · ${RD(m.totalAprobado)} aprobados${m.declinados ? ` · ${fmtN.format(m.declinados)} declinado(s)` : ''}` : 'No cargaste vouchers este mes.'));
+  const top = antes.find((m) => m.medicamentos.length) ?? act;
+  return vista('Mis meses', 'Cada mes pasa por estos pasos. Cuando se completa, te avisamos.',
+    barraEstados(nombreMesLargo(act.mes), PASOS_DEP, act.estado, notaMesDep(act)),
+    h('section', { class: 'tarjeta mm-total' }, h('p', {}, `Vouchers aprobados de ${nombreMesLargo(act.mes)}`), h('strong', {}, RD(act.totalAprobado)),
+      h('p', {}, `${fmtN.format(act.aprobados)} aprobado(s) · ${fmtN.format(act.enRevision)} en revisión · ${fmtN.format(act.declinados)} declinado(s)`)),
+    antes.length ? h('div', { class: 'mm-lista' }, ...antes.map(fila)) : null,
+    top?.medicamentos.length ? h('section', { class: 'tarjeta' }, h('h2', {}, 'Lo que más se vendió contigo'),
+      tabla([{ t: 'Medicamento', v: (x) => x.nombre }, { t: 'Unidades', num: true, v: (x) => fmtN.format(x.unidades) }], top.medicamentos, ['', '']),
+      h('p', { class: 'hint' }, `${nombreMesLargo(top.mes)}, vouchers aprobados.`)) : null,
+    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#voucher' }, 'Cargar un voucher'), h('a', { class: 'btn-sec', href: '#misVouchers' }, 'Ver mis vouchers')));
+};
+const MES_MED = { completado: ['Completado', 'mm-c-ok'], no_cumplido: ['No cumplido', 'mm-c-no'], aprobado: ['Aprobado', 'mm-c-apr'], en_curso: ['En curso', 'mm-c-curso'], sin_cerrar: ['En revisión', 'mm-c-apr'], fuera: ['', 'mm-c-fuera'], futuro: ['', 'mm-c-fuera'] };
+V.miApoyo = async () => {
+  if (yo.role !== 'medico') { location.hash = '#inicio'; return []; }
+  const r = await api('GET', '/api/mi-progreso');
+  if (!r.ficha) return vista('Mi apoyo', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  const a = r.mesActual;
+  const nota = a.estado === 'pendiente' ? 'Todavía no hay recetas tuyas este mes.' : a.estado === 'en_revision' ? `Tienes ${fmtN.format(a.enRevision)} receta(s) en revisión. Te avisamos cuando estén aprobadas.` : a.estado === 'aprobado' ? 'Tus recetas del mes están revisadas. Te avisaremos cuando el mes esté completo.' : 'Mes aprobado y completo. Gracias por acompañarnos un mes más.';
+  const ultimo = [...r.meses].reverse().find((m) => m.estado === 'completado');
+  const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const modalidad = r.aportes.length ? r.aportes.map((x) => APORTE_NOMBRE[x.tipo]).join(', ') : null;
+  return vista('Mi apoyo con FERSUAZ', 'Tus meses cumplidos y los medicamentos con los que nos acompañas.',
+    ultimo ? h('div', { class: 'tarjeta ma-aviso' }, h('span', { class: 'ma-ok', 'aria-hidden': 'true' }), h('div', {}, h('strong', {}, `${nombreMesLargo(ultimo.mes)}: completado`), h('p', {}, 'Mes aprobado y completo. Gracias por acompañarnos un mes más.'))) : null,
+    barraEstados(nombreMesLargo(a.mes), PASOS_DEP, a.estado, nota),
+    h('section', { class: 'tarjeta' },
+      h('div', { class: 'be-cab' }, h('h2', {}, `Meses completados ${r.meses[0].mes.slice(0, 4)}`), h('strong', { class: 'ma-cuenta' }, `${fmtN.format(r.completados)} de ${fmtN.format(r.evaluados)}`)),
+      h('ol', { class: 'ma-meses', 'aria-label': 'Meses del año' }, ...r.meses.map((m, i) => h('li', { class: MES_MED[m.estado][1], title: MES_MED[m.estado][0] || null },
+        h('span', { class: 'ma-celda', 'aria-label': `${nombreMesLargo(m.mes)}: ${MES_MED[m.estado][0] || 'sin evaluar'}` }), h('span', { class: 'ma-mes' }, MES_C[i])))),
+      h('ul', { class: 'leyenda ma-leyenda' }, h('li', {}, h('span', { class: 'sw mm-c-ok' }), 'Completado'), h('li', {}, h('span', { class: 'sw mm-c-apr' }), 'Aprobado o en revisión'), h('li', {}, h('span', { class: 'sw mm-c-no' }), 'No cumplido'), h('li', {}, h('span', { class: 'sw mm-c-curso' }), 'En curso')),
+      modalidad ? h('p', { class: 'hint' }, `Tu aporte: ${modalidad.toLowerCase()}.`) : null),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Medicamentos que nos apoyas'),
+      r.medicamentos.length ? [tabla([{ t: 'Medicamento', v: (x) => x.nombre }, { t: 'Recetas aprobadas', num: true, v: (x) => fmtN.format(x.recetas) }], r.medicamentos, ['', '']), h('p', { class: 'hint' }, `${nombreMesLargo(r.medicamentosMes)}.`)]
+        : h('p', { class: 'hint' }, 'Cuando tengas recetas aprobadas, aquí verás los medicamentos con los que nos apoyas.')),
+    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Ver mis recetas')));
+};
 
 // KPI por lugar, médico y quién cargó: qué medicamentos, cuántos y de dónde salen (solo aprobados).
 V.kpis = async () => {
@@ -2703,6 +2775,7 @@ V.metas = async () => {
 };
 
 V.comision = async () => {
+  if (yo.role === 'dependiente') { location.hash = '#misMeses'; return []; }
   const [r, { items: cierres }] = await Promise.all([api('GET', '/api/comisiones/resumen'), api('GET', `/api/comisiones/cierres?dependienteId=${yo.id}`).catch(() => ({ items: [] }))]);
   // Sus períodos cerrados: cuánto le toca y si ya se pagó (a ella o a la cuenta de su farmacia).
   const hist = [...cierres].filter((c) => Number(c.comision) > 0).sort((a, b) => String(b.hasta).localeCompare(String(a.hasta)));
@@ -2986,7 +3059,7 @@ async function recetaMedico() {
   });
   return vista('Cargar recetas', 'Sube todas las fotos de tus prescripciones de una vez. FERSUAZ verifica los medicamentos de cada una.', cm.el);
 }
-const ESTADO_RECETA = { pendiente: 'Pendiente', aprobada: 'Aprobada', rechazada: 'Rechazada' };
+const ESTADO_RECETA = { pendiente: 'En revisión', aprobada: 'Aprobada', rechazada: 'Declinada' };
 
 /** Inventario de mi zona: stock que bajan los vouchers, lo recetado en la zona y lo que falta por vender, por farmacia.
  *  El vendedor lo revisa antes de llegar a cada cliente. Lo cuentan la promotora, el visitador, el vendedor y el PVC. */
@@ -3516,7 +3589,13 @@ V.misRecetas = async () => {
   const modo = propio && param('ver') === 'calendario' ? 'calendario' : 'lista';
   const seg = propio ? segmentos('Cómo ver mis recetas', [['lista', 'Lista'], ['calendario', 'Calendario']], modo, (id) => irA('misRecetas', { mes, ...(id === 'calendario' ? { ver: 'calendario' } : {}) })) : null;
   const cuerpo = modo === 'calendario' ? await calendarioRecetasVista(mes, filas, cols) : lista();
-  return vista(propio ? 'Mis recetas' : 'Recetas', propio ? 'Cada receta pasa por revisión. Solo las aprobadas cuentan en metas y reportes.' : null, filtroMes(mes, 'misRecetas', modo === 'calendario' ? () => 'ver=calendario' : undefined), seg ? h('div', { class: 'rc-seg' }, seg) : null, ...[cuerpo].flat());
+  // Barra del mes para quien carga sus recetas (promotora y demás representantes): sin "Completado".
+  const vivas = items.filter((r) => r.estado !== 'anulada');
+  const estRep = !vivas.length ? 'pendiente' : vivas.some((r) => r.estado === 'pendiente') ? 'en_revision' : 'aprobado';
+  const nRev = vivas.filter((r) => r.estado === 'pendiente').length; const nApr = vivas.filter((r) => r.estado === 'aprobada').length; const nDec = vivas.filter((r) => r.estado === 'rechazada').length;
+  const barraRep = yo.role === 'representante' && !soloFaltan ? barraEstados(nombreMesLargo(mes), ['pendiente', 'en_revision', 'aprobado'], estRep,
+    vivas.length ? `Cargaste ${fmtN.format(vivas.length)} receta(s): ${fmtN.format(nApr)} aprobada(s), ${fmtN.format(nRev)} en revisión y ${fmtN.format(nDec)} declinada(s).` : 'Todavía no has cargado recetas este mes.') : null;
+  return vista(propio ? 'Mis recetas' : 'Recetas', propio ? 'Cada receta pasa por revisión. Solo las aprobadas cuentan en metas y reportes.' : null, filtroMes(mes, 'misRecetas', modo === 'calendario' ? () => 'ver=calendario' : undefined), barraRep, seg ? h('div', { class: 'rc-seg' }, seg) : null, ...[cuerpo].flat());
 };
 
 /** Recetas por revisar: las de promotoras y médicos. Aprobar o rechazar, una por una, desde la foto o todas. */
@@ -7068,7 +7147,9 @@ async function inicioRepresentante(r) {
 }
 
 async function inicioDependiente(r) {
-  const c = r.comision; const f = r.farmacia;
+  const f = r.farmacia;
+  // Sin comisión (prototipo aprobado): el mes, sus vouchers aprobados y en qué paso va.
+  const prog = await api('GET', '/api/mi-progreso').catch(() => null); const mesAct = prog?.meses?.[0] ?? null;
   const cuenta = await api('GET', '/api/banco/mia').then((x) => x.cuenta).catch(() => null);
   let ficha;
   if (f) {
@@ -7081,21 +7162,21 @@ async function inicioDependiente(r) {
     ficha.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(ficha, b, () => api('POST', `/api/usuarios/${yo.id}/farmacia`, { farmaciaId: ficha.farmaciaId.value }))) router(); });
   }
   const est = r.vouchers.porEstado;
-  const porEstado = [['aprobado', 'Aprobados'], ['pendiente', 'Pendientes'], ['rechazado', 'Rechazados'], ['anulado', 'Anulados']].map(([k, l]) => ({ nombre: l, valor: est[k] ?? 0 })).filter((x) => x.valor);
-  const porMed = c.configurado ? Object.entries(c.porMedicamento ?? {}).map(([nombre, valor]) => ({ nombre, valor })).sort((a, b) => b.valor - a.valor) : [];
+  const porEstado = [['aprobado', 'Aprobados'], ['pendiente', 'En revisión'], ['rechazado', 'Declinados'], ['anulado', 'Anulados']].map(([k, l]) => ({ nombre: l, valor: est[k] ?? 0 })).filter((x) => x.valor);
+  const porMed = (mesAct?.medicamentos ?? []).map((x) => ({ nombre: x.nombre, valor: x.unidades }));
   const meses = r.vouchers.ventasPorMes.map((x) => ({ nombre: nombreMes(x.nombre), valor: x.valor }));
-  const VISTAS_DEP = [['resumen', 'Mi comisión'], ['vouchers', 'Mis vouchers'], ['farmacia', 'Mi farmacia']];
+  const VISTAS_DEP = [['resumen', 'Mi mes'], ['vouchers', 'Mis vouchers'], ['farmacia', 'Mi farmacia']];
   const vistaAct = VISTAS_DEP.some(([id]) => id === param('vista')) ? param('vista') : 'resumen';
   const tarjetas = (xs) => h('ul', { class: 'bi-cartas' }, xs.filter(Boolean));
-  const accion = h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y suma a tu comisión.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher'));
-  const cuentaCarta = tg('Cuenta para tu comisión', cuenta ? 'Aquí se te paga' : 'Falta registrarla', cuenta ? h('div', {}, tarjetaCuenta(cuenta), h('div', { class: 'acciones' }, h('a', { class: 'btn-sec', href: '#banco' }, 'Cambiar')))
-    : h('div', {}, h('p', { class: 'tg-vacio' }, 'Agrega tu cuenta de BHD, Banco Popular o Banreservas para cobrar tu comisión.'), h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#banco' }, 'Agregar mi cuenta'))), null, { ancho: 2 });
-  const aprob = c.configurado ? c.vouchers.aprobados : est.aprobado ?? 0; const pend = c.configurado ? c.vouchers.pendientes : est.pendiente ?? 0;
+  const accion = h('section', { class: 'tg tg-2 tg-accion' }, h('h2', {}, '¿Vendiste hoy?'), h('p', {}, 'Carga la foto del voucher; la gerencia lo revisa y cuenta para tu mes.'), h('a', { class: 'btn', href: '#voucher' }, 'Cargar voucher'));
+  const cuentaCarta = tg('Tu cuenta de banco', cuenta ? 'Aquí se te paga' : 'Falta registrarla', cuenta ? h('div', {}, tarjetaCuenta(cuenta), h('div', { class: 'acciones' }, h('a', { class: 'btn-sec', href: '#banco' }, 'Cambiar')))
+    : h('div', {}, h('p', { class: 'tg-vacio' }, 'Agrega tu cuenta de BHD, Banco Popular o Banreservas para recibir tus pagos.'), h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#banco' }, 'Agregar mi cuenta'))), null, { ancho: 2 });
+  const aprob = mesAct?.aprobados ?? est.aprobado ?? 0; const pend = mesAct?.enRevision ?? est.pendiente ?? 0;
   const vistas = {
     resumen: () => [
       tarjetas([
-        cartaBI({ ico: 'venta', titulo: 'Tu comisión', valor: c.configurado ? RD(c.comision) : 'Sin configurar', nota: c.configurado ? `${fmtN.format(c.porcentaje)} % de lo aprobado` : c.mensaje, enlace: '#comision', destacada: true }),
-        cartaBI({ ico: 'caja', titulo: 'Ventas aprobadas', valor: c.configurado ? RD(c.ventasAprobadas) : 'Sin configurar', nota: c.configurado ? `${fecha(c.periodo.desde)} al ${fecha(c.periodo.hasta)}` : null }),
+        cartaBI({ ico: 'venta', titulo: `Vouchers aprobados${mesAct ? ` de ${nombreMesLargo(mesAct.mes)}` : ''}`, valor: RD(mesAct?.totalAprobado ?? 0), nota: mesAct ? `Estado del mes: ${ESTADO_MES_TXT[mesAct.estado]}` : null, enlace: '#misMeses', destacada: true }),
+        cartaBI({ ico: 'caja', titulo: 'Paso del mes', valor: mesAct ? ESTADO_MES_TXT[mesAct.estado] : 'Pendiente', nota: mesAct ? notaMesDep(mesAct) : null, enlace: '#misMeses' }),
         cartaBI({ ico: 'receta', titulo: 'Vouchers aprobados', valor: fmtN.format(aprob), enlace: '#misVouchers' }),
         cartaBI({ ico: 'medico', titulo: 'Por revisar', valor: fmtN.format(pend), nota: pend ? 'La gerencia los revisa' : 'Nada pendiente', enlace: '#misVouchers' }),
       ]),
@@ -7113,7 +7194,7 @@ async function inicioDependiente(r) {
       ]),
       h('div', { class: 'tablero' },
         tg('Tus vouchers por estado', `${fmtN.format(r.vouchers.total)} en total`, dona(porEstado, { centro: 'vouchers' }), porEstado.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 2 }),
-        tg('Ventas por medicamento', 'Período actual', barras(porMed, { fmt: RD, vacio: c.configurado ? 'Aún no hay vouchers aprobados en este período.' : 'Se muestra cuando la gerencia configure la comisión.' }), porMed.map((x) => [x.nombre, RD(x.valor)]), { ancho: 2 }),
+        tg('Unidades por medicamento', 'Vouchers aprobados del mes', barras(porMed, { fmt: (n) => fmtN.format(n), vacio: 'Aún no hay vouchers aprobados este mes.' }), porMed.map((x) => [x.nombre, fmtN.format(x.valor)]), { ancho: 2 }),
         accion),
     ],
     farmacia: () => [
@@ -7382,29 +7463,23 @@ async function inicioMedico(r) {
   let cuenta = null; try { const m = (await api('GET', '/api/medico/perfil')).item; cuenta = m ? (await cuentaMedico(m.id))?.cuenta ?? null : null; } catch { /* sin ficha */ }
   if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad ?? null,
     h('div', { class: 'tarjeta vacio' }, h('strong', {}, yo.aporteElegido ? `Elegiste el ${APORTE_TIPO_TXT[yo.aporteElegido]}` : 'Todavía no participas en un aporte'),
-      yo.aporteElegido ? 'La gerencia lo está activando. Mientras tanto, carga tus recetas: cuentan para tu aporte.' : 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus metas, tus meses y tus pagos.'),
+      yo.aporteElegido ? 'La gerencia lo está activando. Mientras tanto, carga tus recetas: cuentan para tu aporte.' : 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus meses cumplidos y los medicamentos con los que nos apoyas.'),
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#miPerfilMedico' }, 'Ver mi perfil')));
-  const tot = items.reduce((a, p) => ({ generado: a.generado + (p.totales?.generado ?? 0), pagado: a.pagado + (p.totales?.pagado ?? 0), porPagar: a.porPagar + (p.totales?.porPagar ?? 0) }), { generado: 0, pagado: 0, porPagar: 0 });
-  const orden = ['anual', 'mensual', 'rango'];
-  const tarjetas = [...items].sort((a, b) => orden.indexOf(a.tipo) - orden.indexOf(b.tipo) || (a.estado === 'cerrado') - (b.estado === 'cerrado')).map((p) => h('article', { class: 'tarjeta ap-mio' },
-    h('h2', {}, APORTE_NOMBRE[p.tipo], ' ', chipAporte(p.estado)),
-    p.tipo === 'anual' ? cicloVisual(p.cicloActual) : p.tipo === 'mensual' ? h('p', {}, `${RD(p.montoMensual)} al mes si cumples la meta del mes.`) : h('p', {}, 'El monto del mes depende de cuántas recetas válidas tengas, según la tabla de rangos.'),
-    h('dl', { class: 'ap-liq' }, h('div', {}, h('dt', {}, 'Generado'), h('dd', {}, RD(p.totales.generado))), h('div', {}, h('dt', {}, 'Pagado'), h('dd', {}, RD(p.totales.pagado))), p.totales.porPagar ? h('div', {}, h('dt', {}, 'Por pagar'), h('dd', {}, RD(p.totales.porPagar))) : null),
-    h('a', { class: 'btn-sec btn-peq', href: p.estado === 'cerrado' ? `#miAporte?id=${p.id}` : `#${MENU_APORTE[p.tipo]}` }, 'Ver mi aporte')));
-  return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu aporte con FERSUAZ: metas, meses evaluados y pagos.`,
-    cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para que finanzas pueda transferirte tus aportes. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
-    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Mis recetas')),
+  // Sin montos (prototipo aprobado): meses cumplidos, recetas del mes y medicamentos que apoya.
+  const prog = await api('GET', '/api/mi-progreso').catch(() => null);
+  const a = prog?.mesActual;
+  return vista(`Hola, ${nombre}`, `${r.ficha?.especialidad ? `${r.ficha.especialidad}. ` : ''}Tu apoyo con FERSUAZ: meses cumplidos y medicamentos.`,
+    cuenta ? null : h('div', { class: 'aviso' }, 'Registra tu cuenta de banco para recibir tus pagos. ', h('a', { href: '#miBancoMedico' }, 'Agregar mi cuenta')),
+    h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#miApoyo' }, 'Ver mi apoyo')),
+    a ? barraEstados(nombreMesLargo(a.mes), PASOS_DEP, a.estado, a.estado === 'en_revision' ? `Tienes ${fmtN.format(a.enRevision)} receta(s) en revisión.` : a.estado === 'pendiente' ? 'Todavía no hay recetas tuyas este mes.' : a.estado === 'aprobado' ? 'Tus recetas del mes están revisadas.' : 'Mes aprobado y completo.') : null,
     h('ul', { class: 'bi-cartas' },
-      cartaBI({ ico: 'venta', titulo: 'Por pagar', valor: RD(tot.porPagar), nota: !tot.porPagar ? 'Nada pendiente' : items.every((p) => p.tipo === 'anual') ? 'Al cumplir los meses mínimos de cada medicamento' : items.some((p) => p.tipo === 'anual') ? 'Mensual y rango: 4.ª semana del mes siguiente' : 'Se paga la 4.ª semana del mes siguiente', destacada: true }),
-      cartaBI({ ico: 'caja', titulo: 'Generado', valor: RD(tot.generado) }),
-      cartaBI({ ico: 'receta', titulo: 'Pagado', valor: RD(tot.pagado) }),
-      cartaBI({ ico: 'medico', titulo: 'Aportes activos', valor: fmtN.format(items.filter((p) => p.estado !== 'cerrado').length), nota: items.map((p) => APORTE_NOMBRE[p.tipo]).join(', ') })),
-    tot.generado ? h('div', { class: 'tablero' }, tg('Tu aporte en una mirada', 'De lo generado, cuánto ya se pagó', dona([{ nombre: 'Pagado', valor: tot.pagado }, { nombre: 'Por pagar', valor: tot.porPagar }, { nombre: 'Pendiente', valor: Math.max(0, tot.generado - tot.pagado - tot.porPagar) }], { fmt: RD, centro: 'generado' }), null, { ancho: 3 })) : null,
-    mapaDePagos(items),
+      cartaBI({ ico: 'receta', titulo: 'Meses completados', valor: prog ? `${fmtN.format(prog.completados)} de ${fmtN.format(prog.evaluados)}` : '—', nota: 'Este año', enlace: '#miApoyo', destacada: true }),
+      cartaBI({ ico: 'caja', titulo: 'Recetas este mes', valor: fmtN.format(a?.recetas ?? 0), nota: a ? `${fmtN.format(a.aprobadas)} aprobada(s) · ${fmtN.format(a.enRevision)} en revisión` : null, enlace: '#misRecetas' }),
+      cartaBI({ ico: 'venta', titulo: 'Medicamentos que nos apoyas', valor: fmtN.format(prog?.medicamentos?.length ?? 0), nota: prog?.medicamentosMes ? nombreMesLargo(prog.medicamentosMes) : null, enlace: '#miApoyo' }),
+      cartaBI({ ico: 'medico', titulo: 'Tu aporte', valor: fmtN.format(items.filter((p) => p.estado !== 'cerrado').length), nota: items.filter((p) => p.estado !== 'cerrado').map((p) => APORTE_NOMBRE[p.tipo]).join(', ') })),
     instalada() ? null : h('section', { class: 'tarjeta mp-instalar' }, h('span', { class: 'lateral-instalar-f', 'aria-hidden': 'true' }, 'F'),
-      h('div', {}, h('h2', {}, 'Lleva FERSUAZ en tu celular o tu PC'), h('p', {}, 'Instala la app: abres tus recetas, tus indicadores y tus pagos con un toque, y te llegan los avisos al momento.')),
-      h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app')),
-    h('div', { class: 'ap-mios' }, ...tarjetas));
+      h('div', {}, h('h2', {}, 'Lleva FERSUAZ en tu celular o tu PC'), h('p', {}, 'Instala la app: abres tus recetas y tus meses con un toque, y te llegan los avisos al momento.')),
+      h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app')));
 }
 /** Mapa de pagos del médico: una línea de tiempo con lo pagado, lo por pagar y lo que viene, de todas sus modalidades. */
 const MAPA_ESTADO = {
@@ -7709,6 +7784,8 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  misMeses: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><path d="m9 14.5 2 2 4-4"/>',
+  miApoyo: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/><path d="m9.5 11.5 1.8 1.8 3.3-3.6"/>',
   planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
   miRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
@@ -8469,11 +8546,11 @@ function menuPara(u) {
   if (u.role === 'medico') {
     const tipos = ['anual', 'mensual', 'rango'].filter((t) => (u.aportes ?? []).some((x) => x.tipo === t));
     // Cargar recetas: para todo médico, sea cual sea su aporte (cuentan para sus KPI y su aporte del mes).
-    return [[null, [['inicio', 'Inicio'], ...tipos.map((t) => [MENU_APORTE[t], MENU_APORTE_TXT[t]]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
+    return [[null, [['inicio', 'Inicio'], ['miApoyo', 'Mi apoyo'], ...tipos.map((t) => [MENU_APORTE[t], null]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
-  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['comision', 'Mi comisión'], ['banco', 'Mi cuenta de banco']]]];
+  if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['misMeses', 'Mis meses'], ['banco', 'Mi cuenta de banco']]]];
   if (u.role === 'representante') {
     const s = [];
     if (u.position === 'Promotora') {

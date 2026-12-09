@@ -30,13 +30,16 @@ test('sugerencias mensual y rango, y textos de aviso', () => {
   assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 0 }] }, pagable: 0 } })[0], /no hubo recetas aprobadas/);
   assert.match(sugerencias({ tipo: 'mensual', periodo: { mes: '2026-03', resultado: { meds: [{ elegible: true, pct: 100 }] }, pagable: 0 } })[0], /quedó en espera/);
   const tabla = [{ min: 100, max: 200, monto: 5000 }, { min: 201, max: null, monto: 7500 }];
-  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 80, rango: null, siguiente: { ...tabla[0], faltan: 20 } } }, config: { tabla } })[0], /Con 20 más llegas al primer rango \(de 100 a 200 recetas\): RD\$ 5,000.00/);
-  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 150, rango: tabla[0], siguiente: { ...tabla[1], faltan: 51 } } }, config: { tabla } })[0], /Con 51 receta\(s\) más pasas al rango 201 o más: RD\$ 7,500.00/);
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 80, rango: null, siguiente: { ...tabla[0], faltan: 20 } } }, config: { tabla } })[0], /Con 20 más llegas al primer rango \(de 100 a 200 recetas\)\.$/);
+  assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 150, rango: tabla[0], siguiente: { ...tabla[1], faltan: 51 } } }, config: { tabla } })[0], /Con 51 receta\(s\) más pasas al rango 201 o más\.$/);
   assert.match(sugerencias({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 250, rango: tabla[1], siguiente: null } }, config: { tabla } })[0], /rango más alto/);
   const a = avisoMes({ tipo: 'rango', periodo: { mes: '2026-03', resultado: { recetas: 6 }, generado: 600 }, config: { tabla: [{ min: 1, max: null, monto: 600 }] }, mensaje: 'Gracias por su apoyo.' });
-  assert.equal(a.titulo, 'Tu aporte de marzo 2026');
-  assert.match(a.texto, /6 receta\(s\) válida\(s\)[\s\S]*RD\$ 600.00[\s\S]*Mensaje del departamento comercial: Gracias por su apoyo./);
-  assert.match(avisoPago({ titulo: 'Ciclo 1', monto: 1000, isr: 100, neto: 900, referencia: 'TR-1' }).texto, /RD\$ 1,000.00, ISR RD\$ 100.00, neto RD\$ 900.00. Referencia: TR-1/);
+  assert.equal(a.titulo, 'marzo 2026: mes aprobado');
+  assert.match(a.texto, /6 receta\(s\) válida\(s\)[\s\S]*marzo 2026 quedó aprobado[\s\S]*Mensaje del departamento comercial: Gracias por su apoyo./);
+  assert.doesNotMatch(a.texto, /RD\$/, 'sin montos para el médico');
+  const pg = avisoPago({ meses: ['2026-11'] });
+  assert.equal(pg.titulo, 'Noviembre 2026: mes aprobado y completo'); assert.doesNotMatch(pg.texto, /RD\$/);
+  assert.equal(avisoPago({ meses: ['2026-01', '2026-03', '2026-02'] }).titulo, 'Enero 2026 a marzo 2026: meses aprobados y completos');
 });
 
 test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del comercial solo si tiene cuenta', async () => {
@@ -56,7 +59,7 @@ test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del
     const cr = await call('POST', '/api/aportes/rango/cerrar', { mes: '2026-11', mensaje: 'Gracias por su apoyo.' }, ger.t); assert.equal(cr.status, 200, JSON.stringify(cr.body)); const c = cr.body.item;
     assert.equal(c.avisados, 1, 'solo el médico con cuenta');
     const notis = (await call('GET', '/api/notificaciones', null, doc.t)).body.items;
-    assert.ok(notis.some((x) => x.titulo === 'Tu aporte de noviembre 2026' && /Mensaje del departamento comercial: Gracias/.test(x.texto)));
+    assert.ok(notis.some((x) => x.titulo === 'noviembre 2026: mes aprobado' && /Mensaje del departamento comercial: Gracias/.test(x.texto)));
     assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Hola' }, ger.t)).status, 422);
     assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Le sugerimos mantener la receta de Tableta Ejemplo.' }, doc.t)).status, 403);
     assert.equal((await call('POST', `/api/aportes/participaciones/${p1.id}/mensaje`, { texto: 'Le sugerimos mantener la receta de Tableta Ejemplo.' }, ger.t)).status, 200);
@@ -67,8 +70,8 @@ test('avisos por API: cierre y pago avisan al médico con cuenta; el mensaje del
     await data.insert('aportePeriodos', { participacionId: p1.id, tipo: 'rango', mes: '2026-10', configId: null, entrada: {}, resultado: { recetas: 4, recetaIds: [] }, generado: 400, pagable: 400, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
     const pg = await call('POST', `/api/aportes/participaciones/${p1.id}/pagar`, { clave: '2026-10', referencia: 'TR-9' }, ger.t);
     assert.equal(pg.status, 200, JSON.stringify(pg.body));
-    const pago = (await call('GET', '/api/notificaciones', null, doc.t)).body.items.find((x) => x.titulo === 'Pago de tu aporte registrado');
-    assert.match(pago.texto, /RD\$ 400.00.*Referencia: TR-9/);
+    const pago = (await call('GET', '/api/notificaciones', null, doc.t)).body.items.find((x) => x.titulo === 'Octubre 2026: mes aprobado y completo');
+    assert.ok(pago, 'aviso de mes completo'); assert.doesNotMatch(pago.texto, /RD\$/);
   } finally { server.close(); }
 });
 
@@ -102,7 +105,7 @@ test('cuenta de banco del médico: quién la ve completa y quién la registra; a
     await new Promise((r) => setTimeout(r, 50));
     const m = enviados.find((x) => x.para === 'dr@ejemplo.do');
     assert.ok(m, 'correo enviado a la cuenta de banco');
-    assert.match(m.texto, /RD\$ 300.00.*Referencia: TR-7/);
+    assert.match(`${m.asunto ?? ""} ${m.texto}`, /mes aprobado y completo/); assert.doesNotMatch(m.texto, /RD\$/);
     const det = (await call('GET', `/api/aportes/participaciones/${p.id}`, null, ger.t)).body.item;
     assert.deepEqual(det.otras.map((x) => x.tipo), ['rango']);
   } finally { server.close(); }

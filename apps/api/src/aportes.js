@@ -414,9 +414,9 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     await audit({ actorId: actor.id, action: 'aporte_pagado', entity: 'aporte_participacion', entityId: p.id, after: { clave, monto, isr, neto, meses: item.meses } });
     // Aviso del pago: campana y correo si el médico tiene cuenta; si no, correo al de su cuenta de banco.
     try {
-      const a = avisoPago({ titulo: item.titulo, monto, isr, neto, referencia: fila.referencia });
+      const a = avisoPago({ meses: item.meses ?? [], titulo: item.titulo });
       const u = await usuarioDelMedico(p);
-      if (u && notificar) await notificar(u, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+      if (u && notificar) await notificar(u, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: '#miApoyo' });
       else if (correoMedico) { const m = await data.get('medicos', p.medicoId); if (m) await correoMedico(m, { titulo: a.titulo, texto: a.texto }); }
     } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
@@ -578,7 +578,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
         const periodo = periodos.find((x) => x.mes === mes); if (!periodo) continue;
         const ciclo = tipo === 'anual' ? ciclosAnuales(p, periodos, cfg).find((c) => c.ciclo === periodo.ciclo) ?? null : null;
         const a = avisoMes({ tipo, periodo, ciclo, config: cfg.config, nombres: await nombresMeds(p, periodos), mensaje });
-        await notificar(usuario, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: `#miAporte?id=${p.id}` });
+        await notificar(usuario, { saludo: await saludoDe(p), tipo: 'aporte', titulo: a.titulo, texto: a.texto, enlace: '#miApoyo' });
         n++;
       } catch (e) { console.error('Aviso de aporte:', e.message); }
     }
@@ -593,7 +593,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     if (t.length < 5) invalido({ texto: 'Escribe el mensaje (al menos 5 caracteres).' });
     const usuario = await usuarioDelMedico(p);
     if (!usuario) throw new HttpError(409, 'Este médico no tiene cuenta en el portal todavía: no se le puede avisar.');
-    await notificar?.(usuario, { tipo: 'aporte', titulo: 'Mensaje del departamento comercial', texto: t.slice(0, 1500), enlace: `#miAporte?id=${p.id}` });
+    await notificar?.(usuario, { tipo: 'aporte', titulo: 'Mensaje del departamento comercial', texto: t.slice(0, 1500), enlace: '#miApoyo' });
     await audit({ actorId: actor.id, action: 'aporte_mensaje_medico', entity: 'aporte_participacion', entityId: p.id, after: { texto: t.slice(0, 1500) } });
     return { enviado: true };
   }

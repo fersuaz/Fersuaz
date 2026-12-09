@@ -490,7 +490,7 @@ test('vouchers: precio por unidad suma el total; el Vendedor carga a nombre de u
     const v1 = await call('POST', '/api/vouchers', { referencia: 'EJ-001', fecha: '2026-11-19', items: [{ medicamentoId: med.id, cantidad: 3, precio: 250 }, { medicamentoId: med.id, cantidad: 1, precio: 100 }] }, t.dep);
     assert.equal(v1.status, 201, JSON.stringify(v1.body)); assert.equal(v1.body.item.total, 850); assert.equal(v1.body.item.estado, 'pendiente');
     assert.equal(v1.body.item.farmacia, 'Farmacia Ejemplo Moca'); assert.equal(v1.body.item.items[0].precio, 250);
-    assert.equal((await call('GET', '/api/vouchers/porcentaje', null, t.dep)).body.item.porcentaje, 10);
+    assert.equal((await call('GET', '/api/vouchers/porcentaje', null, t.dep)).status, 403, 'la dependiente no ve su porcentaje de comisión');
     // Vendedor (rep2) con Espaillat en su zona
     await call('POST', `/api/territorio/zonas/${id.rep2}`, { provincias: ['Espaillat'] }, t.gerente);
     assert.equal((await call('GET', '/api/vouchers/dependientes', null, t.rep)).status, 200, 'el Visitador también carga vouchers de su zona');

@@ -157,7 +157,8 @@ test('médico: un aporte cerrado sin meses ni pagos no se le muestra; uno con hi
     let mios = (await call('GET', '/api/aportes/mios', null, tm)).body.items;
     assert.deepEqual(mios.map((p) => p.tipo), ['rango'], 'el mensual vacío y cerrado no confunde al médico');
     const rango = mios[0];
-    assert.deepEqual((await call('GET', `/api/aportes/participaciones/${rango.id}`, null, tm)).body.item.otras.map((o) => o.tipo), ['rango']);
+    assert.equal((await call('GET', `/api/aportes/participaciones/${rango.id}`, null, tm)).status, 403, 'el médico ve su avance en Mi apoyo, sin montos');
+    assert.equal(mios[0].totales, undefined, 'sin montos');
     // La gestión sí lo ve (trazabilidad).
     assert.equal((await call('GET', `/api/aportes/participaciones/${rango.id}`, null, tg)).body.item.otras.length, 2);
     // Con un mes cerrado, sí se le muestra (historial).

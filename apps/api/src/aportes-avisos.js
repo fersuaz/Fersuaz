@@ -35,15 +35,15 @@ export function sugerencias({ tipo, periodo, ciclo = null, config = {}, nombres 
     if (Array.isArray(config.tabla)) {
       const sig = r.siguiente; const rg = r.rango;
       const tramo = (x) => (x.max == null ? `${fmt(x.min)} o más` : `de ${fmt(x.min)} a ${fmt(x.max)}`);
-      if (!rg && sig) out.push({ p: 1, t: `Tuviste ${fmt(n)} receta(s) válida(s). Con ${fmt(sig.faltan)} más llegas al primer rango (${tramo(sig)} recetas): ${RD(sig.monto)} al mes.` });
-      else if (rg && sig) out.push({ p: 2, t: `Estás en el rango ${tramo(rg)} recetas (${RD(rg.monto)}). Con ${fmt(sig.faltan)} receta(s) más pasas al rango ${tramo(sig)}: ${RD(sig.monto)}.` });
-      else if (rg) out.push({ p: 9, t: `Estás en el rango más alto (${tramo(rg)} recetas): ${RD(rg.monto)}. Mantén el ritmo.` });
+      if (!rg && sig) out.push({ p: 1, t: `Tuviste ${fmt(n)} receta(s) válida(s). Con ${fmt(sig.faltan)} más llegas al primer rango (${tramo(sig)} recetas).` });
+      else if (rg && sig) out.push({ p: 2, t: `Estás en el rango ${tramo(rg)} recetas. Con ${fmt(sig.faltan)} receta(s) más pasas al rango ${tramo(sig)}.` });
+      else if (rg) out.push({ p: 9, t: `Estás en el rango más alto (${tramo(rg)} recetas). Mantén el ritmo.` });
       else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas.` });
     } else {
       const min = Number(config.minRecetas) || 0;
-      if (min && n < min) out.push({ p: 1, t: `Te falta${min - n === 1 ? '' : 'ron'} ${fmt(min - n)} receta(s) para el mínimo de ${fmt(min)} al mes. Con el mínimo, cada receta suma ${RD(config.valorPorReceta)}.` });
-      else if (n) out.push({ p: 9, t: `Sumaste ${fmt(n)} receta(s) válidas. Cada receta más suma ${RD(config.valorPorReceta)}.` });
-      else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas. Cada receta con medicamentos del programa suma ${RD(config.valorPorReceta)}.` });
+      if (min && n < min) out.push({ p: 1, t: `Te falta${min - n === 1 ? '' : 'ron'} ${fmt(min - n)} receta(s) para el mínimo de ${fmt(min)} al mes.` });
+      else if (n) out.push({ p: 9, t: `Sumaste ${fmt(n)} receta(s) válidas. Cada receta más cuenta.` });
+      else out.push({ p: 1, t: `En ${nombreMes(periodo.mes)} no hubo recetas válidas. Cada receta con medicamentos del programa cuenta.` });
     }
   }
   return out.sort((a, b) => a.p - b.p).slice(0, 4).map((x) => x.t);
@@ -56,16 +56,21 @@ export function avisoMes({ tipo, periodo, ciclo = null, config = {}, nombres = n
   const recetado = tipo === 'rango' ? `${fmt(periodo.resultado?.recetas)} receta(s) válida(s)${rg ? `, rango ${rg.max == null ? `${fmt(rg.min)} o más` : `de ${fmt(rg.min)} a ${fmt(rg.max)}`}` : ''}.`
     : meds.length ? meds.map((m) => `${nombres.get(m.medicamentoId) ?? 'Medicamento'}: ${m.cajas != null ? `${fmt(m.cajas)} caja(s), ` : ''}${fmt(m.pct)} % de prescripción`).join('; ') + '.'
       : 'Sin recetas aprobadas de tus medicamentos del programa.';
+  // Sin montos (prototipo aprobado): el médico ve si el mes quedó aprobado y cómo va su ciclo.
   const resultado = tipo === 'anual'
-    ? (ciclo ? `Ciclo ${ciclo.cerrados >= ciclo.meta ? 'completo' : `en curso: ${fmt(ciclo.cerrados)} de ${fmt(ciclo.meta)} meses`}. Llevas ${RD(ciclo.generado)} generado${ciclo.cerrados >= ciclo.meta ? `; a pagar ${RD(ciclo.pagable)}` : `, ${RD(ciclo.pagable)} ya asegurado si el ciclo cerrara hoy`}.` : '')
-    : tipo === 'mensual' ? (periodo.pagable > 0 ? `Aporte del mes: ${RD(periodo.pagable)}, se paga la 4.ª semana del mes siguiente (del 22 al 28).` : `Aporte del mes en espera: ${RD(periodo.generado)}.`)
-      : (periodo.generado > 0 ? `Aporte del mes: ${RD(periodo.generado)}, se paga la 4.ª semana del mes siguiente (del 22 al 28).` : 'Este mes no llegó a la meta de recetas del rango: no hay aporte que pagar.');
+    ? (ciclo ? `Ciclo ${ciclo.cerrados >= ciclo.meta ? 'completo' : `en curso: ${fmt(ciclo.cerrados)} de ${fmt(ciclo.meta)} meses`}.` : '')
+    : tipo === 'rango' && !(periodo.generado > 0) ? 'Este mes no llegó a la meta de recetas del rango.'
+      : `${nombreMes(periodo.mes)} quedó aprobado. Te avisaremos cuando esté completo.`;
   const sug = sugerencias({ tipo, periodo, ciclo, config, nombres });
   const partes = [`Recetado en ${nombreMes(periodo.mes)}: ${recetado}`, resultado, sug.length ? `Sugerencias del departamento comercial: ${sug.join(' ')}` : '', mensaje ? `Mensaje del departamento comercial: ${mensaje}` : ''].filter(Boolean);
-  return { titulo: `Tu aporte de ${nombreMes(periodo.mes)}`, texto: partes.join('\n\n'), sugerencias: sug };
+  return { titulo: `${nombreMes(periodo.mes)}: mes aprobado`, texto: partes.join('\n\n'), sugerencias: sug };
 }
 
 /** Aviso de pago al médico. */
-export function avisoPago({ titulo, monto, isr, neto, referencia }) {
-  return { titulo: 'Pago de tu aporte registrado', texto: `Se registró el pago de ${titulo}: ${RD(monto)}${isr ? `, ISR ${RD(isr)}, neto ${RD(neto)}` : ''}.${referencia ? ` Referencia: ${referencia}.` : ''} El depósito llega a la cuenta que tienes registrada.` };
+export function avisoPago({ meses = [], titulo = '' } = {}) {
+  // Sin montos (prototipo aprobado): solo "mes aprobado y completo".
+  const ms = [...new Set(meses.map((m) => String(m).slice(0, 7)))].sort();
+  const cuando = ms.length > 1 ? `${nombreMes(ms[0])} a ${nombreMes(ms.at(-1))}` : ms.length ? nombreMes(ms[0]) : titulo;
+  const plural = ms.length > 1;
+  return { titulo: `${cuando[0]?.toUpperCase() ?? ''}${cuando.slice(1)}: ${plural ? 'meses aprobados y completos' : 'mes aprobado y completo'}`, texto: 'Gracias por acompañarnos un mes más. Puedes ver tus meses y los medicamentos con los que nos apoyas en Mi apoyo.' };
 }

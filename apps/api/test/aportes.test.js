@@ -173,6 +173,11 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     const mios = (await call('GET', '/api/aportes/mios', null, tok.doc)).body.items;
     assert.equal(mios.length, 3);
     assert.equal((await call('GET', '/api/aportes', null, tok.doc)).status, 403);
-    assert.equal((await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.doc)).status, 200, 'su propio detalle');
+    // Sin montos para el médico (prototipo aprobado): su avance está en /api/mi-progreso.
+    assert.equal((await call('GET', `/api/aportes/participaciones/${prA.id}`, null, tok.doc)).status, 403);
+    assert.ok(mios.every((x) => x.totales === undefined && x.porPagar === undefined && x.mapa === undefined && x.montoMensual === undefined));
+    const pg = (await call('GET', '/api/mi-progreso', null, tok.doc)).body;
+    assert.equal(pg.tipo, 'medico'); assert.equal(pg.meses.length, 12);
+    assert.doesNotMatch(JSON.stringify(pg), /monto|generado|pagable|pagado/i, 'mi-progreso no lleva dinero');
   } finally { server.close(); }
 });
