@@ -6,7 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
-import { leerPlanRuta, moverAMes, aplicarFeriados, costearPlan, cicloDe, aPlantilla, FERIADOS_OFICIALES } from '../src/plan-ruta.js';
+import { leerPlanRuta, moverAMes, aplicarFeriados, costearPlan, cicloDe, aPlantilla, normalizarSemanas, FERIADOS_OFICIALES } from '../src/plan-ruta.js';
 
 // Ejemplo con el formato del Excel de rutas (dos semanas).
 const FILAS = [
@@ -182,4 +182,24 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     // Feriados editables solo por el administrador
     assert.equal((await call('POST', '/api/planes-ruta/feriados', { items: [{ fecha: '2026-12-26', nombre: 'Ejemplo' }] }, ger.t)).status, 403);
   } finally { server.close(); }
+});
+
+test('una semana tiene un solo lunes: archivo sin títulos SEMANA y planes ya guardados con días repetidos', () => {
+  // Ejemplo: cuatro semanas seguidas sin el título "SEMANA N".
+  const dias = ['SANTIAGO', 'NAGUA', 'MOCA', 'BONAO'];
+  const filas = [['DIA', 'RUTA/ITINERARIO'], ...dias.flatMap((m) => ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES'].map((d) => [d, m]))];
+  const r = leerPlanRuta(filas, { mesDefecto: '2026-12' });
+  assert.deepEqual([...new Set(r.dias.map((d) => d.semana))], [1, 2, 3, 4]);
+  const mes = moverAMes(aPlantilla(r.dias), '2026-12');
+  assert.equal(new Set(mes.map((d) => d.fecha)).size, mes.length, 'ninguna fecha repetida');
+  for (const w of [1, 2, 3, 4]) assert.equal(mes.filter((d) => d.semana === w && d.dow === 1).length, 1, `un lunes en la semana ${w}`);
+  assert.equal(mes.find((d) => d.semana === 2 && d.dow === 1).am.texto.toUpperCase(), 'NAGUA');
+  // Plan guardado antes del arreglo: todo en la semana 1, en el orden del archivo.
+  const viejo = r.dias.map((d) => ({ ...d, semana: 1 }));
+  assert.deepEqual(normalizarSemanas(viejo).map((d) => d.semana), r.dias.map((d) => d.semana));
+  const mesViejo = moverAMes(aPlantilla(viejo), '2026-12');
+  assert.equal(new Set(mesViejo.map((d) => d.fecha)).size, mesViejo.length);
+  // Una plantilla correcta no cambia.
+  const bien = [{ semana: 1, dow: 1 }, { semana: 1, dow: 3 }, { semana: 2, dow: 1 }, { semana: 2, dow: 5 }];
+  assert.deepEqual(normalizarSemanas(bien).map((d) => d.semana), [1, 1, 2, 2]);
 });

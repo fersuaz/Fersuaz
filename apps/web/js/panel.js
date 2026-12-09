@@ -5568,7 +5568,7 @@ async function buscarReferencia({ marca, modelo, anio }, boton, caja, usar) {
 function estadoCorreo(e) {
   const t = { enviado: 'Le enviamos un correo con su usuario, los pasos y el enlace para entrar.', sin_correo: 'No tiene correo registrado: entrégale los datos en persona. Puedes agregarle un correo con "Editar datos".',
     no_configurado: 'El envío de correos aún no está activado en la plataforma; entrégale los datos en persona.', error: 'No se pudo enviar el correo ahora; entrégale los datos en persona.' }[e];
-  return t ? h('p', { class: `estado-correo ${e === 'enviado' ? 'ok' : ''}` }, t) : null;
+  return t ? h('p', { class: `estado-correo ${e === 'enviado' ? 'ok' : ''}` }, t) : '';
 }
 /** Muestra el usuario y la contraseña para entregar al representante (la temporal solo se ve una vez). */
 function mostrarCredenciales(titulo, x, alCerrar) {
@@ -5650,7 +5650,7 @@ V.cuenta = async () => {
     h('div', { class: 'acciones' }, bc));
   fc.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (await enviar(fc, bc, async () => { if (fc.nueva.value !== fc.repetir.value) throw new ApiError(422, { error: 'Las contraseñas no coinciden.', fields: { repetir: 'No coincide con la nueva.' } }); return api('POST', '/api/auth/cambiar-clave', { actual: fc.actual.value, nueva: fc.nueva.value }); })) fc.reset();
+    if (await enviar(fc, bc, async () => { if (fc.nueva.value !== fc.repetir.value) throw new ApiError(422, { error: 'Las contraseñas no coinciden.', fields: { repetir: 'No coincide con la nueva.' } }); return api('POST', '/api/auth/cambiar-clave', { actual: fc.actual.value, nueva: fc.nueva.value }); })) { fc.reset(); aviso('Listo, tu contraseña quedó cambiada. Úsala la próxima vez que entres.', 'ok'); }
   });
   // Cómo lo saludamos en los correos: Sr./Sra. (médicos: Dr./Dra.). Se guarda al tocar.
   const med = u.role === 'medico';

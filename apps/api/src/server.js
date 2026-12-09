@@ -364,7 +364,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (!u?.email) return 'sin_correo';
     if (!correo?.activo) return 'no_configurado';
     try {
-      const m = bienvenida({ nombre: u.fullName, usuario: cred.usuario, claveTemporal: cred.claveTemporal, claveInicialGlobal: cred.claveInicialGlobal, sitio, motivo });
+      const m = bienvenida({ nombre: u.fullName, usuario: cred.usuario, claveTemporal: cred.claveTemporal, claveInicialGlobal: cred.claveInicialGlobal, sitio, motivo, role: u.role });
       await correo.enviar({ para: u.email, asunto: m.asunto, texto: m.texto, html: m.html });
       await store.addAudit({ actorId: userId, action: 'correo_bienvenida', entity: 'user', entityId: userId, after: { motivo } });
       return 'enviado';
@@ -903,7 +903,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/soporte\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await soporte.cambiarEstado(me, p[1], body?.estado) }));
   // Revisar por qué alguien no puede entrar, y restablecer su contraseña.
   ruta('GET', '/api/usuarios/acceso', async ({ me, q }) => acceso.revisar(me, q.get('login') ?? ''));
-  ruta('POST', /^\/api\/usuarios\/([\w-]+)\/restablecer-clave$/, async ({ me, p }) => acceso.restablecer(me, p[1]));
+  ruta('POST', /^\/api\/usuarios\/([\w-]+)\/restablecer-clave$/, async ({ me, p }) => { const r = await acceso.restablecer(me, p[1]); return { ...r, correoBienvenida: await correoBienvenida(p[1], { ...r, usuario: r.entraCon }, 'clave') }; });
   ruta('GET', '/api/buscar', async ({ me, q }) => buscador.buscar(me, q.get('q') ?? ''));
   ruta('GET', '/api/lugares/foto', async ({ q }) => { const img = await fotosL.imagen(q.get('n'), q.get('w')); return { raw: { ...img, cache: 'public, max-age=86400' } }; }, { auth: false });
   ruta('POST', '/api/lugares/fotos/traer', async ({ me, body }) => ({ item: await fotosL.traer(me, body ?? {}) }));

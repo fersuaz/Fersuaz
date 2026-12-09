@@ -142,13 +142,17 @@ export function leerPlanRuta(filas, { anio, sectores, mesDefecto = null } = {}) 
     dias.push({ fecha, semana: semana || 1, dow, am: tanda(a), pm: tanda(b), extra: partes.slice(2).map(tanda) });
   };
   const soltar = () => { if (pendiente) agregar(pendiente.dow, pendiente.ruta, null); pendiente = null; };
+  let dowPrev = null;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const s = r.slice(2).map(sin).join(' ').match(/semana (\d+)/);
-    if (s) { soltar(); semana = Number(s[1]); continue; }
+    if (s) { soltar(); semana = Number(s[1]); dowPrev = null; continue; }
     const d = diaDe(r[0]);
     if (d) {
       soltar();
+      // Sin título "SEMANA N": si vuelve un día que ya pasó (otro lunes), empieza la semana siguiente.
+      if (dowPrev != null && d.dow <= dowPrev) semana = (semana || 1) + 1;
+      dowPrev = d.dow;
       if (d.n != null && conNumero) agregar(d.dow, r[1], d.n);
       else pendiente = { dow: d.dow, ruta: r[1] ?? '' };
       continue;
@@ -189,10 +193,27 @@ export function cicloDe(mes) {
  * La plantilla en un mes: cada día va a la misma semana y al mismo día de la semana. Si el mes tiene más
  * semanas que la plantilla, la semana que falta repite desde la semana 1 (marcada `repiteDe`).
  */
+/**
+ * Una semana tiene un solo lunes, un solo martes… Si en la plantilla una semana repite un día (archivo sin
+ * títulos "SEMANA N"), a partir del día repetido empieza la semana siguiente. Respeta el orden original.
+ */
+export function normalizarSemanas(dias) {
+  const out = []; let extra = 0; let semAnt = null; let dowAnt = null;
+  for (const d of dias) {
+    const dow = d.dow ?? diaSemana(d.fecha);
+    const sem = Number(d.semana) || 1;
+    if (sem !== semAnt) { semAnt = sem; dowAnt = null; }
+    if (dowAnt != null && dow <= dowAnt) extra += 1;
+    dowAnt = dow;
+    out.push({ ...d, dow, semana: sem + extra });
+  }
+  // Si nada se repetía, se queda igual.
+  return out;
+}
 export function moverAMes(dias, mes) {
   const { inicio, fin, semanas } = cicloDe(mes);
   const base = new Date(`${inicio}T00:00:00Z`).getTime();
-  const conDow = dias.map((d) => ({ ...d, dow: d.dow ?? diaSemana(d.fecha) }));
+  const conDow = normalizarSemanas(dias);
   const maxT = Math.max(0, ...conDow.map((d) => d.semana));
   if (!maxT) return [];
   const out = [];
@@ -529,7 +550,7 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const cambiadas = aPlantilla(delMes.map((d) => ({ ...d, repiteDe: rep2.get(d.fecha) ?? null, dow: diaSemana(d.fecha) })));
     const claves = new Set(cambiadas.map((d) => `${d.semana}|${d.dow}`));
     const semanasMes = new Set(cambiadas.map((d) => d.semana));
-    const conservadas = (vigente?.dias ?? []).filter((d) => !semanasMes.has(d.semana) && !claves.has(`${d.semana}|${d.dow}`));
+    const conservadas = normalizarSemanas(vigente?.dias ?? []).filter((d) => !semanasMes.has(d.semana) && !claves.has(`${d.semana}|${d.dow}`));
     const dias = [...cambiadas, ...conservadas].sort((a, b) => a.semana - b.semana || a.dow - b.dow);
     const ajustes = { ...(vigente?.mes === mes ? vigente.ajustes ?? {} : {}) };
     for (const d of delMes) { if (d.trabajaFeriado) ajustes[d.fecha] = { trabajaFeriado: true }; else delete ajustes[d.fecha]; }

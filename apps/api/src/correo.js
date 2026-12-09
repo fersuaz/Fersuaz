@@ -59,7 +59,7 @@ ${String(texto ?? '').split(/\n{2,}/).map((x) => `<p style="margin:0 0 14px;font
 }
 
 /** Correo de bienvenida al representante: su usuario, los pasos para entrar y el enlace a la plataforma. */
-export function bienvenida({ nombre, usuario, claveTemporal, claveInicialGlobal, sitio, motivo = 'alta' }) {
+export function bienvenida({ nombre, usuario, claveTemporal, claveInicialGlobal, sitio, motivo = 'alta', role = 'representante' }) {
   const entrar = `${sitio}/entrar.html`;
   const cuenta = `${sitio}/panel.html#cuenta`;
   const titulo = motivo === 'nombre' ? 'Tu acceso a FERSUAZ.NET cambió' : motivo === 'clave' ? 'Tu contraseña de FERSUAZ.NET se restableció' : 'Bienvenido a FERSUAZ.NET';
@@ -70,7 +70,7 @@ export function bienvenida({ nombre, usuario, claveTemporal, claveInicialGlobal,
     `Escribe ${clave}.`,
     'El sistema te pedirá crear tu propia contraseña (10 o más caracteres, con letras y números). No la compartas.',
     `Revisa y actualiza tus datos (teléfono y correo) en "Mi cuenta": ${cuenta}`,
-    'Después, en "Mis jornadas" verás el cronograma que te programó la gerencia; desde cada día creas tu jornada y registras tus gastos.',
+    ...(role === 'representante' ? ['Después, en "Mis jornadas" verás el cronograma que te programó la gerencia; desde cada día creas tu jornada y registras tus gastos.'] : []),
   ];
   const plano = `Hola ${nombre},\n\n${titulo}.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nSi no esperabas este correo, avisa a la administración de FERSUAZ.`;
   const html = `<!doctype html><html lang="es"><body style="margin:0;background:#F5F8FB;font-family:Arial,Helvetica,sans-serif;color:#0F2A44">
