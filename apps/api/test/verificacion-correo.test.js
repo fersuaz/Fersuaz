@@ -112,3 +112,38 @@ test('verificación: sin Amazon SES configurado no se puede activar ni bloquea a
     assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.verificarCorreo, false);
   } finally { server.close(); }
 });
+
+test('recuperar la contraseña: código al correo, misma respuesta exista o no la cuenta, intentos y contraseña nueva', async () => {
+  const store = new MemoryStore(); const data = new MemoryData(); const correo = new CorreoPrueba();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), correo, sitio: 'https://fersuaz.net', sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  try {
+    await store.createUser({ fullName: 'Ana Ejemplo', email: 'ana@x.do', status: 'activo', passwordHash: await hashPassword('vieja123456'), role: 'dependiente' });
+    const a = await call('POST', '/api/auth/recuperar', { email: 'ANA@x.do' });
+    const b = await call('POST', '/api/auth/recuperar', { email: 'nadie@x.do' });
+    assert.equal(a.status, 200); assert.equal(b.status, 200); assert.equal(a.body.mensaje, b.body.mensaje, 'no revela si existe');
+    assert.equal(correo.enviados.length, 1); assert.match(correo.enviados[0].asunto, /recuperar tu acceso/);
+    const codigo = codigoDe(correo.enviados[0]);
+    // Pedir de nuevo enseguida: misma respuesta, no se envía otro.
+    await call('POST', '/api/auth/recuperar', { email: 'ana@x.do' }); assert.equal(correo.enviados.length, 1);
+    // El código de recuperar no sirve para verificar el correo, ni al revés.
+    assert.equal((await call('POST', '/api/auth/recuperar/confirmar', { email: 'ana@x.do', codigo, nueva: 'corta' })).status, 422);
+    const mal = codigo === '000000' ? '111111' : '000000';
+    const m = await call('POST', '/api/auth/recuperar/confirmar', { email: 'ana@x.do', codigo: mal, nueva: 'NuevaClave2026' });
+    assert.equal(m.status, 422); assert.match(m.body.error, /Te quedan 4/);
+    const ok = await call('POST', '/api/auth/recuperar/confirmar', { email: 'ana@x.do', codigo, nueva: 'NuevaClave2026' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'NuevaClave2026' })).status, 200);
+    assert.equal((await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'vieja123456' })).status, 401);
+    assert.equal((await call('POST', '/api/auth/recuperar/confirmar', { email: 'ana@x.do', codigo, nueva: 'OtraClave2026' })).status, 410, 'el código se usa una vez');
+    const u = await store.findUserByEmail('ana@x.do'); assert.ok(u.correoVerificadoEn, 'recibir el código verifica el correo');
+  } finally { server.close(); }
+});
+
+test('explicarSes: dice en español qué pasó con Amazon', async () => {
+  const { explicarSes } = await import('../src/correo.js');
+  assert.match(explicarSes('SES respondió 400: Email address is not verified. The following identities failed', 'a@x.do'), /modo de prueba/);
+  assert.match(explicarSes('SES respondió 403: The security token included in the request is invalid'), /claves/);
+  assert.match(explicarSes('SES respondió 403: User is not authorized to perform ses:SendEmail'), /permiso/);
+});

@@ -3,6 +3,8 @@
 // así nadie queda fuera mientras el correo no funciona. Del código se guarda solo su huella (HMAC).
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { AuthError } from './auth.js';
+import { hashPassword } from './security.js';
+import { errorClave } from './validation.js';
 
 export const VENCE_MIN = 15;
 export const MAX_INTENTOS = 5;
@@ -37,6 +39,18 @@ export function correoCodigo({ nombre, codigo }) {
   return { asunto, texto, html };
 }
 
+/** Correo con el código para recuperar la contraseña. */
+export function correoRecuperar({ nombre, codigo }) {
+  const asunto = `${codigo} es tu código para recuperar tu acceso a FERSUAZ.NET`;
+  const texto = `Hola ${nombre},\n\nPediste recuperar tu acceso a FERSUAZ.NET. Tu código es: ${codigo}\n\nVence en ${VENCE_MIN} minutos. Escríbelo en la pantalla "Recuperar acceso" junto con tu contraseña nueva.\n\nSi no fuiste tú, ignora este correo: tu contraseña no cambia. Nadie de FERSUAZ te pedirá este código.`;
+  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
+<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Recupera tu acceso</h1>
+<p style="margin:0 0 18px;font-size:16px;line-height:1.5">Escribe este código en la pantalla "Recuperar acceso" junto con tu contraseña nueva.</p>
+<div style="margin:0 0 18px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(codigo)}</div>
+<p style="margin:0;font-size:14px;color:#52677A">Vence en ${VENCE_MIN} minutos.</p>`, 'Si no fuiste tú, ignora este correo: tu contraseña no cambia. Nadie de FERSUAZ te pedirá este código.');
+  return { asunto, texto, html };
+}
+
 const QUE_HACER = {
   medico: ['Carga las fotos de tus recetas en "Cargar recetas".', 'Sigue tu aporte y sus fechas de pago en "Mi aporte".', 'Revisa tus datos y tu cuenta de banco en "Mi perfil".'],
   dependiente: ['Carga tus vouchers en "Cargar vouchers".', 'Sigue tu comisión del período.', 'Registra tu cuenta de banco para que te paguen.'],
@@ -57,7 +71,8 @@ export function correoBienvenida({ nombre, role, sitio }) {
 }
 
 export function createVerificacionCorreo({ store, data, correo, secreto, sitio, ahora = () => new Date(), log = console }) {
-  const huella = (userId, codigo) => createHmac('sha256', String(secreto)).update(`${userId}:${codigo}`).digest('hex');
+  const huella = (userId, codigo, proposito = 'verificar') => createHmac('sha256', String(secreto)).update(proposito === 'verificar' ? `${userId}:${codigo}` : `${proposito}:${userId}:${codigo}`).digest('hex');
+  const de = (x, proposito) => (x.proposito ?? 'verificar') === proposito;
   let cache = null; // { activa, hasta }
 
   async function configuracion() {
@@ -95,7 +110,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     if (u.correoVerificadoEn) return { yaVerificado: true };
     if (!correo?.activo) throw new AuthError(409, 'El envío de correos todavía no está activo. Intenta más tarde.');
     const t = ahora().getTime();
-    const previos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => t - momento(x) < 3600e3);
+    const previos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'verificar') && t - momento(x) < 3600e3);
     const ultimo = previos.sort((a, b) => momento(b) - momento(a))[0];
     if (ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) {
       const s = Math.ceil((ESPERA_REENVIO_S * 1e3 - (t - momento(ultimo))) / 1e3);
@@ -119,7 +134,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigo: 'Escribe los 6 números del código.' });
     const t = ahora().toISOString();
     const vivo = (await data.list('codigosCorreo', { userId: u.id }))
-      .filter((x) => !x.usadoEn && x.correo === u.email && x.expira > t)
+      .filter((x) => de(x, 'verificar') && !x.usadoEn && x.correo === u.email && x.expira > t)
       .sort((a, b) => momento(b) - momento(a))[0];
     if (!vivo) throw new AuthError(410, 'El código venció o ya no es válido. Pide uno nuevo.');
     if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.');
@@ -139,5 +154,54 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     return { verificado: true };
   }
 
-  return { requiere, enviar, verificar, activar, estado };
+  // ------------------------------------------------ recuperar la contraseña con un código al correo
+  const GENERICO = 'Si ese correo tiene una cuenta activa, te enviamos un código de 6 números. Revisa también el correo no deseado.';
+  /** Siempre responde lo mismo (no revela si el correo tiene cuenta). */
+  async function recuperarEnviar(emailTexto) {
+    const email = String(emailTexto ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError(422, 'Escribe el correo de tu cuenta.', { email: 'Escribe un correo válido.' });
+    if (!correo?.activo) throw new AuthError(503, 'La recuperación por correo no está disponible ahora. Pide a la gerencia que restablezca tu acceso.');
+    const u = await store.findUserByEmail(email);
+    if (!u || u.status !== 'activo') { await store.addAudit({ actorId: null, action: 'recuperar_clave_sin_cuenta', entity: 'login', entityId: email.slice(0, 120) }); return { mensaje: GENERICO }; }
+    const t = ahora().getTime();
+    const previos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'clave') && t - momento(x) < 3600e3);
+    const ultimo = previos.sort((a, b) => momento(b) - momento(a))[0];
+    // Límites sin revelar nada: si pide muy seguido, se responde igual y no se envía otro.
+    if ((ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) || previos.length >= MAX_POR_HORA) return { mensaje: GENERICO };
+    for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
+    const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
+    await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo, 'clave'), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, proposito: 'clave' });
+    try { await correo.enviar({ para: u.email, ...correoRecuperar({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo }) }); }
+    catch (e) { log.error?.('Código de recuperación no enviado:', e.message); }
+    await store.addAudit({ actorId: u.id, action: 'recuperar_clave_codigo', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
+    return { mensaje: GENERICO };
+  }
+  async function recuperarConfirmar({ email: emailTexto, codigo: codigoTexto, nueva } = {}) {
+    const email = String(emailTexto ?? '').trim().toLowerCase();
+    const codigo = String(codigoTexto ?? '').replace(/\D/g, '');
+    if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigo: 'Escribe los 6 números del código.' });
+    const err = errorClave(nueva);
+    if (err) throw new AuthError(422, 'Revisa los campos marcados.', { nueva: err });
+    const u = await store.findUserByEmail(email);
+    const malo = () => new AuthError(410, 'El código no es válido o ya venció. Pide uno nuevo.');
+    if (!u || u.status !== 'activo') throw malo();
+    const t = ahora().toISOString();
+    const vivo = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'clave') && !x.usadoEn && x.correo === u.email && x.expira > t).sort((a, b) => momento(b) - momento(a))[0];
+    if (!vivo) throw malo();
+    if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.');
+    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huella(u.id, codigo, 'clave'), 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const intentos = (vivo.intentos ?? 0) + 1;
+      await data.update('codigosCorreo', vivo.id, { intentos });
+      const quedan = MAX_INTENTOS - intentos;
+      throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigo: 'Código incorrecto.' });
+    }
+    await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+    // Recibir el código prueba que el correo es suyo: también queda verificado.
+    await store.updateUser(u.id, { passwordHash: await hashPassword(String(nueva)), debeCambiarClave: false, ...(u.correoVerificadoEn ? {} : { correoVerificadoEn: t }) });
+    await store.addAudit({ actorId: u.id, action: 'clave_recuperada', entity: 'user', entityId: u.id });
+    return { ok: true, usuario: u.email };
+  }
+
+  return { requiere, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar };
 }

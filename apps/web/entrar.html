@@ -55,12 +55,27 @@
 
         <form id="recuperar" class="recuperar" novalidate hidden>
           <h2>Recuperar acceso</h2>
-          <p>Escribe el correo de tu cuenta.</p>
+          <p id="rec-ayuda">Escribe el correo de tu cuenta y te enviamos un código para crear una contraseña nueva.</p>
           <div class="field">
             <label for="rec-email">Correo electrónico</label>
             <input id="rec-email" name="email" type="email" autocomplete="email" required>
           </div>
-          <button class="btn btn-acceso" type="submit">Solicitar acceso nuevo</button>
+          <div id="rec-paso2" hidden>
+            <div class="field">
+              <label for="rec-codigo">Código que te llegó al correo</label>
+              <input id="rec-codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*">
+            </div>
+            <div class="field">
+              <label for="rec-nueva">Contraseña nueva <span class="hint">(10 o más, letras y números)</span></label>
+              <input id="rec-nueva" name="nueva" type="password" autocomplete="new-password">
+            </div>
+            <div class="field">
+              <label for="rec-repetir">Repite la contraseña nueva</label>
+              <input id="rec-repetir" name="repetir" type="password" autocomplete="new-password">
+            </div>
+          </div>
+          <button class="btn btn-acceso" type="submit">Enviarme un código</button>
+          <button type="button" class="enlace" id="rec-reenviar" hidden>Enviarme otro código</button>
           <button type="button" class="enlace volver-login" data-cerrar="recuperar">Volver a iniciar sesión</button>
           <div class="status" id="status-recuperar" role="status" aria-live="polite"></div>
         </form>
