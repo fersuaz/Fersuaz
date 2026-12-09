@@ -5722,7 +5722,12 @@ function vistaVerificarCorreo() {
   };
   const pedir = async () => {
     reenviar.disabled = true;
-    try { const r = await api('POST', '/api/auth/verificar-correo/enviar'); estado(st, 'ok', `Te enviamos un código de 6 números a ${r.enviadoA}. Vence en ${r.venceMin} minutos. Si no lo ves, revisa la carpeta de correo no deseado.`); contar(60); }
+    try {
+      const r = await api('POST', '/api/auth/verificar-correo/enviar');
+      // El correo no salió: no se bloquea. Se explica y se abre el panel.
+      if (r.noEnviado) { estado(st, 'error', `No pudimos enviarte el código, así que por ahora entras sin verificar. ${r.motivo}`); setTimeout(() => location.reload(), 6000); return; }
+      estado(st, 'ok', `Te enviamos un código de 6 números a ${r.enviadoA}. Vence en ${r.venceMin} minutos. Si no lo ves, revisa la carpeta de correo no deseado.`); contar(60);
+    }
     catch (e) { estado(st, e.status === 429 ? 'info' : 'error', e.message); const s = Number(String(e.message).match(/en (\d+) segundos/)?.[1]); contar(Number.isFinite(s) ? s : 0); }
   };
   reenviar.addEventListener('click', pedir);

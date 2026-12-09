@@ -5,6 +5,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { AuthError } from './auth.js';
 import { hashPassword } from './security.js';
 import { errorClave } from './validation.js';
+import { explicarSes } from './correo.js';
 
 export const VENCE_MIN = 15;
 export const MAX_INTENTOS = 5;
@@ -85,7 +86,11 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
   /** ¿Hay que pedirle el código a esta persona antes de dejarla usar el panel? */
   async function requiere(u) {
     if (!u?.email || u.correoVerificadoEn || u.status !== 'activo' || !correo?.activo) return false;
-    return (await configuracion()).activa;
+    if (!(await configuracion()).activa) return false;
+    // Si Amazon no pudo entregarle el código en las últimas 24 horas, no se le bloquea: entra y se le recuerda.
+    const t = ahora().getTime();
+    const fallo = (await data.list('codigosCorreo', { userId: u.id })).some((x) => de(x, 'verificar') && x.usadoEn === 'fallo-envio' && t - momento(x) < 24 * 3600e3);
+    return !fallo;
   }
   async function activar(actor, activa) {
     if (!['administrador', 'gerencia'].includes(actor.role)) throw new AuthError(403, 'Solo la administración y la gerencia cambian esto.');
@@ -123,7 +128,14 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null });
     const m = correoCodigo({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo });
     try { await correo.enviar({ para: u.email, ...m }); }
-    catch (e) { log.error?.('Código de verificación no enviado:', e.message); throw new AuthError(502, 'No pudimos enviar el código a tu correo. Revisa que esté bien escrito o intenta en unos minutos.'); }
+    catch (e) {
+      // No se bloquea a nadie porque el correo falle: se anota, la persona entra y la gestión ve el motivo.
+      log.error?.('Código de verificación no enviado:', e.message);
+      const [fila] = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'verificar') && !x.usadoEn).sort((a, b) => momento(b) - momento(a));
+      if (fila) await data.update('codigosCorreo', fila.id, { usadoEn: 'fallo-envio' });
+      await store.addAudit({ actorId: u.id, action: 'codigo_correo_no_enviado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email), motivo: explicarSes(e.message, enmascarar(u.email)) } });
+      return { noEnviado: true, motivo: explicarSes(e.message, u.email) };
+    }
     await store.addAudit({ actorId: u.id, action: 'codigo_correo_enviado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
     return { enviadoA: enmascarar(u.email), venceMin: VENCE_MIN };
   }
@@ -160,7 +172,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
   async function recuperarEnviar(emailTexto) {
     const email = String(emailTexto ?? '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError(422, 'Escribe el correo de tu cuenta.', { email: 'Escribe un correo válido.' });
-    if (!correo?.activo) throw new AuthError(503, 'La recuperación por correo no está disponible ahora. Pide a la gerencia que restablezca tu acceso.');
+    if (!correo?.activo) throw new AuthError(409, 'La recuperación por correo no está disponible ahora. Pide a la gerencia que restablezca tu acceso.');
     const u = await store.findUserByEmail(email);
     if (!u || u.status !== 'activo') { await store.addAudit({ actorId: null, action: 'recuperar_clave_sin_cuenta', entity: 'login', entityId: email.slice(0, 120) }); return { mensaje: GENERICO }; }
     const t = ahora().getTime();
