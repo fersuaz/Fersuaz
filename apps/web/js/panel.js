@@ -7809,6 +7809,11 @@ async function editarParada(t, ventana, actual = null) {
   try { centros = (await api('GET', `/api/territorio/establecimientos?${new URLSearchParams({ provincia: t.provincia, municipio: t.municipio })}`)).items.filter((x) => x.tipo !== 'farmacia'); } catch { centros = []; }
   const sel = h('select', { id: 'pa-centro' }, h('option', { value: '' }, centros.length ? 'Elige el centro' : 'No hay centros registrados en este municipio'), ...centros.map((c) => h('option', { value: c.id, selected: c.id === actual?.establecimientoId }, c.nombre)));
   const otro = h('input', { id: 'pa-otro', maxlength: 100, value: actual && !actual.establecimientoId ? actual.nombre : '', placeholder: 'Solo si no está en la lista' });
+  // Centro que no está registrado: se registra aquí mismo, sin salir a Establecimientos.
+  const registrar = h('input', { id: 'pa-reg', type: 'checkbox' });
+  const tipoNuevo = h('select', { id: 'pa-tipo' }, h('option', { value: '' }, 'Elige el tipo'), ...[['clinica', 'Clínica'], ['hospital', 'Hospital'], ['unap', 'UNAP'], ['cpn', 'Centro de primer nivel'], ['diagnostico', 'Centro diagnóstico'], ['consultorio', 'Consultorio']].map(([v, l]) => h('option', { value: v }, l)));
+  const cajaTipo = h('div', { class: 'field', hidden: true }, h('label', { for: 'pa-tipo' }, 'Tipo de centro'), tipoNuevo);
+  registrar.addEventListener('change', () => { cajaTipo.hidden = !registrar.checked; if (registrar.checked) { sel.value = ''; otro.focus(); } });
   const desde = h('input', { id: 'pa-desde', type: 'time', value: actual?.desde ?? ventana.desde, min: ventana.desde, max: ventana.hasta });
   const hasta = h('input', { id: 'pa-hasta', type: 'time', value: actual?.hasta ?? ventana.hasta, min: ventana.desde, max: ventana.hasta });
   const meds = h('input', { id: 'pa-meds', type: 'number', min: 0, max: 200, step: 1, inputmode: 'numeric', value: actual?.medicos ?? '' });
@@ -7821,7 +7826,8 @@ async function editarParada(t, ventana, actual = null) {
   });
   const campoP = (id, l, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, l, ayuda ? h('span', { class: 'hint' }, ` ${ayuda}`) : null), el);
   const cuerpo = [h('p', { class: 'hint' }, `${t.municipio}, ${t.provincia}. Horario de la tanda: ${hora12(ventana.desde)} a ${hora12(ventana.hasta)}`),
-    campoP('pa-centro', 'Centro', sel), campoP('pa-otro', 'Otro lugar', otro, '(opcional)'),
+    campoP('pa-centro', 'Centro', sel), campoP('pa-otro', 'Otro lugar', otro, '(si no está en la lista)'),
+    h('label', { class: 'check', for: 'pa-reg' }, registrar, h('span', {}, `Registrarlo como centro nuevo de ${t.municipio}`)), cajaTipo,
     h('div', { class: 'form-fila' }, campoP('pa-desde', 'Llega', desde), campoP('pa-hasta', 'Sale', hasta), campoP('pa-meds', 'Médicos a visitar', meds)), nota, err];
   if (actual) cuerpo.push(h('div', { class: 'acciones' }, h('button', { class: 'btn-enlace', type: 'submit', value: 'quitar', formnovalidate: true }, 'Quitar este lugar')));
   const dlg = dialogoPR(actual ? 'Cambiar lugar' : 'Agregar lugar', cuerpo, { ok: actual ? 'Guardar' : 'Agregar' });
@@ -7830,7 +7836,7 @@ async function editarParada(t, ventana, actual = null) {
   dlg.d.querySelector('form').addEventListener('submit', (e) => {
     const v = e.submitter?.value; if (v !== 'ok') return;
     const nombre = sel.value ? centros.find((c) => c.id === sel.value)?.nombre : otro.value.trim();
-    const msg = !nombre ? 'Elige el centro o escribe el lugar.' : desde.value && hasta.value && hasta.value <= desde.value ? 'La hora de salida debe ser después de la de llegada.' : desde.value < ventana.desde || hasta.value > ventana.hasta ? 'El horario queda fuera de la tanda.' : meds.value !== '' && (Number(meds.value) < 0 || Number(meds.value) > 200) ? 'Los médicos deben estar entre 0 y 200.' : '';
+    const msg = !nombre ? 'Elige el centro o escribe el lugar.' : registrar.checked && !sel.value && !tipoNuevo.value ? 'Elige el tipo del centro nuevo.' : desde.value && hasta.value && hasta.value <= desde.value ? 'La hora de salida debe ser después de la de llegada.' : desde.value < ventana.desde || hasta.value > ventana.hasta ? 'El horario queda fuera de la tanda.' : meds.value !== '' && (Number(meds.value) < 0 || Number(meds.value) > 200) ? 'Los médicos deben estar entre 0 y 200.' : '';
     if (msg) { e.preventDefault(); err.textContent = msg; }
   });
   let quitar = false;
@@ -7838,7 +7844,17 @@ async function editarParada(t, ventana, actual = null) {
   const ok = await dlg.espera;
   if (quitar) return null;
   if (!ok) return undefined;
-  const c = centros.find((x) => x.id === sel.value);
+  let c = centros.find((x) => x.id === sel.value);
+  if (!c && registrar.checked && otro.value.trim()) {
+    try {
+      c = (await api('POST', '/api/territorio/establecimientos', { nombre: otro.value.trim(), tipo: tipoNuevo.value, provincia: t.provincia, municipio: t.municipio })).item;
+      aviso(`Listo. ${c.nombre} quedó registrado en ${t.municipio}.`, 'ok');
+    } catch (e) {
+      // Si ya existía con ese nombre, se usa el que está registrado.
+      try { c = (await api('GET', `/api/territorio/establecimientos?${new URLSearchParams({ provincia: t.provincia, municipio: t.municipio })}`)).items.find((x) => x.nombre.toLowerCase() === otro.value.trim().toLowerCase()); } catch { c = null; }
+      aviso(c ? `${c.nombre} ya estaba registrado: se usó ese.` : `No se pudo registrar el centro: ${e.message} Quedó como lugar sin registrar.`, c ? 'ok' : 'error');
+    }
+  }
   return { establecimientoId: c?.id ?? null, nombre: c?.nombre ?? otro.value.trim(), tipo: c?.tipo ?? null, desde: desde.value || null, hasta: hasta.value || null, medicos: meds.value === '' ? null : Math.round(Number(meds.value)) };
 }
 /** Médicos de un centro con su especialidad. La administración y la gerencia los escriben o los cargan de un Excel o PDF. */
@@ -8163,6 +8179,39 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
           : d.costo && !libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático sin combustible'), h('strong', {}, RD((d.costo.comida ?? 0) + (d.costo.hotel ?? 0))), h('small', {}, d.costo.km == null ? 'Faltan los km' : 'Falta el rendimiento o el precio'))
           : libre ? h('p', { class: 'pr-costo' }, h('span', {}, 'Viático'), h('strong', {}, RD(0))) : null));
   }
+  /** Copiar días ya programados de una semana a otra (por ejemplo, la semana 1 en la 3). Nada se copia solo. */
+  async function copiarSemana() {
+    const DOW = (d) => diaPR(d.fecha).getDay();
+    const resumen = (d) => [d.am?.municipio ?? d.am?.texto, d.pm?.municipio ?? d.pm?.texto].filter(Boolean).filter((x, i, xs) => xs.indexOf(x) === i).join(' y ') || 'Sin ruta';
+    const desde = h('select', { id: 'cs-desde' }, ...semanas.map((w) => h('option', { value: w, selected: w === prEstado.semana }, `Semana ${w}`)));
+    const hacia = h('select', { id: 'cs-hacia' });
+    const casillas = h('div', { style: 'display:grid;gap:.35rem', role: 'group', 'aria-label': 'Días que se copian' });
+    const aviso2 = h('p', { class: 'hint', 'aria-live': 'polite' });
+    const pintarOpc = () => {
+      const w = Number(desde.value);
+      hacia.replaceChildren(...semanas.filter((x) => x !== w).map((x) => h('option', { value: x }, `Semana ${x}`)));
+      const xs = dias.filter((d) => d.semana === w && (d.am || d.pm));
+      casillas.replaceChildren(...xs.map((d) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: d.fecha, checked: true }), h('span', {}, `${DIAS_SEM[DOW(d)]} ${diaCorto(d.fecha)}: ${resumen(d)}`))));
+      aviso2.textContent = xs.length ? 'Cada día se copia al mismo día de la otra semana: mañana, tarde, lugares, km y si duerme fuera. Lo que tenga ese día se reemplaza.' : 'Esa semana no tiene días programados.';
+    };
+    desde.addEventListener('change', pintarOpc); pintarOpc();
+    const campo2 = (id, l, el) => h('div', { class: 'field' }, h('label', { for: id }, l), el);
+    const dlg = dialogoPR('Copiar semana', [h('div', { class: 'form-fila' }, campo2('cs-desde', 'Copiar de', desde), campo2('cs-hacia', 'A la', hacia)), h('p', { style: 'margin:.5rem 0 .25rem;font-weight:600' }, 'Días que se copian'), casillas, aviso2], { ok: 'Copiar' });
+    if (!(await dlg.espera)) return;
+    const w = Number(hacia.value); const fechas = [...casillas.querySelectorAll('input:checked')].map((x) => x.value);
+    if (!w || !fechas.length) { aviso('No se copió nada: elige la semana y al menos un día.', 'info'); return; }
+    let copiados = 0; const faltan = [];
+    for (const f of fechas) {
+      const src = dias.find((d) => d.fecha === f);
+      const j = dias.findIndex((d) => d.semana === w && DOW(d) === DOW(src));
+      if (j < 0) { faltan.push(DIAS_SEM[DOW(src)].toLowerCase()); continue; }
+      const copia = (t) => (t ? JSON.parse(JSON.stringify(t)) : t);
+      dias[j] = { ...dias[j], am: copia(src.am), pm: copia(src.pm), extra: copia(src.extra ?? []), km: src.km ?? null, kmManual: src.kmManual ?? false, kmFuente: src.kmFuente ?? null, duermeFuera: Boolean(src.duermeFuera), duermeFueraManual: Boolean(src.duermeFueraManual), repiteDe: null };
+      copiados++;
+    }
+    prEstado.semana = w; marcar();
+    aviso(`Listo: ${copiados} día(s) copiados a la semana ${w}.${faltan.length ? ` La semana ${w} no tiene ${faltan.join(', ')} en este mes.` : ''} Revisa y pulsa "Guardar cambios".`, 'ok');
+  }
   function pintarSemana() {
     const lista = dias.map((d, i) => [d, i]).filter(([d]) => d.semana === prEstado.semana);
     const sinUbicar = dias.flatMap((d) => [d.am, d.pm]).filter((t) => t && !t.municipio).length;
@@ -8170,6 +8219,7 @@ function detallePlan(plan, { editable = false, div = null } = {}) {
     return [
       sinUbicar && editable ? h('div', { class: 'aviso' }, `${sinUbicar} tanda(s) sin municipio. Tócalas para decir dónde quedan; el sistema lo recordará.`) : null,
       h('div', { class: 'pr-sem-barra' }, segmentos('Semanas del mes', semanas.map((s) => [s, `Semana ${s}`]), prEstado.semana, (s) => { prEstado.semana = s; pintar(); }),
+        editable && semanas.length > 1 ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: copiarSemana }, 'Copiar semana…') : null,
         h('p', { class: 'pr-sem-total' }, `Viáticos de la semana: `, h('strong', {}, RD(totSem)))),
       h('ol', { class: 'pr-dias', 'aria-label': `Días de la semana ${prEstado.semana}` }, lista.map(([d, i]) => filaDia(d, i))),
     ];
