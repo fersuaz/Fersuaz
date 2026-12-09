@@ -146,6 +146,18 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     const mala = dias.map((d, i) => (i === i0 ? { ...d, am: { ...d.am, paradas: [{ nombre: 'Hospital Ejemplo', desde: '11:00', hasta: '10:00' }] } } : d));
     assert.equal((await call('POST', '/api/planes-ruta', { representanteId: rep.u.id, mes: '2026-11', dias: mala }, adm.t)).status, 422, 'la salida va después de la llegada');
     assert.ok(gu.body.item.costos.totales.combustible > 0 && gu.body.item.costos.totales.comida > 0);
+    // Mantenimiento del vehículo (cambio de aceite): aparte y sumado al total; solo administración o gerencia.
+    const antes = gu.body.item.costos.totales;
+    assert.equal(antes.mantenimiento, 0);
+    assert.equal((await call('POST', `/api/planes-ruta/representante/${rep.u.id}/mantenimiento`, { mes: '2026-11', monto: 2500 }, rep.t)).status, 403);
+    assert.equal((await call('POST', `/api/planes-ruta/representante/${rep.u.id}/mantenimiento`, { mes: '2026-11', monto: -5 }, adm.t)).status, 422);
+    const mt = await call('POST', `/api/planes-ruta/representante/${rep.u.id}/mantenimiento`, { mes: '2026-11', monto: '2,500', nota: 'Cambio de aceite (Ejemplo)' }, ger.t);
+    assert.equal(mt.status, 200, JSON.stringify(mt.body)); assert.equal(mt.body.monto, 2500);
+    const conM = (await call('GET', '/api/planes-ruta?mes=2026-11', null, adm.t)).body.items.find((x) => x.id === rep.u.id || x.representanteId === rep.u.id || x.plan).plan.totales;
+    assert.deepEqual([conM.mantenimiento, conM.mantenimientoNota], [2500, 'Cambio de aceite (Ejemplo)']);
+    assert.equal(conM.total, Math.round((antes.total + 2500) * 100) / 100, 'se suma al total');
+    assert.equal(conM.comida, antes.comida); assert.equal(conM.hotel, antes.hotel);
+    assert.ok((await store.listAudit({ actions: ['plan_mantenimiento'] })).length === 1);
     assert.ok(gu.body.item.dias.some((d) => d.feriado === 'Día de la Constitución' && d.seTrabaja === false));
     // Aprendió dónde queda Palenque: el próximo archivo ya lo ubica
     const vp2 = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, adm.t);

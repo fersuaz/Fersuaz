@@ -478,6 +478,10 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     if (maxT && maxT < semanas) avisos.push(`Este mes tiene ${semanas} semanas: la semana ${semanas} repite la semana ${((semanas - 1) % maxT) + 1}.`);
     const conKm = conMapa ? await calcularKm(f.dias, base) : f.dias;
     const c = costearPlan(conKm, base);
+    // Mantenimiento del vehículo (cambio de aceite): presupuesto del mes, en su propia línea y sumado al total.
+    const [mant] = await data.list('planMantenimiento', { representanteId: p.representanteId, mes });
+    const mantenimiento = mant ? Number(mant.monto) || 0 : 0;
+    c.totales = { ...c.totales, mantenimiento, mantenimientoNota: mant?.nota ?? null, total: Math.round((c.totales.total + mantenimiento) * 100) / 100 };
     if (!base.perfil) c.avisos.unshift('El representante no tiene perfil de viático (vehículo, residencia, comida): los costos quedan pendientes.');
     if (!mapas?.activo) c.avisos.push('El mapa no está conectado: escribe los km de cada día.');
     return { dias: c.dias, costos: { totales: c.totales, porProvincia: c.porProvincia, porMunicipio: c.porMunicipio, avisos: [...avisos, ...c.avisos] } };
@@ -563,6 +567,22 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
   }
   const avisar = (id, m) => { if (notificar) Promise.resolve(notificar(id, m)).catch(() => {}); };
 
+  /** Presupuesto de mantenimiento del vehículo (cambio de aceite) de un representante para un mes. 0 lo quita. */
+  async function mantenimiento(actor, representanteId, { mes, monto, nota } = {}) {
+    permitir(activo(actor) && ['administrador', 'gerencia'].includes(actor.role), 'Solo la administración o la gerencia asignan el mantenimiento del vehículo.');
+    const rep = await repDe(representanteId);
+    if (!mesOk(mes)) invalido({ mes: 'Elige el mes.' });
+    const n = Number(String(monto ?? '').replace(/[,\s]|RD\$?/gi, ''));
+    if (!Number.isFinite(n) || n < 0 || n > 200000) invalido({ monto: 'Escribe un monto entre RD$0 y RD$200,000.' });
+    const valor = Math.round(n * 100) / 100;
+    const txt = normalizeName(nota).slice(0, 200) || null;
+    const [prev] = await data.list('planMantenimiento', { representanteId: rep.id, mes });
+    const out = prev ? await data.update('planMantenimiento', prev.id, { monto: valor, nota: txt, asignadoPor: actor.id })
+      : await data.insert('planMantenimiento', { representanteId: rep.id, mes, monto: valor, nota: txt, asignadoPor: actor.id });
+    await audit({ actorId: actor.id, action: 'plan_mantenimiento', entity: 'plan_mantenimiento', entityId: out.id, before: prev ? { monto: Number(prev.monto), nota: prev.nota ?? null } : null, after: { representanteId: rep.id, mes, monto: valor, nota: txt } });
+    return { mes, monto: valor, nota: txt };
+  }
+
   async function aprobar(actor, id) {
     permitir(esAdmin(actor), 'Solo el administrador aprueba el plan de ruta.');
     const p = await data.get('planesRuta', String(id));
@@ -624,5 +644,5 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
       return adj.clave;
     } catch { return null; } // la foto no impide registrarse; la puede subir después en Mi cuenta
   }
-  return { importar, guardar, aprobar, ver, mio, listar, fotoRegistro, feriados: async (actor) => { permitir(activo(actor)); return feriados(); }, guardarFeriados, subirFoto, fotoDe, leerPlanRuta };
+  return { mantenimiento, importar, guardar, aprobar, ver, mio, listar, fotoRegistro, feriados: async (actor) => { permitir(activo(actor)); return feriados(); }, guardarFeriados, subirFoto, fotoDe, leerPlanRuta };
 }
