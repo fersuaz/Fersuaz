@@ -120,7 +120,10 @@ test('vouchers: carga, duplicado, fecha futura, permisos y aprobación', async (
 test('comisiones: sin configuración no se inventa el porcentaje', async () => {
   const { server, call, t } = await setup();
   try {
-    const r = await call('GET', '/api/comisiones/resumen', null, t.dep);
+    // La dependiente no ve montos de comisión (prototipo aprobado); la gestión sí.
+    assert.equal((await call('GET', '/api/comisiones/resumen', null, t.dep)).status, 403);
+    const depId = (await call('GET', '/api/auth/me', null, t.dep)).body.user.id;
+    const r = await call('GET', `/api/comisiones/resumen?dependienteId=${depId}`, null, t.finanzas);
     assert.equal(r.body.configurado, false);
   } finally { server.close(); }
 });
@@ -139,7 +142,8 @@ test('PDF: 100 vouchers de Tio-Dex a RD$500 al 10 % = RD$5,000; cierre inmutable
     // cierre bloqueado mientras haya pendientes
     assert.equal((await call('POST', '/api/comisiones/cierres', { dependienteId: (await call('GET', '/api/auth/me', null, t.dep)).body.user.id, periodo: '2026-11-Q1' }, t.finanzas)).status, 409);
     for (const id of ids) { await completarRevision(setup.data, call, t.supervisor, 'vouchers', id); await call('POST', `/api/vouchers/${id}/aprobar`, {}, t.supervisor); }
-    const r = await call('GET', '/api/comisiones/resumen?periodo=2026-11-Q1', null, t.dep);
+    const depId0 = (await call('GET', '/api/auth/me', null, t.dep)).body.user.id;
+    const r = await call('GET', `/api/comisiones/resumen?periodo=2026-11-Q1&dependienteId=${depId0}`, null, t.finanzas);
     assert.equal(r.body.ventasAprobadas, 50000); assert.equal(r.body.comision, 5000); assert.equal(r.body.vouchers.aprobados, 100);
 
     const depId = (await call('GET', '/api/auth/me', null, t.dep)).body.user.id;
@@ -153,7 +157,7 @@ test('PDF: 100 vouchers de Tio-Dex a RD$500 al 10 % = RD$5,000; cierre inmutable
 
     // porcentaje propio por dependiente
     await call('POST', '/api/comisiones/config', { dependienteId: depId, porcentaje: 12.5 }, t.gerente);
-    assert.equal((await call('GET', '/api/comisiones/resumen?periodo=2026-11-Q1', null, t.dep)).body.porcentaje, 12.5);
+    assert.equal((await call('GET', `/api/comisiones/resumen?periodo=2026-11-Q1&dependienteId=${depId0}`, null, t.finanzas)).body.porcentaje, 12.5);
     // otro dependiente no ve el resumen ajeno
     assert.equal((await call('GET', `/api/comisiones/resumen?dependienteId=${depId}`, null, t.dep2)).status, 403);
   } finally { server.close(); }

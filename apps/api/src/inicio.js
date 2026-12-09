@@ -68,7 +68,6 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
 
   async function dependiente(me) {
     const { farmacia, candidatas } = await farmaciaDe(me);
-    const resumen = await c.comisiones.resumen(me, me.id);
     const vs = await c.vouchers.listar(me, {});
     const meses = {};
     for (const x of vs.filter((y) => y.estado === 'aprobado')) { const m = x.fecha.slice(0, 7); meses[m] = r2((meses[m] ?? 0) + x.total); }
@@ -80,7 +79,6 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
       farmacia: farmacia && { id: farmacia.id, nombre: farmacia.nombre, provincia: farmacia.provincia, municipio: farmacia.municipio, sector: farmacia.sector ?? null, direccion: farmacia.direccion ?? null, telefono: farmacia.telefono ?? null, lat: farmacia.lat ?? null, lng: farmacia.lng ?? null },
       farmaciaEscrita: { nombre: me.pharmacy ?? null, provincia: me.province ?? null },
       candidatas: candidatas.map((f) => ({ id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio, sector: f.sector ?? null })),
-      comision: resumen,
       vouchers: { total: vs.length, porEstado: contar(vs, 'estado'), ventasPorMes: ultimos },
     };
   }

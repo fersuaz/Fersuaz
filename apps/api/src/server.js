@@ -49,6 +49,7 @@ import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
+import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCalendario } from './calendario.js';
 
@@ -216,6 +217,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), lineasVenta: (items) => c.lineasVenta(items), lector: lectorIA, now: now ?? (() => new Date()) });
   const altas = createAltaRepresentantes({ store, t, v, data });
   const acceso = createAcceso({ store, altas, data });
+  const miProgreso = createMiProgreso({ data, users: store, hoy: () => hoyRD(now ? now() : new Date()) });
   const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
 
   // Registro automático desde Google Maps (recorre municipios y guarda lo que falte)
@@ -488,7 +490,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
   // Aportes a médicos (anual, mensual y rango)
   ruta('GET', '/api/aportes', async ({ me, q }) => aportes.listar(me, { tipo: q.get('tipo') || undefined }));
-  ruta('GET', '/api/aportes/mios', async ({ me }) => aportes.mios(me));
+  // El médico ve sus aportes sin montos (modalidad, estado y metas); su avance está en /api/mi-progreso.
+  ruta('GET', '/api/aportes/mios', async ({ me }) => { const r = await aportes.mios(me); return { ...r, items: r.items.map(aporteSinMontos) }; });
+  ruta('GET', '/api/mi-progreso', async ({ me }) => miProgreso.ver(me));
   ruta('POST', '/api/medico/aporte/cambio', async ({ me, body }) => aportes.solicitarCambio(me, body ?? {}));
   // Médicos registrados sin aporte, y unir su cuenta con la ficha que ya existía (la del Excel) para no duplicar.
   ruta('GET', '/api/aportes/por-asignar', async ({ me }) => aportes.porAsignar(me));
@@ -513,7 +517,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p }) => aportes.verConfig(me, p[1]));
   ruta('POST', /^\/api\/aportes\/config\/(anual|mensual|rango)$/, async ({ me, p, body }) => ({ item: await aportes.guardarConfig(me, p[1], body ?? {}) }));
   ruta('POST', '/api/aportes/participaciones', async ({ me, body }) => ({ item: await aportes.guardarParticipacion(me, body ?? {}) }));
-  ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => ({ item: await aportes.detalle(me, p[1]) }));
+  ruta('GET', /^\/api\/aportes\/participaciones\/([\w-]+)$/, async ({ me, p }) => { if (me.role === 'medico') throw new AuthError(403, 'Tu avance está en Mi apoyo.'); return { item: await aportes.detalle(me, p[1]) }; });
   ruta('POST', /^\/api\/aportes\/participaciones\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await aportes.cambiarEstado(me, p[1], body ?? {}) }));
   ruta('GET', /^\/api\/aportes\/medicos\/([\w-]+)\/banco$/, async ({ me, p }) => banco.verMedico(me, p[1]));
   ruta('POST', '/api/aportes/corte', async ({ me, body }) => ({ item: await aportes.corte(me, body ?? {}) }));
@@ -572,7 +576,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { hechos: r.hechos, errores: r.errores };
   }, { limite: 512 * 1024 });
   ruta('GET', '/api/vouchers/dependientes', async ({ me }) => ({ items: await c.vouchers.dependientesDeZona(me) }));
-  ruta('GET', '/api/vouchers/porcentaje', async ({ me, q }) => ({ item: await c.vouchers.porcentaje(me, q.get('dependienteId')) }));
+  ruta('GET', '/api/vouchers/porcentaje', async ({ me, q }) => { sinComision(me); return { item: await c.vouchers.porcentaje(me, q.get('dependienteId')) }; });
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => {
     const item = await c.vouchers.decidir(me, p[1], p[2] === 'aprobar', body?.motivo, { corregible: body?.corregible });
     if (item.registradoPor && item.registradoPor !== item.dependienteId) avisar(() => n.notificar(item.registradoPor, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Se aprobó un voucher que cargaste' : 'Se rechazó un voucher que cargaste', texto: `Voucher del ${item.fecha} de ${item.farmacia ?? 'la farmacia'} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })}${item.estado !== 'aprobado' && item.motivo ? `. Motivo: ${item.motivo}` : '.'}`, enlace: '#misVouchers' }));
@@ -621,11 +625,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/anular$/, async ({ me, p }) => ({ item: await c.vouchers.anular(me, p[1]) }));
   ruta('GET', '/api/comisiones/config', async ({ me }) => c.comisiones.verConfig(me));
   ruta('POST', '/api/comisiones/config', async ({ me, body }) => ({ item: await c.comisiones.configurar(me, body) }));
-  ruta('GET', '/api/comisiones/resumen', async ({ me, q }) => c.comisiones.resumen(me, q.get('dependienteId') || me.id, q.get('periodo') || undefined));
-  ruta('GET', '/api/comisiones/cierres', async ({ me, q }) => ({ items: await c.comisiones.listarCierres(me, q.get('dependienteId') || (me.role === 'dependiente' ? me.id : undefined)) }));
+  const sinComision = (me) => { if (me.role === 'dependiente') throw new AuthError(403, 'Tu avance está en Mis meses.'); };
+  ruta('GET', '/api/comisiones/resumen', async ({ me, q }) => { sinComision(me); return c.comisiones.resumen(me, q.get('dependienteId') || me.id, q.get('periodo') || undefined); });
+  ruta('GET', '/api/comisiones/cierres', async ({ me, q }) => { sinComision(me); return { items: await c.comisiones.listarCierres(me, q.get('dependienteId')) }; });
   ruta('POST', '/api/comisiones/cierres', async ({ me, body }) => {
     const item = await c.comisiones.cerrar(me, body.dependienteId, body.periodo);
-    avisar(() => n.notificar(body.dependienteId, { tipo: 'comision', titulo: 'Tu comisión del período está lista', texto: `Se cerró tu comisión del período ${body.periodo}${item?.comision != null ? ` por RD$${Number(item.comision).toLocaleString('es-DO', { minimumFractionDigits: 2 })}` : ''}. Finanzas la paga a la cuenta de banco que registraste.`, enlace: '#comision' }));
+    avisar(() => n.notificar(body.dependienteId, { tipo: 'comision', titulo: 'Tus vouchers del período quedaron aprobados', texto: `La gestión revisó tus vouchers del período ${body.periodo}. Te avisaremos cuando el mes esté completo.`, enlace: '#misMeses' }));
     return [201, { item }];
   });
   ruta('GET', '/api/dependientes', async ({ me }) => {

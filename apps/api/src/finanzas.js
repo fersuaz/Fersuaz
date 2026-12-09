@@ -104,7 +104,8 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const fila = await data.update('cierres', c.id, { pagadoAt: new Date(now()).toISOString(), pagadoPor: actor.id, pagoReferencia: ref, pagoDestinatario: destinatario,
       pagoCuenta: { banco: cuenta.banco, tipo: cuenta.tipo, numero: enmascarar(cuenta.numero), titular: cuenta.titular ?? null } });
     await store.addAudit({ actorId: actor.id, action: 'comision_pagada', entity: 'cierre', entityId: c.id, after: { monto: r2(c.comision), neto: r2(c.comision), destinatario, referencia: ref, cuenta: enmascarar(cuenta.numero), periodo: c.periodo } });
-    if (notificar && dep) { try { await notificar(dep.id, { tipo: 'comision', titulo: 'Comisión pagada', texto: `Se registró el pago de tu comisión del ${fc(c.desde)} al ${fc(c.hasta)}: ${new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(c.comision)}${destinatario === 'farmacia' ? ', a la cuenta de tu farmacia' : ''}${ref ? `. Referencia: ${ref}` : ''}.`, enlace: '#comision' }); } catch { /* el aviso no detiene el pago */ } }
+    // Sin montos para la dependiente (prototipo aprobado): solo "mes aprobado y completo".
+    if (notificar && dep) { try { const mesTxt = new Intl.DateTimeFormat('es-DO', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${String(c.hasta).slice(0, 7)}-15T12:00:00Z`)); await notificar(dep.id, { tipo: 'comision', titulo: `${mesTxt[0].toUpperCase()}${mesTxt.slice(1)}: mes aprobado y completo`, texto: 'Gracias por acompañarnos un mes más. Puedes ver tus vouchers y tus meses en Mis meses.', enlace: '#misMeses' }); } catch { /* el aviso nunca bloquea el pago */ } }
     return fila;
   }
 
