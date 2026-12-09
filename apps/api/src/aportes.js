@@ -24,7 +24,7 @@ const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const nombreMes = (m) => `${MESES_ES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-export function createAportes({ data, audit = async () => {}, hoy, notificar = null, notificarRoles = null, correoMedico = null }) {
+export function createAportes({ data, audit = async () => {}, hoy, notificar = null, notificarRoles = null, correoMedico = null, usuarios = null }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para los aportes a médicos.') => { if (!ok) throw new HttpError(403, msg); };
   const invalido = (fields, msg = 'Revisa los datos marcados.') => { throw new HttpError(422, msg, fields); };
@@ -457,13 +457,64 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const abiertas = new Map();
     for (const p of parts) if (p.estadoManual !== 'cerrado') { if (!abiertas.has(p.medicoId)) abiertas.set(p.medicoId, []); abiertas.get(p.medicoId).push(p.tipo); }
     const lugar = (m) => [m.municipio, m.provincia].filter((x) => x && x !== POR_CONFIRMAR).join(', ') || null;
-    const items = medicos.filter((m) => m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon && !abiertas.has(m.id)).map((m) => ({
+    const pendiente = (m) => m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon && !abiertas.has(m.id);
+    const quitados = medicos.filter((m) => pendiente(m) && m.porAsignarQuitado).map((m) => ({ id: m.id, nombre: m.nombre, motivo: m.porAsignarQuitado.motivo ?? null, fecha: m.porAsignarQuitado.fecha ?? null }));
+    const items = medicos.filter((m) => pendiente(m) && !m.porAsignarQuitado).map((m) => ({
       id: m.id, nombre: m.nombre, especialidad: m.especialidad && m.especialidad !== POR_CONFIRMAR ? m.especialidad : null, lugar: lugar(m),
       lugares: (m.lugares ?? []).map((l) => l.nombre).filter(Boolean), cuentaPorAprobar: m.estado === 'pendiente',
       elegido: m.aporteConfirmado ?? m.aporteSolicitado ?? null, solicitud: solicitudDe(m), registrado: m.createdAt ?? null,
       parecidos: parecidosA(m, medicos).map((x) => ({ id: x.id, nombre: x.nombre, especialidad: x.especialidad && x.especialidad !== POR_CONFIRMAR ? x.especialidad : null, lugar: lugar(x), aportes: abiertas.get(x.id) ?? [], conCuenta: Boolean(x.usuarioId) })),
     }));
-    return { items: items.sort((a, b) => String(b.registrado ?? '').localeCompare(String(a.registrado ?? '')) || a.nombre.localeCompare(b.nombre, 'es')) };
+    // Cuentas de médico sin ficha activa: también salen, para que ningún médico registrado se quede fuera de los aportes.
+    const conFicha = new Set(medicos.filter((m) => m.usuarioId && m.estado !== 'inactivo' && !m.fusionadoCon).map((m) => m.usuarioId));
+    const sinFicha = usuarios ? (await usuarios.listUsers()).filter((u) => u.role === 'medico' && !['rechazado', 'inactivo'].includes(u.status) && !conFicha.has(u.id))
+      .map((u) => ({ id: `cuenta-${u.id}`, usuarioId: u.id, sinFicha: true, nombre: u.fullName, especialidad: null, lugar: null, lugares: [], cuentaPorAprobar: u.status === 'pendiente', elegido: null, solicitud: null, registrado: u.createdAt ?? null, parecidos: parecidosA({ id: null, nombre: u.fullName }, medicos).map((x) => ({ id: x.id, nombre: x.nombre, especialidad: x.especialidad && x.especialidad !== POR_CONFIRMAR ? x.especialidad : null, lugar: lugar(x), aportes: abiertas.get(x.id) ?? [], conCuenta: Boolean(x.usuarioId) })) })) : [];
+    const todos = [...items, ...sinFicha];
+    return { items: todos.sort((a, b) => String(b.registrado ?? '').localeCompare(String(a.registrado ?? '')) || a.nombre.localeCompare(b.nombre, 'es')), quitados };
+  }
+  const GESTIONAN = ['administrador', 'gerencia'];
+  async function registradoPorAsignar(actor, id) {
+    permitir(activo(actor) && GESTIONAN.includes(actor.role), 'Solo la administración o la gerencia ordenan los médicos por asignar.');
+    const m = await data.get('medicos', String(id));
+    if (!m || m.estado === 'inactivo' || m.fusionadoCon || !m.usuarioId) throw new HttpError(404, 'Ese médico ya no está por asignar.');
+    return m;
+  }
+  /** "No es el mismo": la ficha sugerida no es esta persona. Si ya no queda ninguna parecida con aporte, entra a la modalidad que eligió. */
+  async function noEsElMismo(actor, id, otroId) {
+    const m = await registradoPorAsignar(actor, id);
+    const otro = await data.get('medicos', String(otroId ?? ''));
+    if (!otro) invalido({ otroId: 'Esa ficha no existe.' });
+    const lista = [...new Set([...(m.noEsMismo ?? []), otro.id])];
+    const nuevo = await data.update('medicos', m.id, { noEsMismo: lista });
+    await audit({ actorId: actor.id, action: 'medico_no_es_mismo', entity: 'medico', entityId: m.id, after: { otroId: otro.id, otro: otro.nombre } });
+    const part = await enlazarMedico(nuevo, { actorId: actor.id });
+    return { enlazado: part ? { id: part.id, tipo: part.tipo } : null };
+  }
+  /** Quitar de "Por asignar" (por ejemplo, un registro de prueba). No borra la cuenta ni la ficha; se puede devolver. */
+  async function quitarDePorAsignar(actor, id, motivo) {
+    const m = await registradoPorAsignar(actor, id);
+    const mot = String(motivo ?? '').trim().slice(0, 300);
+    if (mot.length < 3) invalido({ motivo: 'Escribe por qué se quita.' });
+    await data.update('medicos', m.id, { porAsignarQuitado: { motivo: mot, fecha: hoy(), por: actor.id } });
+    await audit({ actorId: actor.id, action: 'medico_quitado_por_asignar', entity: 'medico', entityId: m.id, after: { motivo: mot } });
+    return { ok: true };
+  }
+  async function devolverAPorAsignar(actor, id) {
+    const m = await registradoPorAsignar(actor, id);
+    await data.update('medicos', m.id, { porAsignarQuitado: null });
+    await audit({ actorId: actor.id, action: 'medico_devuelto_por_asignar', entity: 'medico', entityId: m.id, before: m.porAsignarQuitado ?? null });
+    return { ok: true };
+  }
+  /** Una cuenta de médico sin ficha: se le crea su ficha (con su nombre) para poder unirla o asignarle aporte. */
+  async function crearFichaDeCuenta(actor, userId) {
+    permitir(activo(actor) && GESTIONAN.includes(actor.role), 'Solo la administración o la gerencia crean fichas.');
+    const u = usuarios ? await usuarios.findUserById(String(userId)) : null;
+    if (!u || u.role !== 'medico') throw new HttpError(404, 'Esa cuenta de médico no existe.');
+    const ya = (await data.list('medicos')).find((m) => m.usuarioId === u.id && m.estado !== 'inactivo' && !m.fusionadoCon);
+    if (ya) return { id: ya.id, ya: true };
+    const m = await data.insert('medicos', { nombre: u.fullName, usuarioId: u.id, especialidad: POR_CONFIRMAR, provincia: POR_CONFIRMAR, municipio: POR_CONFIRMAR, estado: u.status === 'activo' ? 'validado' : 'pendiente', fuente: 'registro', creadoPor: actor.id, lugares: [] });
+    await audit({ actorId: actor.id, action: 'medico_ficha_de_cuenta', entity: 'medico', entityId: m.id, after: { usuarioId: u.id } });
+    return { id: m.id };
   }
   /** El médico pide cambiar su modalidad. Solo queda la solicitud: la gerencia decide y hace el cambio. */
   async function solicitarCambio(actor, { tipo, motivo } = {}) {
@@ -707,5 +758,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
+  return { noEsElMismo, quitarDePorAsignar, devolverAPorAsignar, crearFichaDeCuenta, verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
 }

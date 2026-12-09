@@ -75,7 +75,7 @@ class ApiError extends Error { constructor(status, body) { super(body?.error || 
 // Después de cada acción que guarda, aprueba, cancela o rechaza algo, aparece un aviso que dice qué se hizo.
 let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\//;
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -2000,13 +2000,27 @@ function seccionImportarAportes() {
  * Médicos que se registraron en el portal y no están en ningún aporte: se unen con su ficha del Excel (si ya
  * existía, para no duplicar) o se asignan a un aporte.
  */
-function seccionPorAsignar(items, recargar) {
+function seccionPorAsignar(items, recargar, quitados = []) {
   const gestiona = puedeGestionAportes();
   const sub = (x) => (x ? h('small', { class: 'hint', style: 'display:block' }, x) : null);
   const NOM = { anual: 'Anual', mensual: 'Mensual', rango: 'Por rango' };
   const unir = async (m, ex) => {
     if (!(await confirmar(`Unir a ${m.nombre}`, `Su cuenta del portal queda en la ficha "${ex.nombre}"${ex.aportes.length ? ` (${ex.aportes.map((t) => NOM[t].toLowerCase()).join(', ')})` : ''}, con su historial de aportes, recetas y cuenta de banco. La ficha que creó al registrarse queda inactiva; no se borra y queda en la auditoría.`, { okTexto: 'Unir' }))) return;
     try { await api('POST', `/api/aportes/por-asignar/${m.id}/vincular`, { existenteId: ex.id }); cache.catMed = null; aviso(`Listo. ${m.nombre} quedó unido a su ficha.`, 'ok'); recargar(); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+  };
+  const noEs = async (m, x) => {
+    try {
+      const r = await api('POST', `/api/aportes/por-asignar/${m.id}/no-es-el-mismo`, { otroId: x.id });
+      aviso(r.enlazado ? `Listo. ${x.nombre} ya no se sugiere, y ${m.nombre} entró al ${APORTE_NOMBRE[r.enlazado.tipo].toLowerCase()} que eligió.` : `Listo. ${x.nombre} ya no se sugiere para ${m.nombre}.`, 'ok'); recargar();
+    } catch (e) { aviso(e.message, 'error'); }
+  };
+  const quitar = async (m) => {
+    const motivo = await confirmar(`Quitar a ${m.nombre} de Por asignar`, 'Sale de esta lista. No se borra su cuenta ni su ficha, y se puede devolver desde "Quitados".', { okTexto: 'Quitar', pedirMotivo: true, etiquetaMotivo: '¿Por qué se quita? (por ejemplo: registro de prueba)' });
+    if (motivo == null) return;
+    try { await api('POST', `/api/aportes/por-asignar/${m.id}/quitar`, { motivo: typeof motivo === 'string' ? motivo : '' }); aviso(`Listo. ${m.nombre} salió de Por asignar.`, 'ok'); recargar(); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+  };
+  const crearFicha = async (m) => {
+    try { await api('POST', `/api/aportes/por-asignar/cuenta/${m.usuarioId}/ficha`); cache.catMed = null; aviso(`Listo. ${m.nombre} ya tiene su ficha: ahora puedes unirla o asignarle el aporte.`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); }
   };
   const asignar = async (m) => {
     const t = m.elegido ?? 'anual';
@@ -2019,11 +2033,20 @@ function seccionPorAsignar(items, recargar) {
       { t: 'Aporte que eligió', v: (m) => [m.elegido ? h('span', { class: 'chip' }, NOM[m.elegido]) : 'Sin elegir', m.solicitud ? sub(`Pidió cambiar a ${NOM[m.solicitud.tipo].toLowerCase()}`) : null] },
       { t: '¿Ya estaba registrado?', v: (m) => (m.parecidos.length ? h('ul', { class: 'pa-parecidos' }, ...m.parecidos.map((x) => h('li', {},
         h('div', {}, h('strong', {}, x.nombre), sub([x.especialidad, x.lugar, x.aportes.length ? `Aporte ${x.aportes.map((t) => NOM[t].toLowerCase()).join(', ')}` : 'Sin aporte', x.conCuenta ? 'Ya tiene cuenta' : null].filter(Boolean).join(' · '))),
-        gestiona && !x.conCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', 'aria-label': `Unir a ${m.nombre} con la ficha ${x.nombre}`, onclick: () => unir(m, x) }, 'Es el mismo') : null))) : h('span', { class: 'hint' }, 'No encontramos una ficha parecida.')) },
-      { t: '', clase: 'td-acciones', v: (m) => (gestiona ? h('span', { class: 'acciones', style: 'margin:0;justify-content:flex-end;flex-wrap:wrap' },
-        h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { const ex = await elegirFichaExistente(m); if (ex) await unir(m, ex); } }, 'Unir con otra ficha…'),
-        h('button', { class: 'btn btn-peq', type: 'button', onclick: () => asignar(m) }, m.elegido ? `Asignar ${NOM[m.elegido].toLowerCase()}` : 'Asignar aporte')) : null) },
+        gestiona && !m.sinFicha ? h('span', { class: 'acciones', style: 'margin:.35rem 0 0;gap:.4rem' },
+          !x.conCuenta ? h('button', { class: 'btn-sec btn-peq', type: 'button', 'aria-label': `Unir a ${m.nombre} con la ficha ${x.nombre}`, onclick: () => unir(m, x) }, 'Es el mismo') : null,
+          h('button', { class: 'btn-sec btn-peq', type: 'button', 'aria-label': `${x.nombre} no es ${m.nombre}`, onclick: () => noEs(m, x) }, 'No es el mismo')) : null))) : h('span', { class: 'hint' }, 'No encontramos una ficha parecida.')) },
+      { t: '', clase: 'td-acciones', v: (m) => (!gestiona ? null : m.sinFicha
+        ? h('span', { class: 'acciones', style: 'margin:0;justify-content:flex-end;flex-wrap:wrap' }, h('span', { class: 'chip pendiente' }, 'Cuenta sin ficha'), h('button', { class: 'btn btn-peq', type: 'button', onclick: () => crearFicha(m) }, 'Crear su ficha'))
+        : h('span', { class: 'acciones', style: 'margin:0;justify-content:flex-end;flex-wrap:wrap' },
+          h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { const ex = await elegirFichaExistente(m); if (ex) await unir(m, ex); } }, 'Unir con otra ficha…'),
+          h('button', { class: 'btn btn-peq', type: 'button', onclick: () => asignar(m) }, m.elegido ? `Asignar ${NOM[m.elegido].toLowerCase()}` : 'Asignar aporte'),
+          h('button', { class: 'btn-enlace', type: 'button', style: 'color:var(--alerta)', onclick: () => quitar(m) }, 'Quitar de esta lista'))) },
     ], items, ['No hay médicos por asignar', 'Todos los médicos registrados en el portal ya están en un aporte.'], { exportar: { nombre: 'medicos-por-asignar', titulo: 'Médicos por asignar' } }),
+    quitados.length ? h('details', { class: 'tarjeta', style: 'margin-top:1rem' }, h('summary', { style: 'cursor:pointer;font-weight:600;color:var(--marino)' }, `Quitados de esta lista (${fmtN.format(quitados.length)})`),
+      h('ul', { style: 'list-style:none;padding:0;margin:.75rem 0 0;display:grid;gap:.5rem' }, ...quitados.map((q) => h('li', { style: 'display:flex;justify-content:space-between;gap:1rem;align-items:center;flex-wrap:wrap' },
+        h('span', {}, h('strong', {}, q.nombre), sub([q.motivo, q.fecha ? fecha(q.fecha) : null].filter(Boolean).join(' · '))),
+        gestiona ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { try { await api('POST', `/api/aportes/por-asignar/${q.id}/devolver`); aviso(`${q.nombre} volvió a Por asignar.`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); } } }, 'Devolver') : null)))) : null,
   ];
 }
 /** Busca a mano la ficha existente (por ejemplo, la importada del Excel) con la que se une un médico registrado. */
@@ -2031,19 +2054,44 @@ async function elegirFichaExistente(m) {
   const [cat, lista] = await Promise.all([catalogoMedicos(), api('GET', '/api/aportes').catch(() => ({ items: [] }))]);
   const conAporte = new Map();
   for (const p of lista.items ?? []) if (p.estadoManual !== 'cerrado') conAporte.set(p.medicoId, [...(conAporte.get(p.medicoId) ?? []), APORTE_NOMBRE[p.tipo].toLowerCase()]);
-  const opciones = cat.items.filter((x) => x.id !== m.id && !x.usuarioId).sort((a, b) => (conAporte.has(b.id) - conAporte.has(a.id)) || a.nombre.localeCompare(b.nombre, 'es'));
-  const sel = h('select', { id: 'pa-ficha', size: 8 }, ...opciones.map((x) => h('option', { value: x.id }, `${x.nombre}${x.especialidad ? `, ${x.especialidad}` : ''}${x.municipio ? ` (${x.municipio})` : ''}${conAporte.has(x.id) ? ` · ${conAporte.get(x.id).join(', ')}` : ''}`)));
+  const fichas = cat.items.filter((x) => x.id !== m.id && !x.usuarioId);
+  // Búsqueda sin tildes y en cualquier orden: "taveras juan" encuentra "Juan José Taveras Sosa".
+  const sinT = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const util = (v) => v && v !== 'Por confirmar';
+  const valores = (k, base = fichas) => [...new Set(base.map((x) => x[k]).filter(util))].sort((a, b) => a.localeCompare(b, 'es'));
+  const opc = (el, xs, todos) => { const v = el.value; el.replaceChildren(h('option', { value: '' }, todos), ...xs.map((x) => h('option', { value: x, selected: x === v }, x))); };
+  const q = h('input', { id: 'pa-q', type: 'search', autocomplete: 'off', placeholder: 'Nombre o apellido', value: String(m.nombre ?? '').split(' ').filter((w) => w.length > 2).slice(-2).join(' ') });
+  const prov = h('select', { id: 'pa-prov' }); const mun = h('select', { id: 'pa-mun' }); const esp = h('select', { id: 'pa-esp' });
+  opc(prov, valores('provincia'), 'Todas las provincias'); opc(mun, valores('municipio'), 'Todos los municipios'); opc(esp, valores('especialidad'), 'Todas las especialidades');
+  const res = h('div', { role: 'radiogroup', 'aria-label': 'Fichas encontradas', style: 'display:grid;gap:.4rem;max-height:46vh;overflow:auto;padding:.15rem' });
+  const cuenta = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:0' });
+  let elegido = null;
+  const pintar = () => {
+    const ts = sinT(q.value).split(/\s+/).filter(Boolean);
+    opc(mun, valores('municipio', prov.value ? fichas.filter((x) => x.provincia === prov.value) : fichas), 'Todos los municipios');
+    const xs = fichas.filter((x) => (!prov.value || x.provincia === prov.value) && (!mun.value || x.municipio === mun.value) && (!esp.value || x.especialidad === esp.value) && ts.every((t) => sinT(x.nombre).includes(t)))
+      .sort((a, b) => (conAporte.has(b.id) - conAporte.has(a.id)) || a.nombre.localeCompare(b.nombre, 'es'));
+    cuenta.textContent = xs.length ? `${fmtN.format(xs.length)} ficha(s)${xs.length > 60 ? '. Se muestran las primeras 60: escribe más para afinar.' : '.'}` : 'No hay fichas con esos filtros.';
+    if (elegido && !xs.some((x) => x.id === elegido)) elegido = null;
+    res.replaceChildren(...xs.slice(0, 60).map((x) => h('label', { class: 'opcion-tarjeta', style: 'margin:0' },
+      h('input', { type: 'radio', name: 'pa-ficha', value: x.id, checked: x.id === elegido, onchange: () => { elegido = x.id; } }),
+      h('span', {}, h('strong', {}, x.nombre), h('small', {}, [util(x.especialidad) ? x.especialidad : null, [x.municipio, x.provincia].filter(util).join(', ') || null, x.centro, conAporte.has(x.id) ? `Aporte ${conAporte.get(x.id).join(', ')}` : 'Sin aporte'].filter(Boolean).join(' · '))))));
+  };
+  for (const el of [prov, mun, esp]) el.addEventListener('change', pintar);
+  q.addEventListener('input', pintar);
   const err = h('div', { role: 'alert' });
+  const f = (id, et, el) => h('div', { class: 'field', style: 'margin:0' }, h('label', { for: id }, et), el);
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = `¿Con qué ficha se une ${m.nombre}?`;
-  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Busca su nombre como quedó en el Excel o en el catálogo. Solo salen fichas sin cuenta en el portal; las que ya tienen aporte salen primero.'),
-    h('div', { class: 'field' }, h('label', { for: 'pa-ficha' }, 'Ficha existente'), conBuscador(sel, 'Buscar la ficha por nombre')), err);
-  $('#dialogo-ok').textContent = 'Continuar';
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Busca la ficha que ya estaba cargada (por ejemplo, la del Excel). Al unirla, el médico sigue entrando con su mismo usuario, correo y contraseña. Solo salen fichas sin cuenta en el portal; las que ya tienen aporte salen primero.'),
+    f('pa-q', 'Nombre o apellido', q), h('div', { class: 'form-fila' }, f('pa-prov', 'Provincia', prov), f('pa-mun', 'Municipio', mun), f('pa-esp', 'Especialidad', esp)), cuenta, res, err);
+  pintar();
+  $('#dialogo-ok').textContent = 'Unir con esta ficha';
   for (;;) {
-    d.showModal();
-    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    d.showModal(); q.focus();
+    const ok = await new Promise((r) => d.addEventListener('close', () => r(d.returnValue === 'ok'), { once: true }));
     if (!ok) return null;
-    if (!sel.value) { err.replaceChildren(h('div', { class: 'aviso error' }, 'Elige la ficha.')); continue; }
-    const x = opciones.find((o) => o.id === sel.value);
+    if (!elegido) { err.replaceChildren(h('div', { class: 'aviso error' }, 'Elige la ficha en la lista.')); continue; }
+    const x = fichas.find((o) => o.id === elegido);
     return { id: x.id, nombre: x.nombre, aportes: (lista.items ?? []).filter((p) => p.medicoId === x.id && p.estadoManual !== 'cerrado').map((p) => p.tipo) };
   }
 }
@@ -2115,7 +2163,7 @@ V.aportes = async () => {
     S('medicos', 'Médicos',
       porAsignar.length ? h('div', { class: 'aviso' }, `${fmtN.format(porAsignar.length)} médico(s) registrado(s) en el portal todavía no están en ningún aporte. `, h('a', { href: `#aportes?tipo=${tipo}&sec=asignar` }, 'Ver por asignar')) : null,
       puedeGestionAportes() ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarParticipacion(tipo)) recargar(); } }, 'Agregar médico')) : null, tablaMedicos),
-    S('asignar', `Por asignar (${fmtN.format(porAsignar.length)})`, seccionPorAsignar(porAsignar, recargar)),
+    S('asignar', `Por asignar (${fmtN.format(porAsignar.length)})`, seccionPorAsignar(porAsignar, recargar, pend.quitados ?? [])),
     S('cerrar', 'Cerrar mes', h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'ap-mes' }, 'Mes'), mesIn)), cierre),
     S('config', 'Configuración', ...formConfigAporte(tipo, cfg, meds, recargar)),
     ['administrador', 'gerencia'].includes(yo.role) ? S('corte', 'Empezar desde cero', seccionCorteAportes(recargar)) : null,

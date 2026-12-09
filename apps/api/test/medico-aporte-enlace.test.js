@@ -166,3 +166,47 @@ test('médico: un aporte cerrado sin meses ni pagos no se le muestra; uno con hi
     assert.deepEqual(mios.map((p) => p.tipo).sort(), ['mensual', 'rango']);
   } finally { server.close(); }
 });
+
+test('Por asignar: "No es el mismo" lo manda a su modalidad, "Quitar" con motivo y "Devolver"; cuentas sin ficha también salen', async () => {
+  const { store, data, server, call, tg, registrar } = await montar();
+  try {
+    // Ejemplo: comparten dos nombres con un médico del Excel que tiene aporte, pero no son la misma persona.
+    const excel = await data.insert('medicos', { nombre: 'ALMONTE ANA ROJAS', especialidad: 'Ginecología', provincia: 'La Romana', municipio: 'La Romana', estado: 'validado', fuente: 'importado' });
+    await data.insert('aporteParticipaciones', { medicoId: excel.id, tipo: 'anual', fechaAceptacion: '2026-01-01', fechaInicio: '2026-01-01', medicamentos: [] });
+    const u = await registrar('ana@x.do', 'rango');
+    assert.equal((await call('POST', `/api/auth/requests/${u.id}/aprobar`, {}, tg)).status, 200);
+    const reg = (await data.list('medicos')).find((m) => m.usuarioId === u.id);
+    let pend = (await call('GET', '/api/aportes/por-asignar', null, tg)).body;
+    assert.deepEqual(pend.items.map((x) => x.id), [reg.id]); assert.deepEqual(pend.items[0].parecidos.map((x) => x.id), [excel.id]);
+
+    // No es el mismo: deja de sugerirse y entra al aporte por rango que eligió.
+    const tm = (await call('POST', '/api/auth/login', { email: 'ana@x.do', password: 'clave123456' })).body.token;
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg.id}/no-es-el-mismo`, { otroId: excel.id }, tm)).status, 403);
+    const ne = await call('POST', `/api/aportes/por-asignar/${reg.id}/no-es-el-mismo`, { otroId: excel.id }, tg);
+    assert.equal(ne.status, 200, JSON.stringify(ne.body)); assert.equal(ne.body.enlazado.tipo, 'rango');
+    assert.equal((await call('GET', '/api/aportes/por-asignar', null, tg)).body.items.length, 0);
+    assert.equal((await data.list('aporteParticipaciones', { medicoId: excel.id })).length, 1, 'la ficha del Excel no cambia');
+
+    // Un registro de prueba: se quita con motivo y se puede devolver.
+    const u2 = await store.createUser({ fullName: 'Prueba Dos', email: 'prueba@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'medico' });
+    const reg2 = await data.insert('medicos', { nombre: 'PRUEBA 2', usuarioId: u2.id, especialidad: 'Medicina general', provincia: 'Santiago', municipio: 'Santiago de los Caballeros', estado: 'validado', fuente: 'registro' });
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg2.id}/quitar`, { motivo: '' }, tg)).status, 422);
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg2.id}/quitar`, { motivo: 'Registro de prueba' }, tg)).status, 200);
+    pend = (await call('GET', '/api/aportes/por-asignar', null, tg)).body;
+    assert.equal(pend.items.some((x) => x.id === reg2.id), false); assert.deepEqual(pend.quitados.map((x) => [x.id, x.motivo]), [[reg2.id, 'Registro de prueba']]);
+    assert.ok(await data.get('medicos', reg2.id), 'no se borra la ficha');
+    assert.equal((await call('POST', `/api/aportes/por-asignar/${reg2.id}/devolver`, {}, tg)).status, 200);
+    assert.ok((await call('GET', '/api/aportes/por-asignar', null, tg)).body.items.some((x) => x.id === reg2.id));
+
+    // Cuenta de médico sin ficha: sale en Por asignar y se le crea la ficha.
+    const sin = await store.createUser({ fullName: 'Luis Ejemplo Peña', email: 'luis@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'medico' });
+    pend = (await call('GET', '/api/aportes/por-asignar', null, tg)).body;
+    const it = pend.items.find((x) => x.sinFicha);
+    assert.deepEqual([it.usuarioId, it.nombre], [sin.id, 'Luis Ejemplo Peña']);
+    const cf = await call('POST', `/api/aportes/por-asignar/cuenta/${sin.id}/ficha`, {}, tg);
+    assert.equal(cf.status, 200, JSON.stringify(cf.body));
+    pend = (await call('GET', '/api/aportes/por-asignar', null, tg)).body;
+    assert.equal(pend.items.some((x) => x.sinFicha), false); assert.ok(pend.items.some((x) => x.id === cf.body.id));
+    assert.equal((await store.listAudit({ actions: ['medico_no_es_mismo', 'medico_quitado_por_asignar', 'medico_ficha_de_cuenta'] })).length, 3);
+  } finally { server.close(); }
+});
