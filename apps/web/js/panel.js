@@ -8121,8 +8121,11 @@ async function fichaHtml(plan) {
   }
   const ini = String(r.nombre ?? '').split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('');
   const tanda = (x) => (x ? `${e(x.municipio ?? x.texto ?? '')}${x.lugar ? `<small>${e(x.lugar)}</small>` : ''}` : '<span class="libre">Libre</span>');
-  const filas = plan.dias.map((d) => `<tr${d.seTrabaja === false ? ' class="fer"' : ''}><td>${e(`${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}`)}${d.feriado ? `<small>Feriado: ${e(d.feriado)}${d.seTrabaja === false ? ', no se trabaja' : ''}</small>` : ''}</td><td>${tanda(d.am)}</td><td>${tanda(d.pm)}</td><td class="n">${d.costo?.total != null ? e(RD(d.costo.total)) : ''}</td></tr>`);
-  const porSemana = [...new Set(plan.dias.map((d) => d.semana))].map((s) => `<tr class="sem"><td colspan="4">Semana ${s}</td></tr>${plan.dias.map((d, i) => (d.semana === s ? filas[i] : '')).join('')}`).join('');
+  // Km del día entre la mañana y la tarde; si duerme fuera, "(Municipio-Hotel)" en rojo donde le toca el hotel.
+  const kmDia = (d) => { const k = d.seTrabaja === false ? null : d.costo?.km ?? d.km ?? null; return k != null ? e(fmtN.format(Math.round(k))) : ''; };
+  const hotelDe = (d) => { if (d.seTrabaja === false || !d.duermeFuera) return ''; const fin = d.pm?.municipio ? d.pm : d.am; const lugar = fin?.municipio ?? fin?.texto ?? ''; return lugar ? ` <span class="hotel">(${e(lugar)}-Hotel)</span>` : ' <span class="hotel">(Hotel)</span>'; };
+  const filas = plan.dias.map((d) => `<tr${d.seTrabaja === false ? ' class="fer"' : ''}><td>${e(`${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}`)}${d.feriado ? `<small>Feriado: ${e(d.feriado)}${d.seTrabaja === false ? ', no se trabaja' : ''}</small>` : ''}</td><td>${tanda(d.am)}</td><td class="n km">${kmDia(d)}</td><td>${tanda(d.pm)}${hotelDe(d)}</td><td class="n">${d.costo?.total != null ? e(RD(d.costo.total)) : ''}</td></tr>`);
+  const porSemana = [...new Set(plan.dias.map((d) => d.semana))].map((s) => `<tr class="sem"><td colspan="5">Semana ${s}</td></tr>${plan.dias.map((d, i) => (d.semana === s ? filas[i] : '')).join('')}`).join('');
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Ficha de ruta: ${e(r.nombre ?? '')}</title><style>
     @page { size: portrait; margin: 12mm; } * { box-sizing: border-box; }
     body { font-family: Figtree, Arial, sans-serif; color: #0F2A44; font-size: 9.5pt; margin: 0; }
@@ -8136,7 +8139,7 @@ async function fichaHtml(plan) {
     .datos { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; } .datos div { border: 1px solid #C7D6E3; border-radius: 8px; padding: 6px 8px; } .datos span { display: block; color: #52677A; font-size: 8pt; } .datos strong { font-size: 10.5pt; }
     table { width: 100%; border-collapse: collapse; } th { background: #003463; color: #fff; text-align: left; padding: 4px 6px; font-weight: 600; }
     td { padding: 3px 6px; border-bottom: 1px solid #C7D6E3; vertical-align: top; } td small { display: block; color: #52677A; } .n { text-align: right; white-space: nowrap; }
-    tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
+    tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; } .hotel { color: #C0462C; font-weight: 600; white-space: nowrap; } td.km { color: #003463; width: 44px; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
     tr { page-break-inside: avoid; } thead { display: table-header-group; } footer { margin-top: 8px; color: #52677A; font-size: 8pt; }
   </style></head><body>
   <header><p>Plan de ruta de ${e(mesLargo(plan.mes))}</p><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>
@@ -8145,7 +8148,7 @@ async function fichaHtml(plan) {
     <div class="total">${t ? `<span>Viáticos del mes</span><strong>${e(RD(t.total))}</strong><span>Sin salario</span>` : ''}</div></section>
   ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida</span><strong>${e(RD(t.comida))}</strong></div><div><span>Hotel</span><strong>${e(RD(t.hotel))}</strong></div><div><span>Mantenimiento del vehículo</span><strong>${e(RD(t.mantenimiento ?? 0))}</strong></div></div>` : ''}
   <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
-  <table><thead><tr><th>Día</th><th>Mañana</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
+  <table><thead><tr><th>Día</th><th>Mañana</th><th class="n">Km</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
   <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
   return html;
 }
