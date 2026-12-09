@@ -147,3 +147,23 @@ test('explicarSes: dice en español qué pasó con Amazon', async () => {
   assert.match(explicarSes('SES respondió 403: The security token included in the request is invalid'), /claves/);
   assert.match(explicarSes('SES respondió 403: User is not authorized to perform ses:SendEmail'), /permiso/);
 });
+
+test('verificación: si Amazon no entrega el código, nadie queda bloqueado y se dice el motivo', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const correo = { activo: true, async enviar() { throw new Error('SES respondió 400: Email address is not verified. The following identities failed the check'); } };
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), correo, sitio: 'https://fersuaz.net', sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  try {
+    await store.createUser({ fullName: 'Adm Ejemplo', email: 'adm@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'administrador' });
+    const t = (await call('POST', '/api/auth/login', { email: 'adm@x.do', password: 'clave123456' })).body.token;
+    assert.equal((await call('POST', '/api/correo/verificacion', { activa: true }, t)).status, 200);
+    assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.verificarCorreo, true);
+    const env = await call('POST', '/api/auth/verificar-correo/enviar', null, t);
+    assert.equal(env.status, 200); assert.equal(env.body.noEnviado, true); assert.match(env.body.motivo, /modo de prueba/);
+    assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.verificarCorreo, false, 'ya no se le pide');
+    assert.equal((await call('GET', '/api/correo/verificacion', null, t)).status, 200, 'puede entrar al panel y apagarla');
+    const pr = await call('POST', '/api/correo/prueba', null, t);
+    assert.equal(pr.status, 409); assert.match(pr.body.error, /modo de prueba/);
+  } finally { server.close(); }
+});
