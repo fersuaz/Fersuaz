@@ -7983,6 +7983,26 @@ async function importarPlan(rep, mes, alGuardar) {
 }
 
 /** Gastos del mes, explicados en palabras sencillas. */
+/** Presupuesto de mantenimiento del vehículo (cambio de aceite) del mes; se suma al total del plan. */
+async function editarMantenimiento(plan) {
+  const t = plan.costos?.totales ?? {};
+  const monto = h('input', { id: 'pm-monto', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: t.mantenimiento ? String(t.mantenimiento) : '', placeholder: 'Ejemplo: 2500' });
+  const nota = h('input', { id: 'pm-nota', type: 'text', maxlength: 200, value: t.mantenimientoNota ?? '', placeholder: 'Ejemplo: cambio de aceite y filtro' });
+  const err = h('div', { role: 'alert' });
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Mantenimiento del vehículo, ${mesLargo(plan.mes)}`;
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, `Presupuesto para el cambio de aceite de ${plan.representante?.nombre ?? 'este representante'} en ${mesLargo(plan.mes)}. Se muestra aparte y se suma al total del mes. Pon 0 para quitarlo.`),
+    h('label', { for: 'pm-monto', class: 'hint' }, 'Monto (RD$)'), monto, h('label', { for: 'pm-nota', class: 'hint' }, 'Nota (opcional)'), nota, err);
+  $('#dialogo-ok').textContent = 'Guardar';
+  for (;;) {
+    d.showModal(); monto.focus();
+    const ok = await new Promise((r) => d.addEventListener('close', () => r(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return;
+    try {
+      await api('POST', `/api/planes-ruta/representante/${plan.representante.id}/mantenimiento`, { mes: plan.mes, monto: monto.value.replace(/,/g, ''), nota: nota.value });
+      aviso('Listo. El mantenimiento del vehículo quedó en el plan y se sumó al total.', 'ok'); router(); return;
+    } catch (e) { err.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
 function gastosPlan(plan) {
   const c = plan.costos ?? {}; const t = c.totales; const nombre = plan.representante?.nombre?.split(' ')[0] ?? 'El representante';
   if (!t) return [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay gastos calculados'), 'Se calculan al guardar el plan.')];
@@ -7992,11 +8012,14 @@ function gastosPlan(plan) {
   return [
     h('div', { class: 'tarjeta pr-frase' },
       h('p', {}, `En ${mesLargo(plan.mes)}, ${nombre} trabaja ${t.diasTrabajo} día(s) en ${provs.length} provincia(s) y recorre unos ${fmtN.format(Math.round(t.km))} km. Para eso recibe `, h('strong', {}, RD(t.total)),
-        `: ${RD(t.combustible)} de combustible, ${RD(t.comida)} de comida${t.noches ? ` y ${RD(t.hotel)} de hotel por ${t.noches} noche(s) fuera de casa` : ''}.`),
+        `: ${RD(t.combustible)} de combustible, ${RD(t.comida)} de comida${t.noches ? `, ${RD(t.hotel)} de hotel por ${t.noches} noche(s) fuera de casa` : ''}${t.mantenimiento ? ` y ${RD(t.mantenimiento)} de mantenimiento del vehículo` : ''}.`),
       h('p', { class: 'hint' }, 'Comida: los días que regresa a casa, solo almuerzo. Los días que duerme fuera, desayuno, almuerzo y cena; si el hotel calificado incluye el desayuno, ese no se paga.'),
       h('p', { class: 'hint' }, 'Esto es solo viáticos. El salario se paga aparte y no está incluido aquí.')),
     h('div', { class: 'pr-kpis' }, kpi('Total del mes', RD(t.total)), kpi('Combustible', RD(t.combustible), `${fmtN.format(Math.round(t.km))} km`), kpi('Comida', RD(t.comida), t.noches ? `${t.diasTrabajo - t.noches} con almuerzo, ${t.noches} con 3 comidas` : `${t.diasTrabajo} almuerzo(s)`),
-      kpi('Hotel', RD(t.hotel), `${t.noches} noche(s)`), kpi('Feriados', fmtN.format(t.feriados), t.feriados ? 'Marcados en el plan' : 'Ninguno este mes')),
+      kpi('Hotel', RD(t.hotel), `${t.noches} noche(s)`),
+      h('div', { class: 'pr-kpi' }, h('span', {}, 'Mantenimiento del vehículo'), h('strong', {}, RD(t.mantenimiento ?? 0)), h('small', {}, t.mantenimientoNota ?? (t.mantenimiento ? 'Cambio de aceite' : 'Sin presupuesto este mes')),
+        ['administrador', 'gerencia'].includes(yo.role) && plan.representante?.id ? h('button', { class: 'btn-enlace', type: 'button', style: 'margin-top:.35rem;font-size:.85rem', onclick: () => editarMantenimiento(plan) }, t.mantenimiento ? 'Cambiar' : 'Asignar presupuesto') : null),
+      kpi('Feriados', fmtN.format(t.feriados), t.feriados ? 'Marcados en el plan' : 'Ninguno este mes')),
     (c.avisos ?? []).length ? h('div', { class: 'aviso' }, h('strong', {}, 'Revisa antes de aprobar'), h('ul', { class: 'pr-avisos' }, c.avisos.map((a) => h('li', {}, a)))) : null,
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Cuánto se gasta en cada provincia'),
       provs.length ? h('ul', { class: 'pr-barras' }, provs.map((p) => h('li', {},
@@ -8033,7 +8056,7 @@ async function fichaHtml(plan) {
     h1 { font: 600 17pt Poppins, Arial, sans-serif; color: #003463; margin: 0; } .pos { color: #246C8E; font-weight: 600; margin: 0 0 2px; }
     .chips { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; } .chips li { background: #fff; border: 1px solid #C7D6E3; border-radius: 99px; padding: 1px 8px; }
     .total { text-align: right; } .total strong { display: block; font: 600 15pt Poppins, Arial; color: #003463; } .total span { color: #52677A; }
-    .datos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; } .datos div { border: 1px solid #C7D6E3; border-radius: 8px; padding: 6px 8px; } .datos span { display: block; color: #52677A; font-size: 8pt; } .datos strong { font-size: 10.5pt; }
+    .datos { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; } .datos div { border: 1px solid #C7D6E3; border-radius: 8px; padding: 6px 8px; } .datos span { display: block; color: #52677A; font-size: 8pt; } .datos strong { font-size: 10.5pt; }
     table { width: 100%; border-collapse: collapse; } th { background: #003463; color: #fff; text-align: left; padding: 4px 6px; font-weight: 600; }
     td { padding: 3px 6px; border-bottom: 1px solid #C7D6E3; vertical-align: top; } td small { display: block; color: #52677A; } .n { text-align: right; white-space: nowrap; }
     tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
@@ -8043,7 +8066,7 @@ async function fichaHtml(plan) {
   <section class="hero">${foto ? `<img class="foto" src="${foto}" alt="">` : `<div class="foto">${e(ini)}</div>`}
     <div><p class="pos">${e(r.posicion ?? 'Representante')}</p><h1>${e(r.nombre ?? '')}</h1><p>Zona ${e(plan.zona ?? 'sin nombre')}</p><ul class="chips">${plan.provincias.map((p) => `<li>${e(p)}</li>`).join('')}</ul></div>
     <div class="total">${t ? `<span>Viáticos del mes</span><strong>${e(RD(t.total))}</strong><span>Sin salario</span>` : ''}</div></section>
-  ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida y hotel</span><strong>${e(RD(t.comida + t.hotel))}</strong></div></div>` : ''}
+  ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida</span><strong>${e(RD(t.comida))}</strong></div><div><span>Hotel</span><strong>${e(RD(t.hotel))}</strong></div><div><span>Mantenimiento del vehículo</span><strong>${e(RD(t.mantenimiento ?? 0))}</strong></div></div>` : ''}
   <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
   <table><thead><tr><th>Día</th><th>Mañana</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
   <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
@@ -8362,7 +8385,7 @@ V.planRuta = async () => {
   const cols = [{ t: 'Representante', v: (x) => x.nombre }, { t: 'Zona', v: (x) => x.zona ?? '' }, { t: 'Provincias', clase: 'pr-col-prov', v: (x) => x.provincias.join(', ') }, { t: 'Estado', v: (x) => chipPlan(x.plan?.estado) },
     { t: 'Días', num: true, v: (x) => (x.plan ? fmtN.format(x.plan.dias) : '') }, { t: 'Km', num: true, v: (x) => (x.t.km != null ? fmtN.format(Math.round(x.t.km)) : '') },
     { t: 'Combustible', num: true, v: (x) => (x.t.combustible != null ? RD(x.t.combustible) : '') }, { t: 'Comida', num: true, v: (x) => (x.t.comida != null ? RD(x.t.comida) : '') },
-    { t: 'Hotel', num: true, v: (x) => (x.t.hotel != null ? RD(x.t.hotel) : '') }, { t: 'Total', num: true, v: (x) => (x.t.total != null ? h('strong', {}, RD(x.t.total)) : '') }];
+    { t: 'Hotel', num: true, v: (x) => (x.t.hotel != null ? RD(x.t.hotel) : '') }, { t: 'Mantenimiento', num: true, v: (x) => (x.t.mantenimiento ? RD(x.t.mantenimiento) : '') }, { t: 'Total', num: true, v: (x) => (x.t.total != null ? h('strong', {}, RD(x.t.total)) : '') }];
   const reportes = S('posicion', 'Reportes por posición', ...POSICIONES_PR.map(([pos, plural]) => {
     const xs = items.filter((x) => x.posicion === pos).map(fila);
     const total = xs.reduce((s, x) => s + (x.t.total ?? 0), 0);

@@ -35,6 +35,7 @@ export const COLECCIONES = {
   aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
   aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor', 'corteMes', 'corteMotivo', 'cortePor', 'corteAt', 'diaPago'], json: ['medicamentos'] },
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
+  planMantenimiento: { tabla: 'plan_mantenimiento', campos: ['representanteId', 'mes', 'monto', 'nota', 'asignadoPor'], json: [] },
   planesRuta: { tabla: 'planes_ruta', campos: ['representanteId', 'mes', 'zona', 'horario', 'dias', 'costos', 'ajustes', 'estado', 'fuente', 'creadoPor', 'aprobadoPor', 'aprobadoAt'], json: ['horario', 'dias', 'costos', 'ajustes'] },
   fotosPerfil: { tabla: 'fotos_perfil', campos: ['usuarioId', 'adjunto'], json: ['adjunto'] },
   soporteTickets: { tabla: 'soporte_tickets', campos: ['numero', 'usuarioId', 'nombre', 'rol', 'posicion', 'categoria', 'asunto', 'estado', 'mensajes', 'ultimoMensajeAt', 'ultimoDeGestion', 'atendidoPor', 'resueltoAt'], json: ['mensajes'] },
