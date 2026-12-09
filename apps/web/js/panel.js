@@ -8120,6 +8120,36 @@ async function fichaHtml(plan) {
     try { const { url } = await cargarAdjunto(r.foto); const b = await (await fetch(url)).blob(); foto = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); }); } catch { foto = ''; }
   }
   const ini = String(r.nombre ?? '').split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('');
+  // Vehículo y cómo se calculó cada gasto, con los números de este plan (para que no quede duda).
+  const k = plan.calculo ?? {}; const v = k.vehiculo;
+  const conVehiculo = v && v.propiedad && v.propiedad !== 'ninguno';
+  const nomVeh = conVehiculo ? [v.marca, v.modelo, v.anio].filter(Boolean).join(' ') || 'Vehículo sin marca registrada' : null;
+  const vehLinea = conVehiculo ? `<p class="veh">${e(v.propiedad === 'propio' ? 'Vehículo propio' : 'Vehículo de la empresa')}: <strong>${e(nomVeh)}</strong>${v.rendimiento ? ` · <strong>${e(fmtN.format(v.rendimiento))} km por galón</strong>` : ''}${v.combustible ? ` · ${e(COMB_NOMBRE[v.combustible] ?? v.combustible)}` : ''}</p>`
+    : v?.propiedad === 'ninguno' ? '<p class="veh">Sin vehículo: transporte público.</p>' : '';
+  const n2 = (x) => fmtN.format(Math.round(x * 100) / 100);
+  const conHotel = t ? t.noches : 0; const conAlmuerzo = t ? t.diasTrabajo - t.noches : 0;
+  const pasosComb = !t ? '' : k.reembolsoPorKm != null
+    ? `<p class="f">${e(fmtN.format(Math.round(t.km)))} km × ${e(RD(k.reembolsoPorKm))} por km = <strong>${e(RD(t.combustible))}</strong></p><p>Con vehículo propio se reembolsa por kilómetro recorrido.</p>`
+    : conVehiculo && v.rendimiento && k.precioGalon
+      ? `<p class="f">${e(fmtN.format(Math.round(t.km)))} km ÷ ${e(fmtN.format(v.rendimiento))} km por galón = ${e(n2(t.km / v.rendimiento))} galones</p>
+         <p class="f">${e(n2(t.km / v.rendimiento))} galones × ${e(RD(k.precioGalon))} el galón${v.combustible ? ` de ${e(COMB_NOMBRE[v.combustible] ?? v.combustible)}` : ''} = <strong>${e(RD(t.combustible))}</strong>${k.preciosDelMes ? ' (aprox.)' : ''}</p>
+         <p>El precio del galón es el oficial del Ministerio de Industria, Comercio y Mipymes (MICM) vigente en la fecha de cada día${k.preciosDelMes ? '; este mes cambió, por eso el total suma cada día con su precio' : ''}.</p>`
+      : v?.propiedad === 'ninguno' ? '<p>Sin vehículo no se calcula combustible.</p>' : '<p>Falta el rendimiento del vehículo o el precio del combustible: el combustible queda pendiente.</p>';
+  const c = k.comida ?? {};
+  const pasosComida = !t ? '' : `<p class="f">${e(fmtN.format(conAlmuerzo))} día(s) que regresa a casa × almuerzo ${e(RD(c.almuerzo ?? 0))}</p>`
+    + (conHotel ? (c.desayuno != null ? `<p class="f">${e(fmtN.format(conHotel))} día(s) que duerme fuera × (desayuno ${e(RD(c.desayuno))} + almuerzo ${e(RD(c.almuerzo ?? 0))} + cena ${e(RD(c.cena ?? 0))})</p>` : `<p class="f">${e(fmtN.format(conHotel))} día(s) que duerme fuera × comida del día completo ${e(RD(c.diaCompleto ?? 0))}</p>`) : '')
+    + `<p class="f">Total de comida = <strong>${e(RD(t.comida))}</strong></p><p>Si el hotel incluye el desayuno, ese desayuno no se paga.</p>`;
+  const calculoHtml = !t ? '' : `<section class="calc"><h2>Cómo se calcularon tus gastos de ${e(mesLargo(plan.mes))}</h2>
+    <p class="intro">Cada monto sale de tu ruta de este mes y de las reglas de viáticos de FERSUAZ. Aquí está el cálculo paso a paso.</p>
+    <div class="bloque"><h3>1. Kilómetros: ${e(fmtN.format(Math.round(t.km)))} km</h3>
+      <p>Cada día sales de tu casa${k.residencia?.municipio ? ` (${e(k.residencia.municipio)})` : ''}, vas al lugar de la mañana, luego al de la tarde y regresas a tu casa. Google Maps mide los km por carretera de todo ese recorrido.</p>
+      <p>Si ese día duermes fuera (cuando el regreso pasa de ${e(fmtN.format(k.kmHotel ?? 150))} km y al día siguiente sigues en la ruta), no se cuenta la vuelta a casa y al día siguiente sales desde donde dormiste.</p></div>
+    <div class="bloque"><h3>2. Combustible: ${e(RD(t.combustible))}</h3>${vehLinea}${pasosComb}</div>
+    <div class="bloque"><h3>3. Comida: ${e(RD(t.comida))}</h3>${pasosComida}</div>
+    <div class="bloque"><h3>4. Hotel: ${e(RD(t.hotel))}</h3>${conHotel ? `<p class="f">${e(fmtN.format(conHotel))} noche(s) fuera de casa = <strong>${e(RD(t.hotel))}</strong></p><p>Cada noche se paga el hotel calificado más económico del municipio donde duermes, que da comprobante fiscal. Esos días salen en la ruta en rojo, por ejemplo (Bonao-Hotel).</p>${!t.hotel ? '<p class="aviso-calc">Falta registrar el precio de un hotel calificado en ese municipio: el hotel queda pendiente hasta que la gerencia lo registre.</p>' : ''}` : '<p>Este mes no hay noches fuera de casa.</p>'}</div>
+    <div class="bloque"><h3>5. Mantenimiento del vehículo: ${e(RD(t.mantenimiento ?? 0))}</h3><p>${t.mantenimiento ? `Presupuesto asignado por la gerencia para este mes${t.mantenimientoNota ? `: ${e(t.mantenimientoNota)}` : ' (cambio de aceite)'}.` : 'Este mes no tiene presupuesto de mantenimiento.'}</p></div>
+    <div class="total-calc"><span>Total del mes</span><span>${e(RD(t.combustible))} + ${e(RD(t.comida))} + ${e(RD(t.hotel))} + ${e(RD(t.mantenimiento ?? 0))}</span><strong>${e(RD(t.total))}</strong></div>
+    <p class="intro">Esto es solo viáticos: el salario se paga aparte y no está incluido aquí. Si ves algo que no corresponde con tu ruta, avísale a tu supervisor o a la gerencia.</p></section>`;
   const tanda = (x) => (x ? `${e(x.municipio ?? x.texto ?? '')}${x.lugar ? `<small>${e(x.lugar)}</small>` : ''}` : '<span class="libre">Libre</span>');
   // Km del día entre la mañana y la tarde; si duerme fuera, "(Municipio-Hotel)" en rojo donde le toca el hotel.
   const kmDia = (d) => { const k = d.seTrabaja === false ? null : d.costo?.km ?? d.km ?? null; return k != null ? e(fmtN.format(Math.round(k))) : ''; };
@@ -8139,16 +8169,24 @@ async function fichaHtml(plan) {
     .datos { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; } .datos div { border: 1px solid #C7D6E3; border-radius: 8px; padding: 6px 8px; } .datos span { display: block; color: #52677A; font-size: 8pt; } .datos strong { font-size: 10.5pt; }
     table { width: 100%; border-collapse: collapse; } th { background: #003463; color: #fff; text-align: left; padding: 4px 6px; font-weight: 600; }
     td { padding: 3px 6px; border-bottom: 1px solid #C7D6E3; vertical-align: top; } td small { display: block; color: #52677A; } .n { text-align: right; white-space: nowrap; }
-    tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; } .hotel { color: #C0462C; font-weight: 600; white-space: nowrap; } td.km { color: #003463; width: 44px; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
+    tr.sem td { background: #E9F0F6; color: #003463; font-weight: 600; }
+    .veh { margin: 4px 0 0; color: #0F2A44; } .veh strong { color: #003463; }
+    .calc { break-before: page; page-break-before: always; } .calc h2 { font-family: Poppins, Arial, sans-serif; color: #003463; font-size: 15pt; margin: 4px 0 4px; }
+    .calc .intro { color: #52677A; margin: 0 0 10px; } .calc .bloque { border: 1px solid #C7D6E3; border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; page-break-inside: avoid; }
+    .calc h3 { margin: 0 0 4px; color: #003463; font-size: 11pt; } .calc p { margin: 3px 0; } .calc .f { font-variant-numeric: tabular-nums; background: #F5F8FB; border-radius: 6px; padding: 3px 8px; }
+    .total-calc { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; background: #003463; color: #fff; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
+    .total-calc span:nth-child(2) { color: #C9E1EE; font-size: 9pt; } .aviso-calc { color: #C0462C; } .total-calc strong { font-size: 14pt; }
+    .hotel { color: #C0462C; font-weight: 600; white-space: nowrap; } td.km { color: #003463; width: 44px; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
     tr { page-break-inside: avoid; } thead { display: table-header-group; } footer { margin-top: 8px; color: #52677A; font-size: 8pt; }
   </style></head><body>
   <header><p>Plan de ruta de ${e(mesLargo(plan.mes))}</p><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>
   <section class="hero">${foto ? `<img class="foto" src="${foto}" alt="">` : `<div class="foto">${e(ini)}</div>`}
-    <div><p class="pos">${e(r.posicion ?? 'Representante')}</p><h1>${e(r.nombre ?? '')}</h1><p>Zona ${e(plan.zona ?? 'sin nombre')}</p><ul class="chips">${plan.provincias.map((p) => `<li>${e(p)}</li>`).join('')}</ul></div>
+    <div><p class="pos">${e(r.posicion ?? 'Representante')}</p><h1>${e(r.nombre ?? '')}</h1><p>Zona ${e(plan.zona ?? 'sin nombre')}</p>${vehLinea}<ul class="chips">${plan.provincias.map((p) => `<li>${e(p)}</li>`).join('')}</ul></div>
     <div class="total">${t ? `<span>Viáticos del mes</span><strong>${e(RD(t.total))}</strong><span>Sin salario</span>` : ''}</div></section>
   ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida</span><strong>${e(RD(t.comida))}</strong></div><div><span>Hotel</span><strong>${e(RD(t.hotel))}</strong></div><div><span>Mantenimiento del vehículo</span><strong>${e(RD(t.mantenimiento ?? 0))}</strong></div></div>` : ''}
   <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
   <table><thead><tr><th>Día</th><th>Mañana</th><th class="n">Km</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
+  ${calculoHtml}
   <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
   return html;
 }

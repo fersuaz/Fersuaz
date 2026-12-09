@@ -379,7 +379,7 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const conDesglose = cd && (Number(cd.desayuno) > 0 || Number(cd.cena) > 0);
     const comidaNoche = desg ?? perfil?.publico?.comidaFuera ?? perfil?.tarifaAlimentacion ?? null;
     return {
-      perfil, residencia: perfil?.residencia ?? null, zona,
+      perfil, residencia: perfil?.residencia ?? null, zona, vehiculo: v, tipoCombustible: tipo ?? null, precios,
       rendimiento: v.propiedad === 'ninguno' ? null : v.rendimiento ?? null,
       usaReembolso: v.propiedad === 'propio' && perfil?.reembolsoPorKm != null, reembolsoPorKm: perfil?.reembolsoPorKm ?? null,
       almuerzo, desayuno: conDesglose ? Number(cd.desayuno) || 0 : null, cena: conDesglose ? Number(cd.cena) || 0 : null, comidaNoche: conDesglose ? null : comidaNoche,
@@ -492,7 +492,19 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const rep = await users.findUserById(p.representanteId);
     const provincias = [...new Set(dias.flatMap((d) => [d.am, d.pm, ...(d.extra ?? [])]).filter((t) => t?.provincia).map((t) => t.provincia))];
     const versiones = (await data.list('planesRuta', { representanteId: p.representanteId })).map((x) => ({ id: x.id, desde: x.mes, estado: x.estado })).sort((a, b) => a.desde.localeCompare(b.desde));
-    return { ...p, mes: m, vigenteDesde: p.mes, ciclo: cicloDe(m), dias, costos, versiones,
+    // Cómo se calcula (para la ficha): vehículo, precio del galón del mes y tarifas de comida. Sin datos de salario.
+    const b = await baseCostos(p.representanteId);
+    const v = b.vehiculo ?? {};
+    const precioMes = b.precioDe(`${m}-15`);
+    const calculo = {
+      residencia: b.residencia ? { municipio: b.residencia.municipio ?? null, provincia: b.residencia.provincia ?? null } : null,
+      vehiculo: v.propiedad ? { propiedad: v.propiedad, marca: v.marca ?? null, modelo: v.modelo ?? null, anio: v.anio ?? null, combustible: b.tipoCombustible, rendimiento: v.propiedad === 'ninguno' ? null : v.rendimiento ?? null } : null,
+      precioGalon: precioMes ?? null, preciosDelMes: [...new Set(b.precios.filter((x) => x.vigenteDesde.slice(0, 7) === m).map((x) => x.precioGalon))].length > 1,
+      reembolsoPorKm: b.usaReembolso ? b.reembolsoPorKm : null,
+      comida: { almuerzo: b.almuerzo ?? null, desayuno: b.desayuno, cena: b.cena, diaCompleto: b.comidaNoche },
+      kmHotel: KM_HOTEL,
+    };
+    return { ...p, mes: m, vigenteDesde: p.mes, ciclo: cicloDe(m), dias, costos, versiones, calculo,
       representante: rep ? { id: rep.id, nombre: rep.fullName, posicion: rep.position ?? null, foto: (await fotoDe(rep.id))?.clave ?? null } : null, provincias };
   }
   /** Guarda la plantilla desde un mes: si ya rige una versión desde ese mes se cambia; si no, nace una nueva desde ahí. */
