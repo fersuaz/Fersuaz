@@ -105,7 +105,7 @@ export function validarConfig(body, catalogo) {
   return out;
 }
 
-export function createMetasEtapas({ data, users, audit = async () => {}, territorios, hoy }) {
+export function createMetasEtapas({ data, users, audit = async () => {}, territorios, articulos = null, hoy }) {
   const activo = (u) => u?.status === 'activo';
   const gestion = (u) => activo(u) && ['administrador', 'gerencia'].includes(u.role);
   const permitir = (ok, msg = 'No tienes permiso para esto.') => { if (!ok) throw new HttpError(403, msg); };
@@ -192,12 +192,16 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const ids = (await territorios.visiblesPara(u)) ?? new Set();
     const tsAll = await data.list('territorios'); const nombreT = (id) => { const t = tsAll.find((x) => x.id === id); return t ? `${t.codigo} ${t.nombre}` : ''; };
     const quedan = diasLaborablesQuedan(p, dia);
+    // Avance en unidades: reporte "Ventas por Artículo Por Pueblo" publicado del mes, en los territorios de la persona.
+    const u_ = articulos ? await articulos.unidadesEn(ids, p) : { publicado: false, porMedicamento: new Map() };
+    const conAvance = (xs) => xs.map((m) => ({ ...m, vendidas: u_.publicado ? (u_.porMedicamento.get(m.medicamentoId) ?? 0) : null }));
+    const unidadesInfo = { unidadesPublicado: u_.publicado, unidadesAlDia: u_.alDia ?? null };
     const base = { periodo: p, representante: { id: u.id, nombre: u.fullName, posicion: u.position ?? null }, etapasInfo: ETAPAS, territorios: [...ids].map(nombreT).filter(Boolean) };
     if (POSICIONES_META.includes(u.position)) {
       const f = await filaDe(u.id); const d = datosDe(f); const c = calcularMeta(d, cfg);
       const v = await ventaDe(ids, p, 'etica');
       return { ...base, tipo: 'propia', configurado: Boolean(f), medicosAporte: d.medicosAporte, etapa: c.etapa, meta: c.meta, etapas: c.etapas, equilibrio: c.equilibrio, minimo: c.minimo,
-        ...v, ritmo: ritmo(c.meta, v.venta, quedan), medicamentos: f ? unidadesPorMedicamento(c.meta, d.medicosAporte, meds) : [] };
+        ...v, ritmo: ritmo(c.meta, v.venta, quedan), ...unidadesInfo, medicamentos: f ? conAvance(unidadesPorMedicamento(c.meta, d.medicosAporte, meds)) : [] };
     }
     // Promotora o vendedor: la meta de cada visitador o PVC de sus territorios (cada uno una vez).
     const equipo = (await data.list('territorioEquipo')).filter((m) => ids.has(m.territorioId) && vigente(m, dia));
@@ -214,8 +218,8 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const etapas = [0, 1, 2].map((i) => r2(zonas.reduce((s, z) => s + z.etapas[i], 0)));
     const meta = r2(zonas.reduce((s, z) => s + z.meta, 0));
     const v = await ventaDe(ids, p, u.position === 'Vendedor' ? 'vendedor' : 'etica');
-    return { ...base, tipo: 'suma', zonas, meta, etapas, ...v, ritmo: ritmo(meta, v.venta, quedan),
-      medicamentos: unidadesPorMedicamento(meta, 0, meds).map(({ porMedico, quincena, semana, dia: dd, ...m }) => m) };
+    return { ...base, tipo: 'suma', zonas, meta, etapas, ...v, ritmo: ritmo(meta, v.venta, quedan), ...unidadesInfo,
+      medicamentos: conAvance(unidadesPorMedicamento(meta, 0, meds).map(({ porMedico, quincena, semana, dia: dd, ...m }) => m)) };
   }
 
   return { listar, guardarConfig, guardarRepresentante, vista };

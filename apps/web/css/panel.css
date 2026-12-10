@@ -2481,3 +2481,8 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .me-tabla input, .me-tabla select { font: inherit; padding: .45rem .55rem; border: 1px solid #C7D6E3; border-radius: 8px; background: #FFFFFF; color: #0F2A44; min-height: 40px; }
 .me-tabla input:focus-visible, .me-tabla select:focus-visible { outline: 3px solid #3085AC; outline-offset: 1px; }
 #mme-mes { max-width: 14rem; }
+.me-mini { display: flex; align-items: center; gap: .5rem; min-width: 11rem; }
+.me-mini-pista { flex: 1; height: 10px; background: #E9F0F6; border-radius: 999px; overflow: hidden; }
+.me-mini-pista > div { height: 100%; background: #3085AC; border-radius: 999px; }
+.me-mini span { font-size: .85rem; color: #52677A; white-space: nowrap; }
+.tabla select { font: inherit; padding: .4rem .5rem; border: 1px solid #C7D6E3; border-radius: 8px; background: #FFFFFF; color: #0F2A44; min-height: 40px; max-width: 18rem; }
