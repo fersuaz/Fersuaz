@@ -8182,11 +8182,22 @@ async function fichaHtml(plan) {
   const pasosComida = !t ? '' : `<p class="f">${e(fmtN.format(conAlmuerzo))} día(s) que regresa a casa × almuerzo ${e(RD(c.almuerzo ?? 0))}</p>`
     + (conHotel ? (c.desayuno != null ? `<p class="f">${e(fmtN.format(conHotel))} día(s) que duerme fuera × (desayuno ${e(RD(c.desayuno))} + almuerzo ${e(RD(c.almuerzo ?? 0))} + cena ${e(RD(c.cena ?? 0))})</p>` : `<p class="f">${e(fmtN.format(conHotel))} día(s) que duerme fuera × comida del día completo ${e(RD(c.diaCompleto ?? 0))}</p>`) : '')
     + `<p class="f">Total de comida = <strong>${e(RD(t.comida))}</strong></p><p>Si el hotel incluye el desayuno, ese desayuno no se paga.</p>`;
+  const bloqueKm = (() => {
+    const T = (xs) => { const ds = xs.filter((d) => d.seTrabaja !== false && (d.am || d.pm)); const con = ds.filter((d) => d.tramosKm);
+      return { s: con.reduce((a, d) => a + d.tramosKm.salida, 0), en: con.reduce((a, d) => a + d.tramosKm.entre, 0), r: con.reduce((a, d) => a + (d.duermeFuera ? 0 : d.tramosKm.regreso ?? 0), 0),
+        tot: ds.reduce((a, d) => a + (d.costo?.km ?? d.km ?? 0), 0), ok: ds.length > 0 && con.length === ds.length }; };
+    const mes = T(plan.dias); if (!mes.ok) return '';
+    const f0 = (x) => e(fmtN.format(Math.round(x)));
+    const sems = [...new Set(plan.dias.map((d) => d.semana))].map((s) => [s, T(plan.dias.filter((d) => d.semana === s))]).filter(([, x]) => x.tot);
+    return `<p class="f">Salidas ${f0(mes.s)} km + entre mañana y tarde ${f0(mes.en)} km + regresos ${f0(mes.r)} km = <strong>${f0(mes.tot)} km</strong></p>`
+      + sems.map(([s, x]) => `<p class="f">Semana ${s}: ${f0(x.s)} + ${f0(x.en)} + ${f0(x.r)} = ${f0(x.tot)} km</p>`).join('')
+      + '<p>Ese total es el que se usa para el combustible.</p>';
+  })();
   const calculoHtml = !t ? '' : `<section class="calc"><h2>Cómo se calcularon tus gastos de ${e(mesLargo(plan.mes))}</h2>
     <p class="intro">Cada monto sale de tu ruta de este mes y de las reglas de viáticos de FERSUAZ. Aquí está el cálculo paso a paso.</p>
     <div class="bloque"><h3>1. Kilómetros: ${e(fmtN.format(Math.round(t.km)))} km</h3>
       <p>Cada día sales de tu casa${k.residencia?.municipio ? ` (${e(k.residencia.municipio)})` : ''}, vas al lugar de la mañana, luego al de la tarde y regresas a tu casa. Google Maps mide los km por carretera de todo ese recorrido.</p>
-      <p>Si ese día duermes fuera (cuando el regreso pasa de ${e(fmtN.format(k.kmHotel ?? 150))} km y al día siguiente sigues en la ruta), no se cuenta la vuelta a casa y al día siguiente sales desde donde dormiste.</p></div>
+      <p>Si ese día duermes fuera (cuando el regreso pasa de ${e(fmtN.format(k.kmHotel ?? 150))} km y al día siguiente sigues en la ruta), no se cuenta la vuelta a casa y al día siguiente sales desde donde dormiste.</p>${bloqueKm}</div>
     <div class="bloque"><h3>2. Combustible: ${e(RD(t.combustible))}</h3>${vehLinea}${pasosComb}</div>
     <div class="bloque"><h3>3. Comida: ${e(RD(t.comida))}</h3>${pasosComida}</div>
     <div class="bloque"><h3>4. Hotel: ${e(RD(t.hotel))}</h3>${conHotel ? `<p class="f">${e(fmtN.format(conHotel))} noche(s) fuera de casa = <strong>${e(RD(t.hotel))}</strong></p><p>Cada noche se paga el hotel calificado más económico del municipio donde duermes, que da comprobante fiscal. Esos días salen en la ruta en rojo, por ejemplo (Bonao-Hotel).</p>${!t.hotel ? '<p class="aviso-calc">Falta registrar el precio de un hotel calificado en ese municipio: el hotel queda pendiente hasta que la gerencia lo registre.</p>' : ''}` : '<p>Este mes no hay noches fuera de casa.</p>'}</div>
@@ -8194,11 +8205,35 @@ async function fichaHtml(plan) {
     <div class="total-calc"><span>Total del mes</span><span>${e(RD(t.combustible))} + ${e(RD(t.comida))} + ${e(RD(t.hotel))} + ${e(RD(t.mantenimiento ?? 0))}</span><strong>${e(RD(t.total))}</strong></div>
     <p class="intro">Esto es solo viáticos: el salario se paga aparte y no está incluido aquí. Si ves algo que no corresponde con tu ruta, avísale a tu supervisor o a la gerencia.</p></section>`;
   const tanda = (x) => (x ? `${e(x.municipio ?? x.texto ?? '')}${x.lugar ? `<small>${e(x.lugar)}</small>` : ''}` : '<span class="libre">Libre</span>');
-  // Km del día entre la mañana y la tarde; si duerme fuera, "(Municipio-Hotel)" en rojo donde le toca el hotel.
-  const kmDia = (d) => { const k = d.seTrabaja === false ? null : d.costo?.km ?? d.km ?? null; return k != null ? e(fmtN.format(Math.round(k))) : ''; };
-  const hotelDe = (d) => { if (d.seTrabaja === false || !d.duermeFuera) return ''; const fin = d.pm?.municipio ? d.pm : d.am; const lugar = fin?.municipio ?? fin?.texto ?? ''; return lugar ? ` <span class="hotel">(${e(lugar)}-Hotel)</span>` : ' <span class="hotel">(Hotel)</span>'; };
-  const filas = plan.dias.map((d) => `<tr${d.seTrabaja === false ? ' class="fer"' : ''}><td>${e(`${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}`)}${d.feriado ? `<small>Feriado: ${e(d.feriado)}${d.seTrabaja === false ? ', no se trabaja' : ''}</small>` : ''}</td><td>${tanda(d.am)}</td><td class="n km">${kmDia(d)}</td><td>${tanda(d.pm)}${hotelDe(d)}</td><td class="n">${d.costo?.total != null ? e(RD(d.costo.total)) : ''}</td></tr>`);
-  const porSemana = [...new Set(plan.dias.map((d) => d.semana))].map((s) => `<tr class="sem"><td colspan="5">Semana ${s}</td></tr>${plan.dias.map((d, i) => (d.semana === s ? filas[i] : '')).join('')}`).join('');
+  // Km por tramo (prototipo aprobado): salida → mañana, mañana → tarde y tarde → casa (o el hotel, en rojo, si duerme fuera).
+  const trabaja = (d) => d.seTrabaja !== false && (d.am || d.pm);
+  const kmTot = (d) => (trabaja(d) ? d.costo?.km ?? d.km ?? null : null);
+  const kmF = (x) => e(fmtN.format(Math.round(x)));
+  const finDe = (d) => { const fin = d.pm?.municipio ? d.pm : d.am; return fin?.municipio ?? fin?.texto ?? ''; };
+  const celdas = (d) => {
+    if (!trabaja(d)) return ['<td></td>', '<td></td>'];
+    const t = d.tramosKm;
+    if (!t) return ['<td class="n km tr"><span class="sin">·</span></td>', '<td class="n km tr"><span class="sin">·</span></td>'];
+    return [`<td class="n km tr">${kmF(t.salida)}<small>${t.desde === 'hotel' ? `desde <span class="hotel">Hotel (${e(t.desdeMunicipio ?? '')})</span>` : 'desde Casa'}</small></td>`, `<td class="n km tr">${kmF(t.entre)}${t.entre === 0 ? '<small>mismo municipio</small>' : ''}</td>`];
+  };
+  const regreso = (d) => {
+    if (!trabaja(d)) return '';
+    const t = d.tramosKm;
+    if (d.duermeFuera) return `<span class="hotel">(${e(t?.hotel ?? finDe(d) ?? '')}-Hotel)</span><small>no vuelve a casa</small>`;
+    return t ? `${kmF(t.regreso ?? 0)}<small>a casa</small>` : '<span class="sin">·</span>';
+  };
+  const filas = plan.dias.map((d) => { const [sal, ent] = celdas(d);
+    return `<tr${d.seTrabaja === false ? ' class="fer"' : ''}><td>${e(`${DIAS_SEM[diaPR(d.fecha).getDay()]} ${diaCorto(d.fecha)}`)}${d.feriado ? `<small>Feriado: ${e(d.feriado)}${d.seTrabaja === false ? ', no se trabaja' : ''}</small>` : ''}</td>${sal}<td>${tanda(d.am)}</td>${ent}<td>${tanda(d.pm)}</td><td class="n km tr">${regreso(d)}</td><td class="n km dia">${kmTot(d) != null ? kmF(kmTot(d)) : ''}</td><td class="n">${d.costo?.total != null ? e(RD(d.costo.total)) : ''}</td></tr>`; });
+  // Totales por semana: suma de cada tramo y del día.
+  const sumaTramos = (xs) => { const ds = xs.filter(trabaja); const con = ds.filter((d) => d.tramosKm);
+    return { salida: con.reduce((a, d) => a + d.tramosKm.salida, 0), entre: con.reduce((a, d) => a + d.tramosKm.entre, 0), regreso: con.reduce((a, d) => a + (d.duermeFuera ? 0 : d.tramosKm.regreso ?? 0), 0),
+      total: ds.reduce((a, d) => a + (kmTot(d) ?? 0), 0), completo: ds.length > 0 && con.length === ds.length }; };
+  const semanasF = [...new Set(plan.dias.map((d) => d.semana))];
+  const porSemana = semanasF.map((s) => { const xs = plan.dias.filter((d) => d.semana === s); const st = sumaTramos(xs);
+    const pie = st.total ? `<tr class="tot"><td>Total semana ${s}</td><td class="n">${st.completo ? kmF(st.salida) : ''}</td><td></td><td class="n">${st.completo ? kmF(st.entre) : ''}</td><td></td><td class="n">${st.completo ? kmF(st.regreso) : ''}</td><td class="n">${kmF(st.total)} km</td><td></td></tr>` : '';
+    return `<tr class="sem"><td colspan="8">Semana ${s}</td></tr>${plan.dias.map((d, i) => (d.semana === s ? filas[i] : '')).join('')}${pie}`; }).join('');
+  const conTramos = plan.dias.some((d) => d.tramosKm);
+  const leyenda = conTramos ? '<p class="ley">Cada día: de tu casa (o del hotel donde dormiste) al lugar de la mañana, de la mañana a la tarde, y de la tarde a tu casa. Si la mañana y la tarde son en el mismo municipio, ese tramo es 0 km. Los días con <span class="hotel">(Municipio-Hotel)</span> duermes fuera: no se cuenta la vuelta a casa y al otro día sales desde el hotel.</p>' : '';
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Ficha de ruta: ${e(r.nombre ?? '')}</title><style>
     @page { size: portrait; margin: 12mm; } * { box-sizing: border-box; }
     body { font-family: Figtree, Arial, sans-serif; color: #0F2A44; font-size: 9.5pt; margin: 0; }
@@ -8219,7 +8254,8 @@ async function fichaHtml(plan) {
     .calc h3 { margin: 0 0 4px; color: #003463; font-size: 11pt; } .calc p { margin: 3px 0; } .calc .f { font-variant-numeric: tabular-nums; background: #F5F8FB; border-radius: 6px; padding: 3px 8px; }
     .total-calc { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; background: #003463; color: #fff; border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
     .total-calc span:nth-child(2) { color: #C9E1EE; font-size: 9pt; } .aviso-calc { color: #C0462C; } .total-calc strong { font-size: 14pt; }
-    .hotel { color: #C0462C; font-weight: 600; white-space: nowrap; } td.km { color: #003463; width: 44px; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
+    .hotel { color: #C0462C; font-weight: 600; white-space: nowrap; } td.km { color: #003463; } td.km small { font-weight: 400; } td.km.dia { font-weight: 600; } th.n { text-align: right; } .sin { color: #C7D6E3; }
+    tr.tot td { background: #F5F8FB; color: #003463; font-weight: 600; border-bottom: 2px solid #C7D6E3; } .ley { color: #52677A; font-size: 8pt; margin: 6px 0 0; } table { font-size: 8.5pt; } th { font-size: 8pt; } tr.fer td { color: #52677A; } tr.fer td small { color: #C0462C; } .libre { color: #52677A; }
     tr { page-break-inside: avoid; } thead { display: table-header-group; } footer { margin-top: 8px; color: #52677A; font-size: 8pt; }
   </style></head><body>
   <header><p>Plan de ruta de ${e(mesLargo(plan.mes))}</p><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>
@@ -8228,7 +8264,8 @@ async function fichaHtml(plan) {
     <div class="total">${t ? `<span>Viáticos del mes</span><strong>${e(RD(t.total))}</strong><span>Sin salario</span>` : ''}</div></section>
   ${t ? `<div class="datos"><div><span>Días de trabajo</span><strong>${t.diasTrabajo}</strong></div><div><span>Km del mes</span><strong>${e(fmtN.format(Math.round(t.km)))}</strong></div><div><span>Combustible</span><strong>${e(RD(t.combustible))}</strong></div><div><span>Comida</span><strong>${e(RD(t.comida))}</strong></div><div><span>Hotel</span><strong>${e(RD(t.hotel))}</strong></div><div><span>Mantenimiento del vehículo</span><strong>${e(RD(t.mantenimiento ?? 0))}</strong></div></div>` : ''}
   <p style="margin:0 0 6px;color:#52677A">Mañana de ${e(hora12(hr.am.desde))} a ${e(hora12(hr.am.hasta))}; tarde de ${e(hora12(hr.pm.desde))} a ${e(hora12(hr.pm.hasta))}</p>
-  <table><thead><tr><th>Día</th><th>Mañana</th><th class="n">Km</th><th>Tarde</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
+  <table><thead><tr><th>Día</th><th class="n">Salida → mañana</th><th>Mañana</th><th class="n">Mañana → tarde</th><th>Tarde</th><th class="n">Tarde → casa u hotel</th><th class="n">Km del día</th><th class="n">Viático del día</th></tr></thead><tbody>${porSemana}</tbody></table>
+  ${leyenda}
   ${calculoHtml}
   <footer>Estado: ${plan.estado === 'aprobado' ? 'aprobado' : 'borrador, pendiente de aprobación'}. Generado desde la plataforma FERSUAZ.</footer></body></html>`;
   return html;

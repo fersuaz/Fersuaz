@@ -15,6 +15,20 @@ import { hoyRD } from './periodos.js';
 import { normalizeName } from './validation.js';
 
 export const KM_HOTEL = 150;
+
+/**
+ * Km del día por tramo, desde los tramos del mapa (salida → 1.ª parada, entre paradas, última parada → casa):
+ * salida (desde la casa o el hotel de la noche anterior), entre la mañana y la tarde (y extras), y regreso.
+ * Si duerme fuera, no hay regreso: termina en el hotel de ese municipio. salida + entre + regreso = km del día.
+ */
+export function tramosDelDia(tramos, { desdeHotel = null, duerme = false, hotel = null } = {}) {
+  const km = (t) => Math.round((Number(t?.km) || 0) * 100) / 100;
+  const xs = Array.isArray(tramos) ? tramos : [];
+  if (!xs.length) return null;
+  const entre = xs.slice(1, -1).reduce((s, t) => s + km(t), 0);
+  return { desde: desdeHotel ? 'hotel' : 'casa', desdeMunicipio: desdeHotel, salida: km(xs[0]), entre: Math.round(entre * 100) / 100,
+    regreso: duerme ? null : xs.length > 1 ? km(xs.at(-1)) : 0, hotel: duerme ? hotel : null };
+}
 /** Comida de un día sin dormir fuera: solo almuerzo. Si el perfil tiene su almuerzo desglosado, se usa ese. */
 export const ALMUERZO_DEFECTO = 500;
 export const HORARIO_DEFECTO = { am: { desde: '08:00', hasta: '12:30' }, pm: { desde: '14:00', hasta: '18:00' } };
@@ -402,14 +416,15 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
         .filter((t, k, xs) => xs.findIndex((y) => y.municipio === t.municipio && y.provincia === t.provincia) === k)
         .map((t) => ({ municipio: t.municipio, provincia: t.provincia, lugar: t.lugar ?? null }));
       const clave = JSON.stringify([desde.municipio ?? desde.lat, paradas.map((p) => p.municipio)]);
-      if (!paradas.length || (d.kmManual && d.km != null) || (d.kmClave === clave && d.km != null)) { out.push(d); desde = d.duermeFuera ? paradas.at(-1) ?? base.residencia : base.residencia; continue; }
+      if (!paradas.length || (d.kmManual && d.km != null) || (d.kmClave === clave && d.km != null && d.tramosKm)) { out.push(d); desde = d.duermeFuera ? paradas.at(-1) ?? base.residencia : base.residencia; continue; }
       try {
         const r = await mapas.ruta(desde, paradas, { regresar: true });
         const vuelta = r.tramos.at(-1)?.km ?? 0;
         const siguiente = dias.slice(i + 1).find((y) => y.seTrabaja);
         const mismaSemana = siguiente && siguiente.semana === d.semana;
         const duerme = d.duermeFueraManual != null ? d.duermeFueraManual : Boolean(mismaSemana && vuelta > KM_HOTEL);
-        out.push({ ...d, km: r2(duerme ? r.km - vuelta : r.km), kmFuente: 'mapa', kmClave: clave, duermeFuera: duerme, vueltaKm: vuelta });
+        const tramosKm = tramosDelDia(r.tramos, { desdeHotel: desde !== base.residencia ? desde.municipio ?? null : null, duerme, hotel: duerme ? paradas.at(-1).municipio : null });
+        out.push({ ...d, km: r2(duerme ? r.km - vuelta : r.km), kmFuente: 'mapa', kmClave: clave, duermeFuera: duerme, vueltaKm: vuelta, tramosKm });
         desde = duerme ? paradas.at(-1) : base.residencia;
       } catch { out.push({ ...d }); desde = base.residencia; }
     }
@@ -486,8 +501,25 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     if (!mapas?.activo) c.avisos.push('El mapa no está conectado: escribe los km de cada día.');
     return { dias: c.dias, costos: { totales: c.totales, porProvincia: c.porProvincia, porMunicipio: c.porMunicipio, avisos: [...avisos, ...c.avisos] } };
   }
+  /** Planes guardados antes de los km por tramo: se completan una vez con el mapa, sin cambiar los km ya guardados. */
+  const sinTramos = (d) => !d.repiteDe && d.km != null && !d.kmManual && !d.tramosKm && (d.am?.municipio || d.pm?.municipio);
+  async function completarTramos(p) {
+    const m = await materializar(p, p.mes, { conMapa: true });
+    const porDia = new Map(m.dias.filter((d) => !d.repiteDe && d.tramosKm).map((d) => [`${d.semana}|${d.dow}`, d]));
+    let cambia = false;
+    const dias = p.dias.map((d) => {
+      const x = porDia.get(`${d.semana}|${d.dow}`);
+      if (!x || d.tramosKm || d.km == null) return d;
+      const t = x.tramosKm; const suma = t.salida + t.entre + (t.regreso ?? 0);
+      if (Math.abs(suma - Number(d.km)) > 1 || Boolean(x.duermeFuera) !== Boolean(d.duermeFuera)) return d; // la ruta cambió: se recalcula al guardar
+      cambia = true; return { ...d, tramosKm: t };
+    });
+    if (!cambia) return p;
+    return data.update('planesRuta', p.id, { dias });
+  }
   async function vista(p, mes) {
     const m = mesOk(mes) && mes >= p.mes ? mes : p.mes;
+    if (mapas?.activo && p.dias.some(sinTramos)) { try { p = await completarTramos(p); } catch { /* sin mapa ahora: se muestra el total del día */ } }
     const { dias, costos } = await materializar(p, m);
     const rep = await users.findUserById(p.representanteId);
     const provincias = [...new Set(dias.flatMap((d) => [d.am, d.pm, ...(d.extra ?? [])]).filter((t) => t?.provincia).map((t) => t.provincia))];
@@ -515,7 +547,7 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     const tmp = { representanteId: rep.id, mes, dias, ajustes };
     const m = await materializar(tmp, mes, { conMapa: Boolean(mapas?.activo) });
     const porDia = new Map(m.dias.filter((d) => !d.repiteDe).map((d) => [`${d.semana}|${d.dow}`, d]));
-    const plantilla = dias.map((d) => { const x = porDia.get(`${d.semana}|${d.dow}`); return x ? { ...d, km: x.km ?? d.km ?? null, kmFuente: x.kmFuente ?? d.kmFuente ?? null, kmClave: x.kmClave ?? d.kmClave ?? null, duermeFuera: Boolean(x.duermeFuera), vueltaKm: x.vueltaKm ?? null } : d; });
+    const plantilla = dias.map((d) => { const x = porDia.get(`${d.semana}|${d.dow}`); return x ? { ...d, km: x.km ?? d.km ?? null, kmFuente: x.kmFuente ?? d.kmFuente ?? null, kmClave: x.kmClave ?? d.kmClave ?? null, duermeFuera: Boolean(x.duermeFuera), vueltaKm: x.vueltaKm ?? null, tramosKm: x.tramosKm ?? null } : d; });
     const datos = { representanteId: rep.id, mes, zona, horario, dias: plantilla, ajustes, costos: m.costos, fuente };
     const out = previo ? await data.update('planesRuta', previo.id, datos) : await data.insert('planesRuta', { ...datos, estado: 'borrador', creadoPor: actor.id });
     return { out, previo, vigente };
