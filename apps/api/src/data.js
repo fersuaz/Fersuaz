@@ -38,7 +38,7 @@ export const COLECCIONES = {
   cumpleObsequios: { tabla: 'cumple_obsequios', campos: ['usuarioId', 'anio', 'estado', 'nota', 'registradoPor'], json: [] },
   reportesArticulos: { tabla: 'reportes_articulos', campos: ['periodo', 'version', 'estado', 'archivoNombre', 'archivoTipo', 'archivoClave', 'archivoHash', 'archivoTam', 'resumen', 'cargadoPor', 'publicadoPor', 'publicadoAt', 'descartadoPor'], json: ['resumen'] },
   reportesArticulosLineas: { tabla: 'reportes_articulos_lineas', campos: ['reporteId', 'articulo', 'pueblo', 'unidades'], json: [] },
-  pueblosTerritorio: { tabla: 'pueblos_territorio', campos: ['puebloNorm', 'pueblo', 'territorioId', 'asignadoPor'], json: [] },
+  pueblosTerritorio: { tabla: 'pueblos_territorio', campos: ['puebloNorm', 'pueblo', 'territorioId', 'provincia', 'municipio', 'asignadoPor'], json: [] },
   articulosMedicamento: { tabla: 'articulos_medicamento', campos: ['articuloNorm', 'articulo', 'medicamentoId', 'asignadoPor'], json: [] },
   metasRepresentante: { tabla: 'metas_representante', campos: ['representanteId', 'medicosAporte', 'paqueteSalarial', 'etapa', 'actualizadoPor'], json: [] },
   planMantenimiento: { tabla: 'plan_mantenimiento', campos: ['representanteId', 'mes', 'monto', 'nota', 'asignadoPor'], json: [] },

@@ -48,6 +48,10 @@ test('cada pueblo a su territorio; los que no se ubican quedan para asignar', ()
   assert.equal(de('VILLA RIVAS'), 'T6'); assert.equal(de('MONTELLANO'), 'T2'); assert.equal(de('Barahona'), 'T16');
   assert.equal(de('OFICINA'), null); assert.equal(de('TAMBORIL'), null);
   assert.equal(de('TAMBORIL', new Map([['TAMBORIL', 'T4']])), 'T4', 'lo que asigna la gerencia');
+  // Ubicado por la gerencia en una provincia y un municipio: el territorio sale de ese municipio.
+  assert.equal(de('RANCHITO', new Map([['RANCHITO', { provincia: 'La Vega', municipio: 'Concepción de La Vega', territorioId: null }]])), 'T3');
+  const lic = territorioDePueblo('LICEY AL MEDIO', ts, new Map([['LICEY AL MEDIO', { provincia: 'Santiago', municipio: 'Licey al Medio', territorioId: 'T4' }]]));
+  assert.deepEqual([lic.territorioId, lic.provincia, lic.municipio], ['T4', 'Santiago', 'Licey al Medio']);
 });
 
 test('cada artículo a su medicamento del catálogo (el nombre más largo que coincide)', () => {
@@ -81,15 +85,18 @@ test('API: cargar, asignar, publicar; el avance por medicamento llega a la meta 
     assert.equal(r.articulos.find((a) => a.articulo.startsWith('CIPROSAY')).medicamentoId, cipro.id);
     assert.equal((await call('POST', '/api/desempeno/articulos', { archivo: { nombre: 'x.xls', base64: b64 } }, vis.t)).status, 403);
     assert.equal((await call('POST', '/api/desempeno/articulos/pueblo', { pueblo: 'OFICINA', territorioId: null }, ger.t)).status, 200);
+    assert.equal((await call('POST', '/api/desempeno/articulos/pueblo', { pueblo: 'SANTIAGO', provincia: 'Santiago', municipio: 'Inventado' }, ger.t)).status, 422);
+    const ub = await call('POST', '/api/desempeno/articulos/pueblo', { pueblo: 'LA VEGA', provincia: 'Monseñor Nouel', municipio: 'Bonao' }, ger.t);
+    assert.equal(ub.body.item.territorioId, t5.id, 'el territorio sale del municipio elegido');
     const r2 = (await call('GET', `/api/desempeno/articulos/${r.id}`, null, ger.t)).body.item;
     assert.equal(r2.pueblos.find((p) => p.pueblo === 'OFICINA').sinTerritorio, true, 'Oficina queda sin territorio a propósito');
-    assert.equal(r2.sinUbicar, 2, 'La Vega y Santiago no tienen territorio en esta prueba');
+    assert.equal(r2.sinUbicar, 1, 'Santiago no tiene territorio en esta prueba (La Vega se ubicó en Bonao)');
     assert.equal((await call('POST', `/api/desempeno/articulos/${r.id}/publicar`, null, ger.t)).status, 200);
     // La meta del visitador (Ciprosay al 100 %) muestra las unidades vendidas en Bonao.
     await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 100 }] }, ger.t);
     await call('POST', `/api/metas-etapas/representante/${vis.u.id}`, { medicosAporte: 2, paqueteSalarial: 40000, etapa: 1 }, ger.t);
     const v = (await call('GET', '/api/metas-etapas/vista?periodo=2026-11', null, vis.t)).body;
     assert.equal(v.unidadesPublicado, true);
-    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades, m.vendidas]), [['Ciprosay', 51, 10]]);
+    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades, m.vendidas]), [['Ciprosay', 51, 13]], 'Bonao 10 + La Vega 3, ubicada en Bonao en esta prueba');
   } finally { server.close(); }
 });

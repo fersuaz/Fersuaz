@@ -8,6 +8,7 @@ import { AuthError as HttpError } from './auth.js';
 import { leerXls, fechaCreacionXls } from './xls.js';
 import { leerFilas } from './hojas.js';
 import { EDITAN, CONSULTAN, lugarOficial, ordenTerritorio } from './desempeno-territorios.js';
+import { DIVISION } from './datos/division-territorial.js';
 import { tipoArchivo, numero, filasPdf, nombrePeriodo, periodoDeNombre, MAX_ARCHIVO } from './desempeno-reportes.js';
 
 const r3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
@@ -75,10 +76,17 @@ export function leerArticulos(buf) {
  * Un pueblo con nombre de provincia (Santiago, La Vega) es su ciudad cabecera. null = sin ubicar.
  */
 export function territorioDePueblo(pueblo, territorios, asignados = new Map()) {
+  const r = territorioDePuebloBase(pueblo, territorios, asignados);
+  const a = asignados.get(norm(pueblo));
+  return a && typeof a === 'object' && a.provincia ? { ...r, provincia: a.provincia, municipio: a.municipio ?? null, fuente: r.fuente === 'asignado' ? 'asignado' : 'lugar' } : r;
+}
+function territorioDePuebloBase(pueblo, territorios, asignados) {
   const k = norm(pueblo);
-  if (asignados.has(k)) return { territorioId: asignados.get(k), fuente: 'asignado' };
+  const a = asignados.get(k);
+  const asig = a === undefined ? null : (a && typeof a === 'object') ? a : { territorioId: a ?? null };
+  if (asig && (asig.territorioId || !asig.provincia)) return { territorioId: asig.territorioId ?? null, fuente: 'asignado', provincia: asig.provincia ?? null, municipio: asig.municipio ?? null };
   const alias = ALIAS_PUEBLO[k];
-  const l = alias ? { provincia: alias[0], municipio: alias[1] } : lugarOficial(pueblo);
+  const l = asig?.provincia ? { provincia: asig.provincia, municipio: asig.municipio ?? null } : alias ? { provincia: alias[0], municipio: alias[1] } : lugarOficial(pueblo);
   if (!l) return { territorioId: null, fuente: 'sin_ubicar' };
   const ts = territorios.filter((t) => t.estado !== 'inactivo');
   const de = (t) => (t.lugares ?? []).find((x) => x.provincia === l.provincia);
@@ -121,7 +129,7 @@ export function createDesempenoArticulos({ data, files, audit, hoy = () => new D
 
   async function asignaciones() {
     const [ps, as] = await Promise.all([data.list('pueblosTerritorio'), data.list('articulosMedicamento')]);
-    return { pueblos: new Map(ps.map((x) => [x.puebloNorm, x.territorioId ?? null])), articulos: new Map(as.map((x) => [x.articuloNorm, x.medicamentoId ?? null])) };
+    return { pueblos: new Map(ps.map((x) => [x.puebloNorm, { territorioId: x.territorioId ?? null, provincia: x.provincia ?? null, municipio: x.municipio ?? null }])), articulos: new Map(as.map((x) => [x.articuloNorm, x.medicamentoId ?? null])) };
   }
   async function catalogo() { return (await data.list('medicamentos')).map((m) => ({ id: m.id, nombre: m.nombre, presentacion: m.presentacion ?? null, activo: m.activo !== false })); }
 
@@ -178,7 +186,7 @@ export function createDesempenoArticulos({ data, files, audit, hoy = () => new D
       porArticulo.set(l.articulo, r3((porArticulo.get(l.articulo) ?? 0) + Number(l.unidades)));
     }
     const pueblos = [...porPueblo].map(([pueblo, unidades]) => { const x = territorioDePueblo(pueblo, territorios, asg.pueblos); const t = tPorId.get(x.territorioId);
-      return { pueblo, unidades, territorioId: x.territorioId, territorio: t ? `${t.codigo} ${t.nombre}` : null, fuente: x.fuente, sinTerritorio: x.fuente === 'asignado' && !x.territorioId }; })
+      return { pueblo, unidades, territorioId: x.territorioId, territorio: t ? `${t.codigo} ${t.nombre}` : null, fuente: x.fuente, provincia: x.provincia ?? null, municipio: x.municipio ?? null, sinTerritorio: x.fuente === 'asignado' && !x.territorioId && !x.provincia }; })
       .sort((a, b) => Number(Boolean(a.territorioId) || a.sinTerritorio) - Number(Boolean(b.territorioId) || b.sinTerritorio) || a.pueblo.localeCompare(b.pueblo, 'es'));
     const articulos = [...porArticulo].map(([articulo, unidades]) => { const mid = medicamentoDeArticulo(articulo, cat, asg.articulos); const m = cat.find((x) => x.id === mid);
       return { articulo, unidades, medicamentoId: mid ?? null, medicamento: m ? `${m.nombre}${m.presentacion ? ` (${m.presentacion})` : ''}` : null, asignado: asg.articulos.has(norm(articulo)) }; })
@@ -223,16 +231,28 @@ export function createDesempenoArticulos({ data, files, audit, hoy = () => new D
     return { buf: f.buf, tipo: r.archivoTipo, nombre: r.archivoNombre };
   }
 
-  /** Asignar un pueblo a un territorio (o "sin territorio", como Oficina). Queda para los próximos reportes. */
-  async function asignarPueblo(actor, { pueblo, territorioId } = {}) {
-    permitir(edita(actor), 'Solo la administración o la gerencia asignan pueblos.');
+  /**
+   * Ubicar un pueblo que el sistema no reconoce: en una provincia y un municipio oficiales, y en un territorio.
+   * Sin territorio, se toma el que incluye ese municipio. Sin provincia ni territorio: "sin territorio" (como Oficina).
+   * Queda para los próximos reportes.
+   */
+  async function asignarPueblo(actor, { pueblo, provincia, municipio, territorioId } = {}) {
+    permitir(edita(actor), 'Solo la administración o la gerencia ubican pueblos.');
     const k = norm(pueblo); if (!k) throw new HttpError(422, 'Falta el pueblo.', { pueblo: 'Falta el pueblo.' });
-    if (territorioId && !(await data.get('territorios', String(territorioId)))) throw new HttpError(422, 'Ese territorio no existe.', { territorioId: 'Elige un territorio.' });
+    const e = {};
+    const prov = provincia ? Object.keys(DIVISION).find((p) => norm(p) === norm(provincia)) : null;
+    if (provincia && !prov) e.provincia = 'Elige una provincia de la lista.';
+    const mun = prov && municipio ? DIVISION[prov].find((m) => norm(m) === norm(municipio)) : null;
+    if (municipio && prov && !mun) e.municipio = `Elige un municipio de ${prov}.`;
+    if (territorioId && !(await data.get('territorios', String(territorioId)))) e.territorioId = 'Elige un territorio.';
+    if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
     const [prev] = await data.list('pueblosTerritorio', { puebloNorm: k });
-    const val = { pueblo: String(pueblo).slice(0, 120), territorioId: territorioId || null, asignadoPor: actor.id };
+    const val = { pueblo: String(pueblo).slice(0, 120), territorioId: territorioId || null, provincia: prov ?? null, municipio: mun ?? null, asignadoPor: actor.id };
     if (prev) await data.update('pueblosTerritorio', prev.id, val); else await data.insert('pueblosTerritorio', { puebloNorm: k, ...val });
-    await audit({ actorId: actor.id, action: 'pueblo_territorio_asignado', entity: 'pueblo', entityId: k, before: prev ? { territorioId: prev.territorioId ?? null } : null, after: { territorioId: val.territorioId } });
-    return { pueblo: val.pueblo, territorioId: val.territorioId };
+    await audit({ actorId: actor.id, action: 'pueblo_territorio_asignado', entity: 'pueblo', entityId: k, before: prev ? { territorioId: prev.territorioId ?? null, provincia: prev.provincia ?? null, municipio: prev.municipio ?? null } : null, after: { territorioId: val.territorioId, provincia: val.provincia, municipio: val.municipio } });
+    const ts = await data.list('territorios');
+    const r = territorioDePueblo(val.pueblo, ts, new Map([[k, val]]));
+    return { pueblo: val.pueblo, provincia: val.provincia, municipio: val.municipio, territorioId: r.territorioId, fuente: r.fuente };
   }
 
   /** Asignar un artículo a un medicamento del catálogo (o a ninguno). Queda para los próximos reportes. */
