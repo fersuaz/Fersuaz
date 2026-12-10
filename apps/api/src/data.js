@@ -40,6 +40,7 @@ export const COLECCIONES = {
   reportesArticulosLineas: { tabla: 'reportes_articulos_lineas', campos: ['reporteId', 'articulo', 'pueblo', 'unidades'], json: [] },
   pueblosTerritorio: { tabla: 'pueblos_territorio', campos: ['puebloNorm', 'pueblo', 'territorioId', 'provincia', 'municipio', 'asignadoPor'], json: [] },
   articulosMedicamento: { tabla: 'articulos_medicamento', campos: ['articuloNorm', 'articulo', 'medicamentoId', 'asignadoPor'], json: [] },
+  cronogramasTrabajo: { tabla: 'cronogramas_trabajo', campos: ['titulo', 'tipo', 'fecha', 'mes', 'horaInicio', 'actividades', 'visible', 'flyer', 'pdf', 'destinatarios', 'correosExtra', 'envios', 'estado', 'creadoPor', 'actualizadoPor'], json: ['actividades', 'flyer', 'pdf', 'destinatarios', 'correosExtra', 'envios'] },
   metasRepresentante: { tabla: 'metas_representante', campos: ['representanteId', 'medicosAporte', 'paqueteSalarial', 'etapa', 'actualizadoPor'], json: [] },
   planMantenimiento: { tabla: 'plan_mantenimiento', campos: ['representanteId', 'mes', 'monto', 'nota', 'asignadoPor'], json: [] },
   planesRuta: { tabla: 'planes_ruta', campos: ['representanteId', 'mes', 'zona', 'horario', 'dias', 'costos', 'ajustes', 'estado', 'fuente', 'creadoPor', 'aprobadoPor', 'aprobadoAt'], json: ['horario', 'dias', 'costos', 'ajustes'] },

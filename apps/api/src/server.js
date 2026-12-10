@@ -27,6 +27,7 @@ import { createDesempenoTerritorios } from './desempeno-territorios.js';
 import { createDesempenoReportes, nombrePeriodo } from './desempeno-reportes.js';
 import { createDesempenoResultados } from './desempeno-resultados.js';
 import { createMetasEtapas } from './metas-etapas.js';
+import { createCronogramasTrabajo } from './cronogramas-trabajo.js';
 import { createDesempenoArticulos } from './desempeno-articulos.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
@@ -728,6 +729,16 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Desempeño Comercial: metas por período y resultados (filtrados en el servidor por el equipo del que pide).
   ruta('GET', '/api/desempeno/metas', async ({ me, q }) => desRes.verMetas(me, { periodo: q.get('periodo') }));
   ruta('POST', '/api/desempeno/metas', async ({ me, body }) => desRes.guardarMetas(me, body ?? {}));
+  const crTrab = createCronogramasTrabajo({ data, users: store, files, notificaciones: n, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
+  ruta('GET', '/api/cronogramas-trabajo', async ({ me, q }) => crTrab.listar(me, { tipo: q.get('tipo') || undefined, anio: q.get('anio') || undefined }));
+  ruta('POST', '/api/cronogramas-trabajo', async ({ me, body }) => [201, { item: await crTrab.guardar(me, null, body ?? {}) }], { limite: 20 * 1024 * 1024 });
+  ruta('GET', '/api/cronogramas-trabajo-equipo', async ({ me }) => crTrab.personas(me));
+  ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)$/, async ({ me, p }) => ({ item: await crTrab.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await crTrab.guardar(me, p[1], body ?? {}) }), { limite: 20 * 1024 * 1024 });
+  ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/visible$/, async ({ me, p, body }) => ({ item: await crTrab.cambiarVisible(me, p[1], body?.visible) }));
+  ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/archivar$/, async ({ me, p, body }) => ({ item: await crTrab.archivar(me, p[1], body?.archivado !== false) }));
+  ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/notificar$/, async ({ me, p }) => ({ item: await crTrab.notificar(me, p[1]) }));
+  ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)\/(flyer|pdf)$/, async ({ me, p }) => ({ raw: await crTrab.archivo(me, p[1], p[2]) }));
   const desArt = createDesempenoArticulos({ data, files, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/desempeno/articulos', async ({ me }) => desArt.listar(me));
   ruta('POST', '/api/desempeno/articulos', async ({ me, body }) => [201, { item: await desArt.cargar(me, body ?? {}) }], { limite: 15 * 1024 * 1024 });
