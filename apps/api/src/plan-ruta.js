@@ -16,6 +16,11 @@ import { normalizeName } from './validation.js';
 
 export const KM_HOTEL = 150;
 
+/** Presupuesto de mantenimiento que rige en un mes: el asignado ese mes o, si no hay, el último asignado antes. */
+export function mantenimientoVigente(filas, mes) {
+  return (filas ?? []).filter((x) => x.mes <= mes).sort((a, b) => (a.mes < b.mes ? 1 : -1))[0] ?? null;
+}
+
 /**
  * Km del día por tramo, desde los tramos del mapa (salida → 1.ª parada, entre paradas, última parada → casa):
  * salida (desde la casa o el hotel de la noche anterior), entre la mañana y la tarde (y extras), y regreso.
@@ -493,10 +498,11 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
     if (maxT && maxT < semanas) avisos.push(`Este mes tiene ${semanas} semanas: la semana ${semanas} repite la semana ${((semanas - 1) % maxT) + 1}.`);
     const conKm = conMapa ? await calcularKm(f.dias, base) : f.dias;
     const c = costearPlan(conKm, base);
-    // Mantenimiento del vehículo (cambio de aceite): presupuesto del mes, en su propia línea y sumado al total.
-    const [mant] = await data.list('planMantenimiento', { representanteId: p.representanteId, mes });
+    // Mantenimiento del vehículo (cambio de aceite): el último presupuesto asignado hasta este mes se repite cada mes
+    // hasta que la gestión lo cambie (0 lo quita desde ese mes). Va en su propia línea y se suma al total.
+    const mant = mantenimientoVigente(await data.list('planMantenimiento', { representanteId: p.representanteId }), mes);
     const mantenimiento = mant ? Number(mant.monto) || 0 : 0;
-    c.totales = { ...c.totales, mantenimiento, mantenimientoNota: mant?.nota ?? null, total: Math.round((c.totales.total + mantenimiento) * 100) / 100 };
+    c.totales = { ...c.totales, mantenimiento, mantenimientoNota: mantenimiento ? mant?.nota ?? null : null, mantenimientoDesde: mantenimiento ? mant.mes : null, total: Math.round((c.totales.total + mantenimiento) * 100) / 100 };
     if (!base.perfil) c.avisos.unshift('El representante no tiene perfil de viático (vehículo, residencia, comida): los costos quedan pendientes.');
     if (!mapas?.activo) c.avisos.push('El mapa no está conectado: escribe los km de cada día.');
     return { dias: c.dias, costos: { totales: c.totales, porProvincia: c.porProvincia, porMunicipio: c.porMunicipio, avisos: [...avisos, ...c.avisos] } };
@@ -611,7 +617,7 @@ export function createPlanRuta({ data, users, files, audit = async () => {}, not
   }
   const avisar = (id, m) => { if (notificar) Promise.resolve(notificar(id, m)).catch(() => {}); };
 
-  /** Presupuesto de mantenimiento del vehículo (cambio de aceite) de un representante para un mes. 0 lo quita. */
+  /** Presupuesto de mantenimiento del vehículo (cambio de aceite) desde un mes; se repite cada mes hasta que se cambie. 0 lo quita desde ese mes. */
   async function mantenimiento(actor, representanteId, { mes, monto, nota } = {}) {
     permitir(activo(actor) && ['administrador', 'gerencia'].includes(actor.role), 'Solo la administración o la gerencia asignan el mantenimiento del vehículo.');
     const rep = await repDe(representanteId);

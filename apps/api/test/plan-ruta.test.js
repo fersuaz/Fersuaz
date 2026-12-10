@@ -157,7 +157,13 @@ test('API del plan: importar, ajustar, aprobar; el representante ve su ruta; fot
     assert.deepEqual([conM.mantenimiento, conM.mantenimientoNota], [2500, 'Cambio de aceite (Ejemplo)']);
     assert.equal(conM.total, Math.round((antes.total + 2500) * 100) / 100, 'se suma al total');
     assert.equal(conM.comida, antes.comida); assert.equal(conM.hotel, antes.hotel);
-    assert.ok((await store.listAudit({ actions: ['plan_mantenimiento'] })).length === 1);
+    assert.ok((await store.listAudit({ actions: ['plan_mantenimiento'] })).length >= 1);
+    // Se repite cada mes hasta que se cambie: diciembre lo trae sin asignarlo; 0 en enero lo quita desde enero.
+    const totMes = async (m) => (await call('GET', `/api/planes-ruta?mes=${m}`, null, adm.t)).body.items.find((x) => x.plan).plan.totales;
+    assert.deepEqual([(await totMes('2026-12')).mantenimiento, (await totMes('2026-12')).mantenimientoDesde], [2500, '2026-11']);
+    await call('POST', `/api/planes-ruta/representante/${rep.u.id}/mantenimiento`, { mes: '2027-01', monto: 0 }, ger.t);
+    assert.equal((await totMes('2027-02')).mantenimiento, 0);
+    assert.equal((await totMes('2026-12')).mantenimiento, 2500, 'los meses anteriores no cambian');
     assert.ok(gu.body.item.dias.some((d) => d.feriado === 'Día de la Constitución' && d.seTrabaja === false));
     // Aprendió dónde queda Palenque: el próximo archivo ya lo ubica
     const vp2 = await call('POST', '/api/planes-ruta/importar', { representanteId: rep.u.id, archivo }, adm.t);

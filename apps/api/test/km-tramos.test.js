@@ -60,3 +60,12 @@ test('el plan guarda los km por tramo y la ficha los recibe; el día siguiente s
     assert.equal(lun2.tramosKm?.salida, 10); assert.equal(lun2.km, 30);
   } finally { server.close(); }
 });
+
+test('mantenimiento vigente: el del mes o el último asignado antes', async () => {
+  const { mantenimientoVigente } = await import('../src/plan-ruta.js');
+  const filas = [{ mes: '2026-11', monto: 2500 }, { mes: '2027-03', monto: 3000 }, { mes: '2027-06', monto: 0 }];
+  assert.equal(mantenimientoVigente(filas, '2026-10'), null);
+  assert.equal(mantenimientoVigente(filas, '2027-01').monto, 2500);
+  assert.equal(mantenimientoVigente(filas, '2027-03').monto, 3000);
+  assert.equal(mantenimientoVigente(filas, '2027-08').monto, 0);
+});
