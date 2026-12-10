@@ -2489,3 +2489,49 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .up-campos { display: grid; gap: .35rem; margin: .5rem 0; }
 .up-campos select { font: inherit; padding: .5rem; border: 1px solid #C7D6E3; border-radius: 8px; min-height: 42px; }
 .up-sin { display: flex; gap: .5rem; align-items: center; margin-top: .6rem; }
+
+/* Cronogramas de trabajo */
+.ct-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
+.ct-lista { display: flex; flex-direction: column; gap: .9rem; }
+.ct-item { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto; gap: 1rem; align-items: center; }
+.ct-item.ct-archivado { opacity: .7; }
+.ct-mini { width: 86px; height: 108px; object-fit: cover; border-radius: 10px; border: 1px solid #E9F0F6; background: #F5F8FB; }
+.ct-sinflyer { display: flex; align-items: center; justify-content: center; text-align: center; font-size: .8rem; color: #52677A; }
+.ct-info h2 { margin: .1rem 0 .3rem; font: 600 1.15rem/1.3 Poppins, sans-serif; color: #003463; }
+.ct-per { margin: 0; color: #246C8E; font-weight: 600; font-size: .85rem; }
+.ct-chips { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .4rem; }
+.ct-acc { display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; }
+.ct-oculto { border-style: dashed; color: #52677A; }
+.ct-anual-cab { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.ct-anual-cab select { font: inherit; padding: .4rem .6rem; border: 1px solid #C7D6E3; border-radius: 8px; min-height: 40px; }
+.ct-anual { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .8rem; margin-top: .6rem; }
+.ct-mes { border: 1px solid #E9F0F6; border-radius: 12px; padding: .8rem; display: flex; flex-direction: column; gap: .3rem; min-height: 90px; }
+.ct-mes.con { background: #F5F8FB; }
+.ct-mes strong { font: 600 .95rem Poppins, sans-serif; color: #003463; text-transform: capitalize; }
+.ct-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .8rem; }
+.ct-form .field:first-child { grid-column: 1 / -1; }
+.ct-form input, .ct-form select, .ct-acts input, .ct-ext input, .ct-adj input[type=file], .tarjeta > input[type=search] { font: inherit; padding: .5rem .6rem; border: 1px solid #C7D6E3; border-radius: 8px; min-height: 42px; box-sizing: border-box; width: 100%; background: #FFFFFF; color: #0F2A44; }
+.ct-etq { margin: 1rem 0 .4rem; font-weight: 600; }
+.ct-acts .me-num { width: 5.5rem; text-align: right; }
+.ct-n { font: 600 1rem Poppins, sans-serif; color: #3085AC; }
+.ct-hor { font-weight: 600; color: #246C8E; white-space: nowrap; }
+.ct-mover { display: flex; gap: .4rem; white-space: nowrap; }
+.ct-total { margin: 0; padding: .55rem 1rem; border-radius: 10px; background: #003463; color: #FFFFFF; font-weight: 600; }
+.ct-adjs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.2rem; }
+.ct-adjs h3 { margin: 0 0 .2rem; }
+.ct-adj { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+.ct-eq { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .8rem; margin-top: .8rem; }
+.ct-grupo { border: 1px solid #E9F0F6; border-radius: 12px; padding: .6rem .8rem; margin: 0; }
+.ct-grupo legend { font-weight: 600; color: #003463; padding: 0 .3rem; }
+.ct-persona { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .3rem 0; border-bottom: 1px solid #F5F8FB; flex-wrap: wrap; }
+.ct-persona label { display: flex; gap: .35rem; align-items: center; cursor: pointer; }
+.ct-persona input[type=checkbox] { width: 18px; height: 18px; accent-color: #003463; }
+.ct-ext { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.ct-ext-fila { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: .5rem; width: 100%; align-items: center; }
+.ct-equipo { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: flex-start; }
+.ct-flyer { flex: 1 1 320px; max-width: 440px; width: 100%; border-radius: 14px; border: 1px solid #E9F0F6; }
+.ct-equipo .ct-info { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; gap: .6rem; }
+.ct-equipo .ct-info h2 { font-size: 1.4rem; }
+@media (max-width: 640px) { .ct-item { grid-template-columns: 70px minmax(0, 1fr); } .ct-acc { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; } .ct-ext-fila { grid-template-columns: 1fr; } }
+.ct-grupo legend { font: 600 .95rem Figtree, sans-serif; }
+.ct-equipo + div { margin-top: 1.2rem; }
