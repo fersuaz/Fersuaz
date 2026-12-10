@@ -3353,19 +3353,42 @@ V.desArticulo = async () => {
     h('button', { class: 'btn-sec', type: 'button', onclick: () => descargarOriginal(r, 'articulos') }, 'Descargar original'));
   // Pueblo → territorio (lo asignado queda para los próximos meses)
   const SIN = '__sin__';
-  const selPueblo = (p) => {
-    const s = h('select', { 'aria-label': `Territorio de ${p.pueblo}` }, h('option', { value: '' }, 'Elegir territorio…'), h('option', { value: SIN, selected: p.sinTerritorio }, 'Sin territorio (no cuenta para nadie)'),
-      ...r.territorios.map((t) => h('option', { value: t.id, selected: t.id === p.territorioId }, t.nombre)));
-    s.addEventListener('change', async () => { if (!s.value) return;
-      try { await api('POST', '/api/desempeno/articulos/pueblo', { pueblo: p.pueblo, territorioId: s.value === SIN ? null : s.value }); aviso(`Listo: ${p.pueblo} queda asignado para este y los próximos reportes.`, 'ok'); router(); } catch (e) { aviso(e.message, 'error'); } });
-    return s;
+  // Ubicar un pueblo: provincia y municipio oficiales y su territorio (o "sin territorio", como Oficina). Se recuerda.
+  const div = await division();
+  const ubicar = async (p) => {
+    const prov = h('select', { id: 'up-prov' }, h('option', { value: '' }, 'Elige la provincia…'), ...div.provincias.map((x) => h('option', { value: x, selected: x === p.provincia }, x)));
+    const mun = h('select', { id: 'up-mun' });
+    const terr = h('select', { id: 'up-terr' }, h('option', { value: '' }, 'El que incluye ese municipio'), ...r.territorios.map((t) => h('option', { value: t.id, selected: t.id === p.territorioId && p.fuente === 'asignado' }, t.nombre)));
+    const sin = h('input', { type: 'checkbox', id: 'up-sin', checked: p.sinTerritorio });
+    const llenar = () => mun.replaceChildren(h('option', { value: '' }, prov.value ? 'Toda la provincia / elige el municipio…' : 'Primero la provincia'), ...(div.municipios[prov.value] ?? []).map((m) => h('option', { value: m, selected: m === p.municipio }, m)));
+    prov.addEventListener('change', llenar); llenar();
+    const campos = h('div', { class: 'up-campos' }, h('label', { for: 'up-prov', class: 'hint' }, 'Provincia'), prov, h('label', { for: 'up-mun', class: 'hint' }, 'Municipio'), mun,
+      h('label', { for: 'up-terr', class: 'hint' }, 'Territorio'), terr);
+    const err = h('div', { role: 'alert' });
+    const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Ubicar "${p.pueblo}"`;
+    $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Elige dónde queda este pueblo. Si dejas el territorio en "El que incluye ese municipio", el sistema lo busca en Territorios y equipos. Se recuerda para los próximos reportes.'),
+      campos, h('label', { class: 'up-sin' }, sin, ' No cuenta para ninguna zona (por ejemplo, ventas de Oficina)'), err);
+    sin.addEventListener('change', () => { campos.hidden = sin.checked; }); campos.hidden = sin.checked;
+    $('#dialogo-ok').textContent = 'Guardar';
+    for (;;) {
+      d.showModal(); (sin.checked ? sin : prov).focus();
+      const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+      if (!ok) return;
+      if (!sin.checked && !prov.value && !terr.value) { err.replaceChildren(h('div', { class: 'aviso error' }, 'Elige la provincia o el territorio.')); continue; }
+      try {
+        const x = await api('POST', '/api/desempeno/articulos/pueblo', sin.checked ? { pueblo: p.pueblo, territorioId: null } : { pueblo: p.pueblo, provincia: prov.value || null, municipio: mun.value || null, territorioId: terr.value || null });
+        if (!sin.checked && !x.item.territorioId) { aviso(`${p.pueblo} quedó en ${x.item.municipio ?? x.item.provincia}, pero ningún territorio incluye ese lugar. Elige el territorio.`, 'error'); router(); return; }
+        aviso(`Listo: ${p.pueblo} queda ubicado para este y los próximos reportes.`, 'ok'); router(); return;
+      } catch (e) { err.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+    }
   };
-  const FUENTE = { municipio: 'por su municipio', provincia: 'por su provincia', asignado: 'asignado por la gerencia', varios: 'está en varios territorios', sin_ubicar: 'no se reconoce' };
+  const selPueblo = (p) => h('button', { class: p.territorioId || p.sinTerritorio ? 'btn-sec btn-peq' : 'btn btn-peq', type: 'button', onclick: () => ubicar(p) }, p.territorioId || p.sinTerritorio ? 'Cambiar' : 'Ubicar');
+  const FUENTE = { municipio: 'por su municipio', provincia: 'por su provincia', asignado: 'asignado por la gerencia', lugar: 'ubicado por la gerencia', varios: 'está en varios territorios', sin_ubicar: 'no se reconoce' };
   const colsP = [
     { t: 'Pueblo (en el archivo)', v: (p) => h('strong', {}, p.pueblo), f: (p) => p.pueblo },
     { t: 'Unidades', num: true, v: (p) => u(p.unidades) },
-    { t: 'Territorio', v: (p) => (p.territorioId ? [p.territorio, h('small', { style: 'display:block;color:var(--texto-2)' }, FUENTE[p.fuente] ?? '')] : p.sinTerritorio ? 'Sin territorio' : h('span', { class: 'chip revisar' }, `Sin ubicar: ${FUENTE[p.fuente] ?? ''}`)) },
-    ...(r.puedeEditar ? [{ t: 'Cambiar', v: (p) => selPueblo(p) }] : []),
+    { t: 'Territorio', v: (p) => (p.territorioId ? [p.territorio, h('small', { style: 'display:block;color:var(--texto-2)' }, `${p.municipio ? `${p.municipio} (${p.provincia}) · ` : p.provincia ? `${p.provincia} · ` : ''}${FUENTE[p.fuente] ?? ''}`)] : p.sinTerritorio ? 'Sin territorio' : h('span', { class: 'chip revisar' }, p.provincia ? `${p.municipio ?? p.provincia}: ningún territorio lo incluye` : `Sin ubicar: ${FUENTE[p.fuente] ?? ''}`)) },
+    ...(r.puedeEditar ? [{ t: '', v: (p) => selPueblo(p) }] : []),
   ];
   const selArt = (a) => {
     const s = h('select', { 'aria-label': `Medicamento de ${a.articulo}` }, h('option', { value: '' }, 'Elegir medicamento…'), h('option', { value: SIN }, 'No es un medicamento del catálogo'),
