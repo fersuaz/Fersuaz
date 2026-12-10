@@ -3229,9 +3229,9 @@ V.misTerritorios = async () => {
 const EST_REP = { borrador: 'En revisión', publicado: 'Publicado', reemplazado: 'Reemplazado', descartado: 'Descartado' };
 const chipRep = (e) => h('span', { class: `chip ${({ publicado: 'aprobado', borrador: 'pendiente', reemplazado: 'anulado', descartado: 'anulado' })[e] ?? ''}` }, EST_REP[e] ?? e);
 const nombreMesRep = (p) => new Date(`${p}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-async function descargarOriginal(r) {
+async function descargarOriginal(r, tipo = 'reportes') {
   try {
-    const res = await fetch(`${API}/api/desempeno/reportes/${r.id}/original`, { headers: { authorization: `Bearer ${token()}` } });
+    const res = await fetch(`${API}/api/desempeno/${tipo}/${r.id}/original`, { headers: { authorization: `Bearer ${token()}` } });
     if (!res.ok) throw new Error(res.status === 403 ? 'Tu rol no descarga reportes.' : 'No se pudo descargar el archivo original.');
     const url = URL.createObjectURL(await res.blob()); const a = h('a', { href: url, download: r.archivoNombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   } catch (e) { aviso(e.message, 'error'); }
@@ -3302,6 +3302,100 @@ V.desReporte = async () => {
       kpi('Venta neta ética', n2(t.netaEtica), 'Visitadores y promotores'), kpi('Objetivos del archivo', n2(t.objetivoArchivo), 'Se usa la meta oficial')),
     acciones, h('h2', { style: 'margin-top:1.5rem' }, 'Territorios identificados'),
     tabla(cols, r.lineas, ['El archivo no trae territorios', 'Revisa que sea el reporte correcto.'], { porPagina: 20, exportar: { nombre: `reporte-${r.periodo}-v${r.version}`, titulo: `Reporte ${nombreMesRep(r.periodo)} v${r.version}` } }));
+};
+
+/** Ventas por artículo por pueblo: unidades de cada artículo en cada pueblo (alimenta el avance por medicamento de las metas). */
+V.desArticulos = async () => {
+  const r = await api('GET', '/api/desempeno/articulos');
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  let form = null;
+  if (r.puedeEditar) {
+    const mes = h('input', { type: 'month', id: 'da-mes', max: hoy().slice(0, 7) });
+    const arch = h('input', { type: 'file', id: 'da-archivo', accept: '.xls,.xlsx,.pdf,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', required: true });
+    const b = h('button', { class: 'btn', type: 'submit' }, 'Cargar y revisar');
+    const err = h('p', { class: 'error', role: 'alert' });
+    form = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Cargar el reporte del mes'),
+      h('p', { class: 'vista-sub' }, 'Arrastra aquí el reporte "Ventas por Artículo Por Pueblo" en Excel (.xls o .xlsx) o PDF, hasta 10 MB. Primero se revisa; nada se publica hasta que lo confirmes y no tenga errores.'),
+      h('div', { class: 'field' }, h('span', { class: 'za-etq' }, 'Archivo del reporte'), zonaArchivo(arch)),
+      h('details', { class: 'dr-mes' }, h('summary', {}, '¿Quieres indicar tú el mes del reporte?'),
+        h('div', { class: 'field' }, h('label', { for: 'da-mes' }, 'Mes y año (opcional)'), mes, h('p', { class: 'hint' }, 'El sistema lo lee de la fecha del reporte. Si el archivo dice otro mes, se marca como error.'))), err,
+      h('div', { class: 'acciones' }, b));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); err.textContent = '';
+      const f = arch.files[0];
+      if (!f) { err.textContent = 'Arrastra o elige el archivo del reporte.'; return; }
+      if (f.size > 10 * 1024 * 1024) { err.textContent = 'El archivo debe pesar menos de 10 MB.'; return; }
+      b.disabled = true; b.textContent = 'Leyendo el archivo…';
+      try { const x = await api('POST', '/api/desempeno/articulos', { ...(mes.value ? { periodo: mes.value } : {}), archivo: { nombre: f.name, base64: await archivoB64(f) } }); irA('desArticulo', { id: x.item.id }); }
+      catch (x) { err.textContent = x.message; b.disabled = false; b.textContent = 'Cargar y revisar'; }
+    });
+  }
+  const hist = tabla([
+    { t: 'Período', v: (x) => [nombreMesRep(x.periodo), sub(`Versión ${x.version}`)] },
+    { t: 'Archivo', v: (x) => [x.archivoNombre, sub(`${fmtN.format(Math.round(x.archivoTam / 1024))} KB`)] },
+    { t: 'Artículos', num: true, v: (x) => fmtN.format(x.resumen?.articulos ?? 0) },
+    { t: 'Estado', v: (x) => [chipRep(x.estado), x.resumen?.validaciones?.errores?.length && x.estado === 'borrador' ? sub(`${x.resumen.validaciones.errores.length} error(es)`) : null] },
+    { t: 'Cargado', v: (x) => fecha(x.createdAt) },
+    { t: '', v: (x) => h('a', { class: 'btn-sec btn-peq', href: `#desArticulo?id=${x.id}` }, x.estado === 'borrador' && r.puedeEditar ? 'Revisar' : 'Ver') },
+  ], r.items, ['Todavía no se ha cargado ningún reporte', r.puedeEditar ? 'Carga el reporte del mes arriba.' : 'La administración los carga cada mes.']);
+  return vista('Ventas por artículo', 'Unidades vendidas de cada artículo en cada pueblo. Cada pueblo cuenta para su territorio, y cada artículo para su medicamento del catálogo: así se ve el avance en unidades de las metas por etapas.',
+    form, h('h2', { style: 'margin-top:1.5rem' }, 'Historial de cargas'), hist);
+};
+V.desArticulo = async () => {
+  const id = param('id'); if (!id) { irA('desArticulos'); return vista('Reporte', null); }
+  const { item: r } = await api('GET', `/api/desempeno/articulos/${id}`);
+  const v = r.resumen?.validaciones ?? { errores: [], avisos: [], ok: [] };
+  const item = (cls, icono, txt) => h('li', { class: `dr-val ${cls}` }, h('span', { 'aria-hidden': 'true', class: 'dr-ico' }, icono), h('span', {}, txt));
+  const u = (x) => fmtN.format(x);
+  const acciones = h('div', { class: 'acciones' },
+    r.puedePublicar ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await confirmar(`Publicar ${nombreMesRep(r.periodo)}`, 'Las metas por etapas mostrarán las unidades vendidas de este mes. Si después hay que corregir, se sube una versión nueva.', { okTexto: 'Publicar' })) { await api('POST', `/api/desempeno/articulos/${r.id}/publicar`); aviso('Listo: reporte publicado.', 'ok'); router(); } } }, 'Publicar') : null,
+    r.puedeEditar && r.estado === 'borrador' ? h('button', { class: 'btn-sec', type: 'button', onclick: async () => { if (await confirmar('Descartar esta carga', 'No se publica. Queda en el historial como descartada.', { okTexto: 'Descartar' })) { await api('POST', `/api/desempeno/articulos/${r.id}/descartar`); irA('desArticulos'); } } }, 'Descartar') : null,
+    h('button', { class: 'btn-sec', type: 'button', onclick: () => descargarOriginal(r, 'articulos') }, 'Descargar original'));
+  // Pueblo → territorio (lo asignado queda para los próximos meses)
+  const SIN = '__sin__';
+  const selPueblo = (p) => {
+    const s = h('select', { 'aria-label': `Territorio de ${p.pueblo}` }, h('option', { value: '' }, 'Elegir territorio…'), h('option', { value: SIN, selected: p.sinTerritorio }, 'Sin territorio (no cuenta para nadie)'),
+      ...r.territorios.map((t) => h('option', { value: t.id, selected: t.id === p.territorioId }, t.nombre)));
+    s.addEventListener('change', async () => { if (!s.value) return;
+      try { await api('POST', '/api/desempeno/articulos/pueblo', { pueblo: p.pueblo, territorioId: s.value === SIN ? null : s.value }); aviso(`Listo: ${p.pueblo} queda asignado para este y los próximos reportes.`, 'ok'); router(); } catch (e) { aviso(e.message, 'error'); } });
+    return s;
+  };
+  const FUENTE = { municipio: 'por su municipio', provincia: 'por su provincia', asignado: 'asignado por la gerencia', varios: 'está en varios territorios', sin_ubicar: 'no se reconoce' };
+  const colsP = [
+    { t: 'Pueblo (en el archivo)', v: (p) => h('strong', {}, p.pueblo), f: (p) => p.pueblo },
+    { t: 'Unidades', num: true, v: (p) => u(p.unidades) },
+    { t: 'Territorio', v: (p) => (p.territorioId ? [p.territorio, h('small', { style: 'display:block;color:var(--texto-2)' }, FUENTE[p.fuente] ?? '')] : p.sinTerritorio ? 'Sin territorio' : h('span', { class: 'chip revisar' }, `Sin ubicar: ${FUENTE[p.fuente] ?? ''}`)) },
+    ...(r.puedeEditar ? [{ t: 'Cambiar', v: (p) => selPueblo(p) }] : []),
+  ];
+  const selArt = (a) => {
+    const s = h('select', { 'aria-label': `Medicamento de ${a.articulo}` }, h('option', { value: '' }, 'Elegir medicamento…'), h('option', { value: SIN }, 'No es un medicamento del catálogo'),
+      ...r.catalogo.map((m) => h('option', { value: m.id, selected: m.id === a.medicamentoId }, m.nombre)));
+    s.addEventListener('change', async () => { if (!s.value) return;
+      try { await api('POST', '/api/desempeno/articulos/articulo', { articulo: a.articulo, medicamentoId: s.value === SIN ? null : s.value }); aviso('Listo: queda asignado para este y los próximos reportes.', 'ok'); router(); } catch (e) { aviso(e.message, 'error'); } });
+    return s;
+  };
+  const colsA = [
+    { t: 'Artículo (en el archivo)', v: (a) => h('strong', {}, a.articulo), f: (a) => a.articulo },
+    { t: 'Unidades', num: true, v: (a) => u(a.unidades) },
+    { t: 'Medicamento del catálogo', v: (a) => a.medicamento ?? h('span', { class: 'hint' }, a.asignado ? 'No es del catálogo' : 'Sin asignar') },
+    ...(r.puedeEditar ? [{ t: 'Cambiar', v: (a) => selArt(a) }] : []),
+  ];
+  return vista(`Ventas por artículo: ${nombreMesRep(r.periodo)}`, `Versión ${r.version}. ${r.archivoNombre}.${r.resumen?.rango ? ` Del ${fecha(r.resumen.rango.desde)} al ${fecha(r.resumen.rango.hasta)}.` : ''}`,
+    h('p', {}, h('a', { href: '#desArticulos' }, '← Historial de cargas'), ' ', chipRep(r.estado)),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Revisión del archivo'),
+      v.errores.length ? h('p', { class: 'error', role: 'alert' }, 'Tiene errores: no se puede publicar. Corrige el archivo y súbelo otra vez.') : null,
+      h('ul', { class: 'dr-vals' }, ...v.errores.map((x) => item('mal', '✕', x)), ...v.avisos.map((x) => item('aviso', '!', x)),
+        ...(r.sinUbicar ? [item('aviso', '!', `${r.sinUbicar} pueblo(s) sin territorio: sus unidades no cuentan para ninguna zona hasta que los asignes abajo.`)] : []),
+        ...v.ok.map((x) => item('bien', '✓', x)))),
+    h('dl', { class: 'rejilla kpis', style: 'margin-top:1rem' }, kpi('Unidades', u(r.resumen?.unidades ?? 0)), kpi('Artículos', u(r.resumen?.articulos ?? 0)), kpi('Pueblos', u(r.pueblos.length)),
+      kpi('Pueblos sin territorio', u(r.sinUbicar), r.sinUbicar ? 'Asígnalos abajo' : 'Todos ubicados', { destacada: Boolean(r.sinUbicar) })),
+    acciones,
+    h('h2', { style: 'margin-top:1.5rem' }, 'Pueblos y su territorio'),
+    h('p', { class: 'hint' }, 'Cada pueblo cuenta para el territorio que lo incluye (Territorios y equipos). Lo que asignes aquí se recuerda para los próximos reportes.'),
+    tabla(colsP, r.pueblos, ['El archivo no trae pueblos', ''], { porPagina: 25, buscar: 'Buscar pueblo…' }),
+    h('h2', { style: 'margin-top:1.5rem' }, 'Artículos y su medicamento'),
+    h('p', { class: 'hint' }, 'Solo cuentan para las metas los artículos que son un medicamento priorizado. Se reconocen por el nombre del catálogo; los demás se pueden asignar a mano.'),
+    tabla(colsA, r.articulos, ['El archivo no trae artículos', ''], { porPagina: 25, buscar: 'Buscar artículo…', exportar: { nombre: `ventas-articulos-${r.periodo}-v${r.version}`, titulo: `Ventas por artículo ${nombreMesRep(r.periodo)} v${r.version}` } }));
 };
 
 /** Desempeño Comercial: dashboard general (gestión), mi resumen (representante), comparador y metas. */
@@ -5924,13 +6018,15 @@ V.miMetaEtapa = async () => {
     h('p', { class: 'hint' }, r.representante.posicion === 'Vendedor' ? 'La suma de la meta de cada visitador o PVC de los territorios donde vendes.' : 'La misma meta del visitador o PVC de tu zona (si hay más de uno, la suma).'),
     h('ul', { class: 'me-zonas' }, ...r.zonas.map((z) => h('li', {}, h('span', {}, h('strong', {}, z.nombre), h('br'), h('small', { class: 'hint' }, `${z.posicion} · ${z.territorios.join(', ')}${z.configurado ? '' : ' · sin meta configurada'}`)), h('strong', {}, R(z.meta))))),
     h('p', { class: 'hint' }, `Por etapa: 1ra ${R(r.etapas[0])} · 2da ${R(r.etapas[1])} · 3ra ${R(r.etapas[2])}.`)) : null;
+  const avanceMed = (m) => { if (m.vendidas == null) return h('span', { class: 'hint' }, 'Sin reporte'); const p = m.unidades ? Math.min(100, (m.vendidas / m.unidades) * 100) : 0;
+    return h('div', { class: 'me-mini' }, h('div', { class: 'me-mini-pista' }, h('div', { style: `width:${Math.max(0, p).toFixed(1)}%` })), h('span', {}, m.unidades != null ? `${fmtN.format(m.vendidas)} de ${fmtN.format(m.unidades)}` : fmtN.format(m.vendidas))); };
   const colsMed = r.tipo === 'propia'
     ? [{ t: 'Medicamento', v: (m) => h('span', {}, h('strong', {}, m.nombre), h('br'), h('small', { class: 'hint' }, `${fmtN.format(m.pct)} % · ${R(m.monto)}${m.precio ? ` · ${RD(m.precio)} c/u` : ''}`)) },
-      { t: 'Meta del mes', num: true, v: (m) => (m.unidades != null ? `${fmtN.format(m.unidades)} unidades` : 'Sin precio') }, { t: 'Por médico al mes', num: true, v: (m) => m.porMedico ?? '—' },
+      { t: 'Meta del mes', num: true, v: (m) => (m.unidades != null ? `${fmtN.format(m.unidades)} unidades` : 'Sin precio') }, { t: 'Vendidas', v: (m) => avanceMed(m) }, { t: 'Por médico al mes', num: true, v: (m) => m.porMedico ?? '—' },
       { t: 'Por quincena', num: true, v: (m) => m.quincena ?? '—' }, { t: 'Por semana', num: true, v: (m) => m.semana ?? '—' }, { t: 'Por día', num: true, v: (m) => m.dia ?? '—' }]
-    : [{ t: 'Medicamento', v: (m) => h('strong', {}, m.nombre) }, { t: '%', num: true, v: (m) => `${fmtN.format(m.pct)} %` }, { t: 'Monto', num: true, v: (m) => R(m.monto) }, { t: 'Meta del mes', num: true, v: (m) => (m.unidades != null ? `${fmtN.format(m.unidades)} unidades` : 'Sin precio') }];
+    : [{ t: 'Medicamento', v: (m) => h('strong', {}, m.nombre) }, { t: '%', num: true, v: (m) => `${fmtN.format(m.pct)} %` }, { t: 'Monto', num: true, v: (m) => R(m.monto) }, { t: 'Meta del mes', num: true, v: (m) => (m.unidades != null ? `${fmtN.format(m.unidades)} unidades` : 'Sin precio') }, { t: 'Vendidas', v: (m) => avanceMed(m) }];
   const medsSec = h('section', { class: 'tarjeta' }, h('h2', {}, 'Tus medicamentos este mes'),
-    h('p', { class: 'hint' }, r.tipo === 'propia' ? 'Cada uno lleva el % que fija la gerencia. Lo que se espera de cada médico de aporte, en unidades.' : 'Cada uno lleva el % que fija la gerencia.'),
+    h('p', { class: 'hint' }, `${r.tipo === 'propia' ? 'Cada uno lleva el % que fija la gerencia. Lo que se espera de cada médico de aporte, en unidades.' : 'Cada uno lleva el % que fija la gerencia.'} ${r.unidadesPublicado ? `Vendidas: reporte de ventas por artículo${r.unidadesAlDia ? ` al ${fecha(r.unidadesAlDia)}` : ''}, en los pueblos de tus territorios.` : 'Las unidades vendidas aparecen cuando se publique el reporte de ventas por artículo del mes.'}`),
     tabla(colsMed, r.medicamentos, ['Sin medicamentos priorizados', 'La gerencia los elige en Metas por etapas.']));
   return vista(titulo, sub, h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'mme-mes' }, 'Mes'), mes)),
     yoMismo ? null : h('p', {}, h('a', { href: '#metasEtapas' }, '← Volver a Metas por etapas')), principal, zonas, medsSec,
@@ -8828,7 +8924,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
+    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cumpleanos', 'Cumpleaños']] : [])]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],

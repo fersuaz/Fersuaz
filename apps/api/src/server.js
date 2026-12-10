@@ -27,6 +27,7 @@ import { createDesempenoTerritorios } from './desempeno-territorios.js';
 import { createDesempenoReportes, nombrePeriodo } from './desempeno-reportes.js';
 import { createDesempenoResultados } from './desempeno-resultados.js';
 import { createMetasEtapas } from './metas-etapas.js';
+import { createDesempenoArticulos } from './desempeno-articulos.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
@@ -727,7 +728,16 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Desempeño Comercial: metas por período y resultados (filtrados en el servidor por el equipo del que pide).
   ruta('GET', '/api/desempeno/metas', async ({ me, q }) => desRes.verMetas(me, { periodo: q.get('periodo') }));
   ruta('POST', '/api/desempeno/metas', async ({ me, body }) => desRes.guardarMetas(me, body ?? {}));
-  const metasEtapas = createMetasEtapas({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
+  const desArt = createDesempenoArticulos({ data, files, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  ruta('GET', '/api/desempeno/articulos', async ({ me }) => desArt.listar(me));
+  ruta('POST', '/api/desempeno/articulos', async ({ me, body }) => [201, { item: await desArt.cargar(me, body ?? {}) }], { limite: 15 * 1024 * 1024 });
+  ruta('POST', '/api/desempeno/articulos/pueblo', async ({ me, body }) => ({ item: await desArt.asignarPueblo(me, body ?? {}) }));
+  ruta('POST', '/api/desempeno/articulos/articulo', async ({ me, body }) => ({ item: await desArt.asignarArticulo(me, body ?? {}) }));
+  ruta('GET', /^\/api\/desempeno\/articulos\/([\w-]+)$/, async ({ me, p }) => ({ item: await desArt.ver(me, p[1]) }));
+  ruta('POST', /^\/api\/desempeno\/articulos\/([\w-]+)\/publicar$/, async ({ me, p }) => ({ item: await desArt.publicar(me, p[1]) }));
+  ruta('POST', /^\/api\/desempeno\/articulos\/([\w-]+)\/descartar$/, async ({ me, p }) => ({ item: await desArt.descartar(me, p[1]) }));
+  ruta('GET', /^\/api\/desempeno\/articulos\/([\w-]+)\/original$/, async ({ me, p }) => ({ raw: await desArt.original(me, p[1]) }));
+  const metasEtapas = createMetasEtapas({ articulos: desArt, data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/metas-etapas', async ({ me }) => metasEtapas.listar(me));
   ruta('POST', '/api/metas-etapas/reglas', async ({ me, body }) => metasEtapas.guardarConfig(me, body ?? {}));
   ruta('POST', /^\/api\/metas-etapas\/representante\/([\w-]+)$/, async ({ me, p, body }) => metasEtapas.guardarRepresentante(me, p[1], body ?? {}));
