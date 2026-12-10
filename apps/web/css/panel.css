@@ -2429,3 +2429,55 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .mm-c-fuera .ma-celda { background: #F5F8FB; border-color: #E9F0F6; }
 @media (max-width: 600px) { .ma-meses { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .ma-leyenda { flex-wrap: wrap; gap: .5rem 1rem; }
+
+/* Metas por etapas */
+.chip.revisar { background: #FBEDE9; color: #9E3820; }
+.me-reglas { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .8rem; }
+.me-meds { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .7rem; align-items: start; }
+.me-med { border: 1px solid #E9F0F6; background: #F5F8FB; border-radius: 10px; padding: .7rem; display: grid; gap: .4rem; }
+.me-med-f { display: flex; gap: .5rem; align-items: center; }
+.me-med-f select { flex: 1; min-width: 0; }
+.me-pct { display: flex; align-items: center; gap: .25rem; white-space: nowrap; }
+.me-pct input { width: 4.5rem; text-align: right; }
+.me-med-p { display: flex; justify-content: space-between; gap: .5rem; color: #52677A; font-size: .85rem; }
+.me-suma { margin: .7rem 0 0; padding: .5rem .8rem; border-radius: 8px; font-weight: 600; }
+.me-suma.ok { background: #E9F0F6; color: #003463; }
+.me-suma.mal { background: #FBEDE9; color: #9E3820; }
+.me-tabla input, .me-tabla select { min-width: 0; }
+.me-tabla .me-num { width: 5.5rem; text-align: right; }
+.me-tabla .me-paq { width: 7.5rem; }
+.me-acc { display: flex; flex-direction: column; gap: .3rem; align-items: flex-start; white-space: nowrap; }
+.me-total td { background: #E9F0F6; font-weight: 600; color: #003463; }
+.me-etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+.me-etapa { display: flex; flex-direction: column; gap: .15rem; }
+.me-etapa strong { font: 600 1.6rem/1.2 Poppins, sans-serif; color: #003463; }
+.me-etapa small { color: #52677A; }
+.me-etapa.fuerte { background: #003463; border-color: #003463; }
+.me-etapa.fuerte strong, .me-etapa.fuerte small { color: #FFFFFF; }
+.me-principal { display: flex; flex-direction: column; gap: 1.1rem; }
+.me-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; }
+.me-kpi span { display: block; color: #52677A; font-size: .85rem; }
+.me-kpi strong { font: 600 1.5rem/1.2 Poppins, sans-serif; color: #003463; }
+.me-kpi.falta strong { color: #C0462C; }
+.me-barra { position: relative; padding: 3.3rem 0 3.4rem; }
+.me-pista { height: 22px; background: #E9F0F6; border: 1px solid #C7D6E3; border-radius: 999px; overflow: hidden; }
+.me-lleno { height: 100%; background: linear-gradient(90deg, #003463, #3085AC); border-radius: 999px; }
+.me-marca { position: absolute; top: 2.8rem; height: 34px; border-left: 2px solid #0F2A44; }
+.me-marca.guia { border-left-style: dashed; border-left-color: #52677A; }
+.me-marca span { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; text-align: center; font-size: .78rem; color: #52677A; line-height: 1.25; }
+.me-marca.arriba span { top: auto; bottom: 40px; }
+.me-marca b { color: #0F2A44; }
+.me-marca.actual b { color: #246C8E; }
+.me-ritmo { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .8rem; }
+.me-ritmo > div { background: #F5F8FB; border-radius: 12px; padding: .8rem 1rem; display: flex; flex-direction: column; }
+.me-ritmo span, .me-ritmo small { color: #52677A; font-size: .85rem; }
+.me-ritmo strong { font-size: 1.15rem; color: #003463; }
+.me-aviso { margin: 0; padding: .65rem .9rem; border-radius: 10px; font-weight: 600; }
+.me-aviso.info { background: #E9F0F6; color: #003463; }
+.me-aviso.alerta { background: #FBEDE9; color: #9E3820; }
+.me-zonas { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.me-zonas li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; background: #F5F8FB; border-radius: 10px; padding: .6rem .8rem; }
+@media (max-width: 640px) { .me-marca span { font-size: .7rem; } .me-barra { padding: 3.6rem 0 3.6rem; } }
+.me-tabla input, .me-tabla select { font: inherit; padding: .45rem .55rem; border: 1px solid #C7D6E3; border-radius: 8px; background: #FFFFFF; color: #0F2A44; min-height: 40px; }
+.me-tabla input:focus-visible, .me-tabla select:focus-visible { outline: 3px solid #3085AC; outline-offset: 1px; }
+#mme-mes { max-width: 14rem; }

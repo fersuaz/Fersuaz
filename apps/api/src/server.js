@@ -26,6 +26,7 @@ import { createInventarioZona } from './inventario-zona.js';
 import { createDesempenoTerritorios } from './desempeno-territorios.js';
 import { createDesempenoReportes, nombrePeriodo } from './desempeno-reportes.js';
 import { createDesempenoResultados } from './desempeno-resultados.js';
+import { createMetasEtapas } from './metas-etapas.js';
 import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
@@ -726,6 +727,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Desempeño Comercial: metas por período y resultados (filtrados en el servidor por el equipo del que pide).
   ruta('GET', '/api/desempeno/metas', async ({ me, q }) => desRes.verMetas(me, { periodo: q.get('periodo') }));
   ruta('POST', '/api/desempeno/metas', async ({ me, body }) => desRes.guardarMetas(me, body ?? {}));
+  const metasEtapas = createMetasEtapas({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
+  ruta('GET', '/api/metas-etapas', async ({ me }) => metasEtapas.listar(me));
+  ruta('POST', '/api/metas-etapas/reglas', async ({ me, body }) => metasEtapas.guardarConfig(me, body ?? {}));
+  ruta('POST', /^\/api\/metas-etapas\/representante\/([\w-]+)$/, async ({ me, p, body }) => metasEtapas.guardarRepresentante(me, p[1], body ?? {}));
+  ruta('GET', '/api/metas-etapas/vista', async ({ me, q }) => metasEtapas.vista(me, { representanteId: q.get('representante') || undefined, periodo: q.get('periodo') || undefined }));
   ruta('GET', '/api/desempeno/resultados', async ({ me, q }) => desRes.resultados(me, { periodo: q.get('periodo') || undefined, anterior: q.get('anterior') || undefined, modo: q.get('modo') || undefined }));
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
