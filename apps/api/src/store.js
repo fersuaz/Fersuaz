@@ -60,7 +60,7 @@ export class PostgresStore {
   #map(r) {
     return r && {
       id: r.id, fullName: r.full_name, email: r.email, phone: r.phone, role: r.role,
-      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, correoVerificadoEn: r.correo_verificado_en ? new Date(r.correo_verificado_en).toISOString() : null, passwordHash: r.password_hash, status: r.status,
+      position: r.position, pharmacy: r.pharmacy_text, province: r.province_text, farmaciaId: r.farmacia_id ?? null, username: r.username ?? null, debeCambiarClave: r.debe_cambiar_clave === true, sexo: r.sexo ?? null, correoVerificadoEn: r.correo_verificado_en ? new Date(r.correo_verificado_en).toISOString() : null, fechaNacimiento: r.fecha_nacimiento ?? null, passwordHash: r.password_hash, status: r.status,
       approvedBy: r.approved_by, createdAt: r.created_at,
     };
   }
@@ -93,10 +93,11 @@ export class PostgresStore {
        farmacia_id = CASE WHEN $7::boolean THEN $8::uuid ELSE farmacia_id END,
        debe_cambiar_clave = COALESCE($9, debe_cambiar_clave), phone = COALESCE($10, phone), full_name = COALESCE($11, full_name), username = COALESCE($12, username),
        sexo = COALESCE($13, sexo),
+       fecha_nacimiento = CASE WHEN $16::boolean THEN NULLIF($17::text, '') ELSE fecha_nacimiento END,
        correo_verificado_en = CASE WHEN $14::boolean THEN $15::timestamptz
          WHEN $4::text IS NOT NULL AND lower(btrim($4::text)) <> lower(btrim(coalesce(email, ''))) THEN NULL ELSE correo_verificado_en END,
        updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null, 'correoVerificadoEn' in patch, patch.correoVerificadoEn ?? null],
+      [id, patch.status ?? null, patch.approvedBy ?? null, patch.email ?? null, patch.passwordHash ?? null, patch.position ?? null, 'farmaciaId' in patch, patch.farmaciaId ?? null, patch.debeCambiarClave ?? null, patch.phone ?? null, patch.fullName ?? null, patch.username ?? null, patch.sexo ?? null, 'correoVerificadoEn' in patch, patch.correoVerificadoEn ?? null, 'fechaNacimiento' in patch, patch.fechaNacimiento ?? null],
     );
     return this.#map(rows[0]);
   }

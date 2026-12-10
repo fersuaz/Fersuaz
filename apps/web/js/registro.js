@@ -213,16 +213,6 @@ function localValidate(d) {
   return e;
 }
 
-/** Foto de perfil reducida a 640 px (JPEG) para que el registro sea liviano. */
-async function fotoChica(file) {
-  const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 640 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
-  const url = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = ko; fr.readAsDataURL(blob); });
-  return { tipo: 'image/jpeg', nombre: 'foto.jpg', base64: url.split(',')[1] };
-}
 function setStatus(kind, text) { statusEl.dataset.kind = kind; statusEl.textContent = text; }
 
 function leerDatos() {
@@ -250,8 +240,6 @@ form.addEventListener('submit', async (ev) => {
   if (!base) { setStatus('error', 'El registro todavía no está conectado al servidor. Configura la URL de la API en el despliegue.'); return; }
 
   submit.disabled = true; submit.textContent = 'Enviando solicitud…'; setStatus('', '');
-  const archivoFoto = data.role === 'representante' ? form.foto?.files?.[0] : null;
-  if (archivoFoto) { try { data.foto = await fotoChica(archivoFoto); } catch { /* sin foto: la sube después en Mi cuenta */ } }
   try {
     const res = await fetch(`${base}/api/auth/register`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
