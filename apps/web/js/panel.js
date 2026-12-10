@@ -8103,14 +8103,14 @@ async function importarPlan(rep, mes, alGuardar) {
 }
 
 /** Gastos del mes, explicados en palabras sencillas. */
-/** Presupuesto de mantenimiento del vehículo (cambio de aceite) del mes; se suma al total del plan. */
+/** Presupuesto de mantenimiento del vehículo (cambio de aceite): rige desde el mes del plan y se repite hasta que se cambie. */
 async function editarMantenimiento(plan) {
   const t = plan.costos?.totales ?? {};
   const monto = h('input', { id: 'pm-monto', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: t.mantenimiento ? String(t.mantenimiento) : '', placeholder: 'Ejemplo: 2500' });
   const nota = h('input', { id: 'pm-nota', type: 'text', maxlength: 200, value: t.mantenimientoNota ?? '', placeholder: 'Ejemplo: cambio de aceite y filtro' });
   const err = h('div', { role: 'alert' });
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Mantenimiento del vehículo, ${mesLargo(plan.mes)}`;
-  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, `Presupuesto para el cambio de aceite de ${plan.representante?.nombre ?? 'este representante'} en ${mesLargo(plan.mes)}. Se muestra aparte y se suma al total del mes. Pon 0 para quitarlo.`),
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, `Presupuesto mensual para el cambio de aceite de ${plan.representante?.nombre ?? 'este representante'}. Rige desde ${mesLargo(plan.mes)} y se repite cada mes hasta que lo cambies. Se muestra aparte y se suma al total. Pon 0 para quitarlo desde este mes.`),
     h('label', { for: 'pm-monto', class: 'hint' }, 'Monto (RD$)'), monto, h('label', { for: 'pm-nota', class: 'hint' }, 'Nota (opcional)'), nota, err);
   $('#dialogo-ok').textContent = 'Guardar';
   for (;;) {
@@ -8119,7 +8119,7 @@ async function editarMantenimiento(plan) {
     if (!ok) return;
     try {
       await api('POST', `/api/planes-ruta/representante/${plan.representante.id}/mantenimiento`, { mes: plan.mes, monto: monto.value.replace(/,/g, ''), nota: nota.value });
-      aviso('Listo. El mantenimiento del vehículo quedó en el plan y se sumó al total.', 'ok'); router(); return;
+      aviso('Listo. El mantenimiento del vehículo se suma al total desde este mes y se repite cada mes hasta que lo cambies.', 'ok'); router(); return;
     } catch (e) { err.replaceChildren(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
   }
 }
@@ -8137,7 +8137,7 @@ function gastosPlan(plan) {
       h('p', { class: 'hint' }, 'Esto es solo viáticos. El salario se paga aparte y no está incluido aquí.')),
     h('div', { class: 'pr-kpis' }, kpi('Total del mes', RD(t.total)), kpi('Combustible', RD(t.combustible), `${fmtN.format(Math.round(t.km))} km`), kpi('Comida', RD(t.comida), t.noches ? `${t.diasTrabajo - t.noches} con almuerzo, ${t.noches} con 3 comidas` : `${t.diasTrabajo} almuerzo(s)`),
       kpi('Hotel', RD(t.hotel), `${t.noches} noche(s)`),
-      h('div', { class: 'pr-kpi' }, h('span', {}, 'Mantenimiento del vehículo'), h('strong', {}, RD(t.mantenimiento ?? 0)), h('small', {}, t.mantenimientoNota ?? (t.mantenimiento ? 'Cambio de aceite' : 'Sin presupuesto este mes')),
+      h('div', { class: 'pr-kpi' }, h('span', {}, 'Mantenimiento del vehículo'), h('strong', {}, RD(t.mantenimiento ?? 0)), h('small', {}, t.mantenimiento ? `${t.mantenimientoNota ?? 'Cambio de aceite'}${t.mantenimientoDesde && t.mantenimientoDesde !== plan.mes ? ` · se repite desde ${t.mantenimientoDesde}` : ' · se repite cada mes'}` : 'Sin presupuesto'),
         ['administrador', 'gerencia'].includes(yo.role) && plan.representante?.id ? h('button', { class: 'btn-enlace', type: 'button', style: 'margin-top:.35rem;font-size:.85rem', onclick: () => editarMantenimiento(plan) }, t.mantenimiento ? 'Cambiar' : 'Asignar presupuesto') : null),
       kpi('Feriados', fmtN.format(t.feriados), t.feriados ? 'Marcados en el plan' : 'Ninguno este mes')),
     (c.avisos ?? []).length ? h('div', { class: 'aviso' }, h('strong', {}, 'Revisa antes de aprobar'), h('ul', { class: 'pr-avisos' }, c.avisos.map((a) => h('li', {}, a)))) : null,
@@ -8201,7 +8201,7 @@ async function fichaHtml(plan) {
     <div class="bloque"><h3>2. Combustible: ${e(RD(t.combustible))}</h3>${vehLinea}${pasosComb}</div>
     <div class="bloque"><h3>3. Comida: ${e(RD(t.comida))}</h3>${pasosComida}</div>
     <div class="bloque"><h3>4. Hotel: ${e(RD(t.hotel))}</h3>${conHotel ? `<p class="f">${e(fmtN.format(conHotel))} noche(s) fuera de casa = <strong>${e(RD(t.hotel))}</strong></p><p>Cada noche se paga el hotel calificado más económico del municipio donde duermes, que da comprobante fiscal. Esos días salen en la ruta en rojo, por ejemplo (Bonao-Hotel).</p>${!t.hotel ? '<p class="aviso-calc">Falta registrar el precio de un hotel calificado en ese municipio: el hotel queda pendiente hasta que la gerencia lo registre.</p>' : ''}` : '<p>Este mes no hay noches fuera de casa.</p>'}</div>
-    <div class="bloque"><h3>5. Mantenimiento del vehículo: ${e(RD(t.mantenimiento ?? 0))}</h3><p>${t.mantenimiento ? `Presupuesto asignado por la gerencia para este mes${t.mantenimientoNota ? `: ${e(t.mantenimientoNota)}` : ' (cambio de aceite)'}.` : 'Este mes no tiene presupuesto de mantenimiento.'}</p></div>
+    <div class="bloque"><h3>5. Mantenimiento del vehículo: ${e(RD(t.mantenimiento ?? 0))}</h3><p>${t.mantenimiento ? `Presupuesto mensual asignado por la gerencia${t.mantenimientoNota ? `: ${e(t.mantenimientoNota)}` : ' (cambio de aceite)'}.` : 'Este mes no tiene presupuesto de mantenimiento.'}</p></div>
     <div class="total-calc"><span>Total del mes</span><span>${e(RD(t.combustible))} + ${e(RD(t.comida))} + ${e(RD(t.hotel))} + ${e(RD(t.mantenimiento ?? 0))}</span><strong>${e(RD(t.total))}</strong></div>
     <p class="intro">Esto es solo viáticos: el salario se paga aparte y no está incluido aquí. Si ves algo que no corresponde con tu ruta, avísale a tu supervisor o a la gerencia.</p></section>`;
   const tanda = (x) => (x ? `${e(x.municipio ?? x.texto ?? '')}${x.lugar ? `<small>${e(x.lugar)}</small>` : ''}` : '<span class="libre">Libre</span>');
