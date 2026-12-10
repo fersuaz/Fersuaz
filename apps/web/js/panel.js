@@ -1249,13 +1249,13 @@ async function catalogoMedicos() {
   return { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };
 }
 /**
- * Lo que la revisión completa o corrige antes de aprobar: medicamentos, médico y establecimiento.
+ * Lo que la revisión completa o corrige antes de aprobar: medicamentos y establecimiento (el médico es opcional).
  * tipo: 'vouchers' | 'recetas'. `guardar()` manda solo lo que cambió y devuelve el registro actualizado.
  */
 function editorRevision({ tipo, x, meds, catMed }) {
   const conPrecio = tipo === 'vouchers' && !x.sinPrecio; // vouchers de promotora: sin precio
   const ed = lineasMeds({ meds: meds.filter((m) => m.activo !== false), conPrecio, items: x.items ?? [] });
-  const med = selectorMedico(catMed, { vacio: 'Elige el médico', ubicacion: () => ({ provincia: x.provincia, municipio: x.municipio }), preferir: () => ({ provincia: x.provincia, municipio: x.municipio }) });
+  const med = selectorMedico(catMed, { vacio: 'Sin médico (opcional)', ubicacion: () => ({ provincia: x.provincia, municipio: x.municipio }), preferir: () => ({ provincia: x.provincia, municipio: x.municipio }) });
   if (x.medicoId) med.nodos[0].querySelector('select').value = x.medicoId;
   const est = selectorEstablecimiento({ preferir: () => ({ provincia: x.provincia, municipio: x.municipio }), valor: x.establecimientoId, requerido: true });
   enlazarMedicoEst(med, est, catMed);
@@ -1271,7 +1271,7 @@ function editorRevision({ tipo, x, meds, catMed }) {
   // Lo que falta para aprobar, según lo que hay en pantalla
   const falta = () => {
     const vals = ed.valores().filter((l) => l.medicamentoId);
-    return [!vals.length && 'los medicamentos', !med.nodos[0].querySelector('select').value && 'el médico', !est.valor() && 'el establecimiento'].filter(Boolean);
+    return [!vals.length && 'los medicamentos', !est.valor() && 'el establecimiento'].filter(Boolean);
   };
   async function guardar() {
     err.replaceChildren();
@@ -1291,7 +1291,8 @@ function editorRevision({ tipo, x, meds, catMed }) {
 }
 const textoFalta = (f) => (f.length > 1 ? `${f.slice(0, -1).join(', ')} y ${f.at(-1)}` : f[0]);
 /** Lo que le falta a un registro para poder aprobarse (medicamentos, médico, establecimiento). */
-const faltaDe = (x) => [!(x.items?.length) && 'medicamentos', !x.medicoId && 'médico', !x.establecimientoId && 'establecimiento'].filter(Boolean);
+// El médico es opcional al aprobar: a veces el voucher o la receta no lo dice.
+const faltaDe = (x) => [!(x.items?.length) && 'medicamentos', !x.establecimientoId && 'establecimiento'].filter(Boolean);
 /** Cuadro para corregir o completar los datos de un voucher o receta pendiente, con su foto. Devuelve true si se guardó. */
 async function corregirRevision({ tipo, x, foto = null }) {
   const [meds, catMed] = await Promise.all([medicamentos(), catalogoMedicos()]);
