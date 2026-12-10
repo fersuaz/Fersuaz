@@ -2,6 +2,7 @@
  * Correos programados (y su aviso en la campana):
  * - Lunes 8:00 a. m. (hora de Santo Domingo): a cada usuario activo, lo que le falta para completar su cuenta.
  * - Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.
+ * - Cada día 8:00 a. m.: felicitación de cumpleaños y aviso a la gestión (ese día y 7 días antes).
  * - Día 18, 8:00 a. m.: aviso a la gestión de que Close Up se actualizó.
  * - De lunes a viernes, 8:00 a. m.: a quien cargó recetas o vouchers con datos por completar, cuántos le faltan
  *   (campana todos los días; también por correo los lunes).
@@ -49,13 +50,11 @@ export async function pendientesDe(u, { data }) {
     if (m && !m.establecimientoId && !(m.lugares ?? []).length) out.push('Agregar los lugares donde trabajas en Mi perfil.');
     if (m && !m.telefono) out.push('Agregar tu teléfono en Mi perfil.');
   }
-  if (u.role === 'representante') {
-    if (!(await data.list('fotosPerfil', { usuarioId: u.id })).length) out.push('Subir tu foto de perfil en Mi cuenta.');
-  }
+  // La foto de perfil del representante es opcional: no se pide (se sube en Mi cuenta si quiere).
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -153,6 +152,11 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if (calendario && (await ultima('aviso_calendario'))?.valor?.fecha !== h) {
       await marcar('aviso_calendario', h);
       corrio.push(['calendario', await calendario.alertas()]);
+    }
+    // Todos los días: felicitación de cumpleaños y aviso a la gestión (el mismo día y 7 días antes, para el obsequio).
+    if (cumpleanos && (await ultima('aviso_cumpleanos'))?.valor?.fecha !== h) {
+      await marcar('aviso_cumpleanos', h);
+      corrio.push(['cumpleanos', await cumpleanos.revisarDia()]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {

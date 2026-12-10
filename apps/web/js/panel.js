@@ -5787,7 +5787,49 @@ V.cuenta = async () => {
       try { await api('POST', '/api/auth/mis-datos', { sexo: sx }); yo.sexo = sx; aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); }
     }),
     u.sexo ? null : h('p', { class: 'hint', style: 'margin:.6rem 0 0' }, 'Todavía no lo has elegido.'));
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fc);
+  // Cumpleaños (opcional): el sistema le felicita ese día y el laboratorio, si está a disponibilidad, le prepara un obsequio.
+  const bn = h('button', { class: 'btn', type: 'submit' }, u.fechaNacimiento ? 'Guardar fecha' : 'Guardar mi cumpleaños');
+  const fn = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Tu cumpleaños'),
+    h('p', { class: 'hint', style: 'margin:0 0 .6rem' }, 'Ese día te llegará una felicitación de FERSUAZ. Solo la administración y la gerencia ven el día y el mes; el año no se muestra a nadie.'),
+    campo('fechaNacimiento', 'Fecha de nacimiento', { type: 'date', value: u.fechaNacimiento ?? '', max: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santo_Domingo' }), min: '1925-01-01', autocomplete: 'bday' }, '(opcional)'),
+    h('div', { class: 'acciones' }, bn, u.fechaNacimiento ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+      try { await api('POST', '/api/auth/mis-datos', { fechaNacimiento: '' }); router(); } catch (e) { aviso(e.message, 'error'); }
+    } }, 'Quitar fecha') : null));
+  fn.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!fn.fechaNacimiento.value) { aviso('Elige tu fecha de nacimiento.', 'error'); fn.fechaNacimiento.focus(); return; }
+    if (await enviar(fn, bn, () => api('POST', '/api/auth/mis-datos', { fechaNacimiento: fn.fechaNacimiento.value }))) router();
+  });
+  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fn, fc);
+};
+/** Cumpleaños (administración y gerencia): próximos 60 días y el obsequio de cada uno. */
+V.cumpleanos = async () => {
+  const r = await api('GET', '/api/cumpleanos');
+  const ROL = { administrador: 'Administración', gerencia: 'Gerencia', supervisor: 'Supervisión', representante: 'Representante', finanzas: 'Finanzas', dependiente: 'Dependiente', medico: 'Médico' };
+  const OBS = { entregado: ['chip validado', 'Obsequio entregado'], no_disponible: ['chip anulado', 'Sin obsequio'] };
+  const anotar = async (x) => {
+    const nota = h('textarea', { id: 'cu-nota', rows: 2, maxlength: 300 }, x.obsequio?.nota ?? '');
+    const ac = x.obsequio?.estado ?? 'entregado';
+    const estado = h('fieldset', { style: 'margin:0;display:grid;gap:.5rem' }, h('legend', { style: 'font:600 1rem/1.4 Figtree, sans-serif;margin-bottom:.4rem;color:#0F2A44' }, '¿Qué pasó con el obsequio?'),
+      ...[['entregado', 'Se entregó'], ['no_disponible', 'No hubo disponibilidad']].map(([v, t]) => h('label', { class: 'ap-opcion' }, h('input', { type: 'radio', name: 'cu-estado', value: v, checked: v === ac }), h('span', {}, h('strong', {}, t)))));
+    const { espera } = dialogoPR(`Obsequio de ${x.nombre}`, [h('p', { class: 'hint' }, `Cumpleaños: ${x.diaMes}.`), estado,
+      h('div', { class: 'field', style: 'margin-top:.8rem' }, h('label', { for: 'cu-nota' }, 'Nota ', h('span', { class: 'hint' }, '(opcional: qué se entregó o por qué no)')), nota)]);
+    if (!(await espera)) return;
+    const elegido = estado.querySelector('input:checked')?.value ?? 'entregado';
+    try { await api('POST', `/api/cumpleanos/${x.usuarioId}/obsequio`, { estado: elegido, nota: nota.value }); router(); } catch (e) { aviso(e.message, 'error'); }
+  };
+  const cols = [
+    { t: 'Persona', v: (x) => h('strong', {}, x.nombre), f: (x) => x.nombre },
+    { t: 'Rol', v: (x) => `${ROL[x.rol] ?? x.rol}${x.posicion ? `, ${x.posicion}` : ''}` },
+    { t: 'Cumpleaños', v: (x) => x.diaMes, filtro: false },
+    { t: 'Cuándo', v: (x) => x.dias === 0 ? h('span', { class: 'chip validado' }, 'Hoy') : x.dias === 1 ? 'Mañana' : `En ${x.dias} días`, filtro: false },
+    { t: 'Obsequio', v: (x) => x.obsequio ? h('span', { class: OBS[x.obsequio.estado][0], title: x.obsequio.nota ?? '' }, OBS[x.obsequio.estado][1]) : 'Sin anotar' },
+    { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => anotar(x) }, x.obsequio ? 'Cambiar' : 'Anotar'), filtro: false },
+  ];
+  return vista('Cumpleaños', 'El sistema felicita a cada persona el día de su cumpleaños y te avisa ese día y 7 días antes, para el obsequio si está a disponibilidad.',
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Próximos 60 días'),
+      tabla(cols, r.items, ['Nadie cumple años en los próximos 60 días', 'O todavía no han puesto su fecha. Cada persona la agrega en Mi cuenta.']),
+      r.sinFecha ? h('p', { class: 'hint', style: 'margin:.8rem 0 0' }, `${fmtN.format(r.sinFecha)} persona(s) activa(s) no han puesto su fecha. Cada quien la agrega en Mi cuenta.`) : null));
 };
 /** Verificar el correo con el código de 6 dígitos (cuando la administración lo activó). */
 function vistaVerificarCorreo() {
@@ -7784,6 +7826,7 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  cumpleanos: '<path d="M5 11.5h14v8.5H5z"/><path d="M3.5 8h17v3.5h-17z"/><path d="M12 8v12"/><path d="M12 8c-1.5-3-5-3.2-5-1.2C7 8 9.5 8 12 8Zm0 0c1.5-3 5-3.2 5-1.2C17 8 14.5 8 12 8Z"/>',
   misMeses: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><path d="m9 14.5 2 2 4-4"/>',
   miApoyo: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/><path d="m9.5 11.5 1.8 1.8 3.3-3.6"/>',
   planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
@@ -8615,7 +8658,7 @@ function menuPara(u) {
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
-    ['Comunicación', [['calendario', 'Calendario corporativo']]],
+    ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cumpleanos', 'Cumpleaños']] : [])]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
     ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),

@@ -48,6 +48,7 @@ import { createSoporte } from './soporte.js';
 import { calendarioRecetas } from './recetas-calendario.js';
 import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
+import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
@@ -355,11 +356,15 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     }
     // Sexo: el saludo de los correos (Sr./Sra.; en médicos, Dr./Dra., que también queda en su ficha).
     if (body?.sexo !== undefined) { const sx = String(body.sexo ?? '').trim().toUpperCase(); if (!['F', 'M'].includes(sx)) e.sexo = 'Elige femenino o masculino.'; else patch.sexo = sx; }
+    // Fecha de nacimiento (opcional): para felicitarle el día de su cumpleaños. Vacía la borra.
+    if (body?.fechaNacimiento !== undefined) {
+      try { patch.fechaNacimiento = validarFechaNacimiento(body.fechaNacimiento, hoyRD(now ? now() : new Date())); } catch (x) { e.fechaNacimiento = x.message; }
+    }
     if (Object.keys(e).length) throw new AuthError(422, 'Revisa los campos marcados.', e);
     const u = Object.keys(patch).length ? await store.updateUser(me.id, patch) : me;
-    if (Object.keys(patch).length) await store.addAudit({ actorId: me.id, action: 'mis_datos', entity: 'user', entityId: me.id, before: { phone: me.phone ?? null, email: me.email ?? null, sexo: me.sexo ?? null }, after: patch });
+    if (Object.keys(patch).length) await store.addAudit({ actorId: me.id, action: 'mis_datos', entity: 'user', entityId: me.id, before: { phone: me.phone ?? null, email: me.email ?? null, sexo: me.sexo ?? null, fechaNacimiento: me.fechaNacimiento ?? null }, after: patch });
     if (patch.sexo && me.role === 'medico') { const m = await medicos.deCuenta(me.id); if (m) await data.update('medicos', m.id, { tratamiento: tratamientoPorSexo(patch.sexo, true) }); }
-    return { item: { fullName: u.fullName, username: u.username ?? null, email: u.email ?? null, phone: u.phone ?? null, sexo: u.sexo ?? null, tratamiento: tratamientoPorSexo(u.sexo, u.role === 'medico') } };
+    return { item: { fullName: u.fullName, username: u.username ?? null, email: u.email ?? null, phone: u.phone ?? null, sexo: u.sexo ?? null, fechaNacimiento: u.fechaNacimiento ?? null, tratamiento: tratamientoPorSexo(u.sexo, u.role === 'medico') } };
   });
   ruta('POST', '/api/auth/cambiar-clave', async ({ me, body }) => ({ item: await auth.cambiarMiClave(me, body?.actual, body?.nueva) }));
   // Alta de representantes por el administrador
@@ -895,7 +900,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/calendario\/([\w-]+)$/, async ({ me, p, body }) => calendario.actualizar(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/calendario\/([\w-]+)\/estado$/, async ({ me, p, body }) => calendario.cambiarEstado(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/calendario\/([\w-]+)\/comentarios$/, async ({ me, p, body }) => calendario.comentar(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
+  ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
+  const recordatorios = createRecordatorios({ cumpleanos, calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });
