@@ -8203,7 +8203,7 @@ async function perfilBeneficiario(x) {
   if (accion && (await accion())) router();
 }
 V.finReporte = async () => {
-  const estado = param('estado') === 'pagado' ? 'pagado' : 'por_pagar';
+  const estado = ['por_pagar', 'por_venir', 'pagado'].includes(param('estado')) ? param('estado') : 'todo';
   const TIPOS = [['todos', 'Todos'], ['farmacia', 'Reportes de farmacia'], ['dependiente', 'Vouchers de dependientes'], ['anual', 'Aporte anual'], ['mensual', 'Aporte mensual'], ['rango', 'Aporte por rango']];
   const tipo = TIPOS.some(([t]) => t === param('tipo')) ? param('tipo') : 'todos';
   // Pagados: siempre por mes. Por pagar: el mes es opcional y solo filtra el resumen de comisiones.
@@ -8241,7 +8241,8 @@ V.finReporte = async () => {
   // 2. Transferencias: a quién, a qué cuenta y cuánto.
   const t = r.totales;
   const cifras = h('dl', { class: 'rejilla kpi-cifras' },
-    kpi(estado === 'pagado' ? 'Transferido' : 'A transferir', RD(t.neto), `${fmtN.format(t.cantidad)} pago(s)`, { destacada: true }),
+    kpi({ pagado: 'Transferido', por_pagar: 'A transferir ahora', por_venir: 'Por venir', todo: 'Total que se debe' }[estado], RD(t.neto), `${fmtN.format(t.cantidad)} pago(s)`, { destacada: true }),
+    estado === 'todo' ? kpi('Listo para transferir', RD(r.items.filter((x) => x.estado === 'por_pagar').reduce((a, x) => a + x.neto, 0)), `${fmtN.format(r.items.filter((x) => x.estado === 'por_pagar').length)} pago(s)`) : null,
     kpi('ISR retenido', RD(t.isr), 'Solo aportes a médicos'),
     kpi('Sin cuenta de banco', fmtN.format(t.sinCuenta), t.sinCuenta ? 'No se les puede transferir todavía' : 'Todos tienen cuenta'));
   const porBanco = r.items.length ? h('details', { class: 'fr-banco' }, h('summary', {}, 'Ver totales por banco'),
@@ -8253,7 +8254,7 @@ V.finReporte = async () => {
     { t: 'Período', v: (x) => x.periodo },
     { t: 'Cargado', v: (x) => (x.fechaCarga ? fecha(x.fechaCarga) : '—') },
     { t: 'Aprobado', v: (x) => (x.fechaAprobacion ? fecha(x.fechaAprobacion) : '—') },
-    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : h('span', { class: 'chip pendiente' }, 'Pendiente')) },
+    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : x.estado === 'por_venir' ? [h('span', { class: 'chip' }, 'Por venir'), sub(x.cuando)] : h('span', { class: 'chip pendiente' }, 'Listo para pagar')) },
     { t: 'Volumen aprobado', num: true, v: (x) => (x.ventas != null ? RD(x.ventas) : '—') },
     { t: '%', num: true, v: (x) => (x.pct != null ? `${fmtN.format(x.pct)} %` : '—') },
     { t: 'Banco', v: (x) => x.banco ?? h('button', { type: 'button', class: 'chip pendiente fr-sin', title: 'Agregar la cuenta', onclick: () => perfilBeneficiario(x) }, 'Sin cuenta: agregar') },
@@ -8263,18 +8264,18 @@ V.finReporte = async () => {
     { t: 'Cédula o RNC', v: (x) => x.identificacion ?? '—' },
     { t: 'Bruto', num: true, v: (x) => RD(x.monto) },
     { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') },
-    { t: estado === 'pagado' ? 'Transferido' : 'A transferir', num: true, v: (x) => h('strong', {}, RD(x.neto)) },
+    { t: estado === 'pagado' ? 'Transferido' : 'A pagar', num: true, v: (x) => h('strong', {}, RD(x.neto)) },
     ...(estado === 'pagado' ? [{ t: 'Referencia', v: (x) => x.referencia || '—' }] : []),
   ];
-  const nombreArch = `pagos-${estado === 'pagado' ? `pagados-${mes}` : 'por-pagar'}${tipo === 'todos' ? '' : `-${tipo}`}`;
-  const tituloArch = `${estado === 'pagado' ? `Pagos de ${nombreMesLargo(mes)}` : 'Pagos por hacer'}${tipo === 'todos' ? '' : `: ${TIPOS.find(([v]) => v === tipo)[1]}`}`;
+  const nombreArch = `pagos-${estado === 'pagado' ? `pagados-${mes}` : estado.replace('_', '-')}${tipo === 'todos' ? '' : `-${tipo}`}`;
+  const tituloArch = `${estado === 'pagado' ? `Pagos de ${nombreMesLargo(mes)}` : { todo: 'Todo lo que se debe', por_pagar: 'Pagos listos para transferir', por_venir: 'Pagos por venir' }[estado]}${tipo === 'todos' ? '' : `: ${TIPOS.find(([v]) => v === tipo)[1]}`}`;
   const transferir = h('section', { class: 'tarjeta fr-tabla', 'aria-labelledby': 'fr-tr-t' },
     h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
-      segmentos('Qué pagos', [['por_pagar', 'Por pagar (listos)'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
+      segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
     cifras, porBanco,
-    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos listos', 'Cuando un aporte, comisión o reporte esté listo para pagar, aparece aquí.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 }),
-    estado === 'por_pagar' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '.') : null);
-  return vista('Reporte de pagos', 'A las farmacias y dependientes se les paga la comisión sobre lo aprobado, no el monto vendido. Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
+    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 }),
+    estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Las comisiones en curso se pagan al cerrar el período en ', h('a', { href: '#comisiones' }, 'Comisiones'), '.') : null);
+  return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
     filtros, comisiones, transferir);
 };
 V.finPendientes = async () => {
