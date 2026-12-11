@@ -2535,3 +2535,23 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 @media (max-width: 640px) { .ct-item { grid-template-columns: 70px minmax(0, 1fr); } .ct-acc { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; } .ct-ext-fila { grid-template-columns: 1fr; } }
 .ct-grupo legend { font: 600 .95rem Figtree, sans-serif; }
 .ct-equipo + div { margin-top: 1.2rem; }
+
+/* Reporte de pagos: resumen de comisiones */
+.fr-com-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem; }
+.fr-com-cab h2 { margin: 0; }
+.fr-com-cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; margin: 0 0 1rem; }
+.fr-cifra { background: #F5F8FB; border: 1px solid #C7D6E3; border-radius: 14px; padding: .9rem 1rem; }
+.fr-cifra dt { font-size: .85rem; color: #52677A; font-weight: 500; }
+.fr-cifra dd { margin: .25rem 0 .15rem; font-family: Poppins, sans-serif; font-weight: 600; font-size: clamp(1.15rem, 2.2vw, 1.5rem); color: #003463; font-variant-numeric: tabular-nums; }
+.fr-cifra p { margin: 0; font-size: .8rem; color: #52677A; }
+.fr-cifra.principal { background: #003463; border-color: #003463; }
+.fr-cifra.principal dt, .fr-cifra.principal p { color: #E9F0F6; }
+.fr-cifra.principal dd { color: #fff; }
+.fr-cifra.alerta { border-left: 4px solid #C0462C; }
+.fr-cifra.alerta dd { color: #C0462C; }
+.fr-avance { height: .6rem; border-radius: 999px; background: #E9F0F6; overflow: hidden; margin-bottom: 1rem; }
+.fr-avance span { display: block; height: 100%; background: #3085AC; border-radius: 999px; }
+.fr-banco { margin: .5rem 0 1rem; }
+.fr-banco summary { cursor: pointer; color: #246C8E; font-weight: 500; padding: .4rem 0; }
+.fr-banco summary:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; border-radius: 6px; }
+.fr-com .vacio-txt { color: #52677A; margin: 0; }

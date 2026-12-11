@@ -33,7 +33,7 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     const oct = p1.porPagar.find((x) => x.clave === '2026-10');
     assert.deepEqual([oct.tipo, oct.listo, oct.monto, oct.isr, oct.neto, oct.conCuenta], ['medico', true, 5000, 500, 4500, false]);
     assert.equal(p1.totales.listoCantidad, 3, 'octubre, noviembre (4.ª semana: desde el 22 dic) y el reporte');
-    assert.equal(p1.totales.listoFarmacias, 21900);
+    assert.equal(p1.totales.listoFarmacias, 2190); // 10 % de comisión sobre RD$21,900
     assert.equal(p1.totales.sinCuenta, 3);
     assert.ok(p1.tareas.every((t) => t.clase === 'cuenta'), 'sin cuentas: la tarea es pedirlas');
     // Con cuentas: las tareas pasan a "pagar"
@@ -47,8 +47,8 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     assert.equal((await call('POST', '/api/finanzas/vista', { tipo: 'medico', id: med.id }, fin.t)).body.ok, true);
     const p3 = (await call('GET', '/api/finanzas/panel', null, fin.t)).body;
     assert.equal(p3.porPagar.length, 1);
-    assert.deepEqual(p3.pagos.map((x) => [x.tipo, x.neto, x.referencia]).sort(), [['farmacia', 21900, 'TRF-2'], ['medico', 4500, 'TRF-1']]);
-    assert.equal(p3.totales.pagadoMes, 26400);
+    assert.deepEqual(p3.pagos.map((x) => [x.tipo, x.neto, x.referencia]).sort(), [['farmacia', 2190, 'TRF-2'], ['medico', 4500, 'TRF-1']]);
+    assert.equal(p3.totales.pagadoMes, 6690);
     const act = (await call('GET', '/api/finanzas/actividad', null, fin.t)).body.items.map((a) => a.action);
     for (const a of ['aporte_pagado', 'reporte_farmacia_pagado', 'finanzas_cuenta_vista', 'cuenta_banco_medico_registrada']) assert.ok(act.includes(a), a);
     const todos = (await call('GET', '/api/finanzas/actividad?todos=1', null, ger.t)).body.items;

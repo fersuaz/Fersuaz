@@ -6,6 +6,7 @@ import { STATUS } from './roles.js';
 import { retencion } from './aportes-calculo.js';
 import { hoyRD } from './periodos.js';
 import { enmascarar, BANCOS_MEDICO, TIPOS_CUENTA } from './banco.js';
+import { comisionReporte } from './reportes-farmacia.js';
 
 const VEN = ['finanzas', 'administrador', 'gerencia'];
 /** Acciones que forman la trazabilidad de pagos. */
@@ -15,6 +16,7 @@ const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'o
 /** 2026-11-01 → 1 nov 2026 */
 const fc = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return `${d} ${MESES[m - 1]} ${y}`; };
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
+const fmtPct = (p) => (p == null ? '' : `${Number(p).toLocaleString('es-DO', { maximumFractionDigits: 2 })} %`);
 const sumarDias = (iso, d) => new Date(Date.parse(`${iso}T12:00:00Z`) + d * 86400000).toISOString().slice(0, 10);
 
 export function createFinanzas({ data, store, aportes, reportes, notificar = null, now = () => new Date() }) {
@@ -40,7 +42,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     for (const r of reps) {
       if (r.estado !== 'aprobado' || r.pagado) continue;
       filas.push({ id: `reporte:${r.id}`, tipo: 'farmacia', reporteId: r.id, farmaciaId: r.farmaciaId, beneficiario: r.farmacia, detalle: [r.municipio, r.provincia].filter(Boolean).join(', '),
-        concepto: `Reporte del ${fc(r.desde)} al ${fc(r.hasta)}`, monto: r2(r.montoAprobado), isr: 0, neto: r2(r.montoAprobado), desde: String(r.decididoAt ?? r.createdAt).slice(0, 10), listo: true, conCuenta: conCuentaFar.has(r.farmaciaId), reporte: r });
+        concepto: `Comisión ${fmtPct(r.comisionPct)} del reporte del ${fc(r.desde)} al ${fc(r.hasta)}`, ventas: r2(r.montoAprobado), pct: r.comisionPct, monto: r2(r.comision), isr: 0, neto: r2(r.comision), desde: String(r.decididoAt ?? r.createdAt).slice(0, 10), listo: true, conCuenta: conCuentaFar.has(r.farmaciaId), reporte: r });
     }
     // Comisiones de dependientes: los períodos cerrados con comisión que no se han pagado.
     for (const x of await comisionesPorPagar(cuentas)) filas.push(x);
@@ -57,13 +59,14 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const out = ap.map((x) => { const p = P.get(x.participacionId); return { id: `aporte:${x.id}`, tipo: 'medico', fecha: x.createdAt, beneficiario: M.get(p?.medicoId)?.nombre ?? 'Médico', participacionId: x.participacionId,
       modalidad: x.tipo, concepto: x.detalle?.titulo ?? x.clave, monto: r2(x.monto), isr: r2(x.isr ?? 0), neto: r2(x.neto ?? x.monto), referencia: x.referencia ?? null, pagadoPor: U.get(x.pagadoPor) ?? '' }; });
     for (const r of reps.filter((y) => y.pagadoAt)) out.push({ id: `reporte:${r.id}`, tipo: 'farmacia', fecha: r.pagadoAt, beneficiario: F.get(r.farmaciaId)?.nombre ?? 'Farmacia', reporteId: r.id,
-      concepto: `Reporte del ${fc(r.desde)} al ${fc(r.hasta)}`, monto: r2(r.montoAprobado), isr: 0, neto: r2(r.montoAprobado), referencia: r.pagoReferencia ?? null, pagadoPor: U.get(r.pagadoPor) ?? '', cuenta: r.pagoCuenta?.numero ?? null });
+      concepto: `Comisión del reporte del ${fc(r.desde)} al ${fc(r.hasta)}`, ventas: r2(r.montoAprobado), pct: r.comisionPct != null ? Number(r.comisionPct) : null,
+      ...(() => { const pagado = r.montoPagado != null ? Number(r.montoPagado) : Number(r.montoAprobado); return { monto: r2(pagado), neto: r2(pagado) }; })(), isr: 0, referencia: r.pagoReferencia ?? null, pagadoPor: U.get(r.pagadoPor) ?? '', cuenta: r.pagoCuenta?.numero ?? null });
     const [cierres, farmacias2] = [await data.list('cierres'), farmacias];
     const F2 = new Map(farmacias2.map((f) => [f.id, f])); const UU = new Map(us.map((u) => [u.id, u]));
     for (const c of cierres.filter((y) => y.pagadoAt)) {
       const d = UU.get(c.dependienteId);
       out.push({ id: `comision:${c.id}`, tipo: 'dependiente', fecha: c.pagadoAt, beneficiario: c.pagoDestinatario === 'farmacia' ? (F2.get(d?.farmaciaId)?.nombre ?? 'Farmacia') : (d?.fullName ?? 'Dependiente'),
-        dependiente: d?.fullName ?? null, destinatario: c.pagoDestinatario ?? 'dependiente', cierreId: c.id, concepto: `Comisión del ${fc(c.desde)} al ${fc(c.hasta)}`, monto: r2(c.comision), isr: 0, neto: r2(c.comision),
+        dependiente: d?.fullName ?? null, destinatario: c.pagoDestinatario ?? 'dependiente', cierreId: c.id, concepto: `Comisión del ${fc(c.desde)} al ${fc(c.hasta)}`, ventas: r2(c.ventas), pct: c.porcentaje != null ? Number(c.porcentaje) : null, monto: r2(c.comision), isr: 0, neto: r2(c.comision),
         referencia: c.pagoReferencia ?? null, pagadoPor: U.get(c.pagadoPor) ?? '', cuenta: c.pagoCuenta?.numero ?? null });
     }
     return out.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
@@ -145,6 +148,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
         beneficiario: f.beneficiario, detalle: f.detalle ?? (dep ? `Dependiente: ${dep.fullName}` : null), periodo: f.concepto,
         banco: c ? BANCOS_MEDICO[c.banco] ?? c.banco : null, tipoCuenta: c ? TIPOS_CUENTA[c.tipo] ?? c.tipo : null, numero: c?.numero ?? null, titular: c?.titular ?? null,
         identificacion: c?.identificacion ?? null, correo: c?.correo ?? med?.correo ?? null,
+        ventas: f.ventas != null ? r2(f.ventas) : null, pct: f.pct != null ? Number(f.pct) : null,
         monto: r2(f.monto), isr: r2(f.isr ?? 0), neto: r2(f.neto), estado: estado === 'pagado' ? 'pagado' : 'por_pagar',
         fechaPago: estado === 'pagado' ? String(f.fecha).slice(0, 10) : null, referencia: f.referencia ?? null, conCuenta: Boolean(c),
         ...(f.tipo === 'dependiente' && estado === 'por_pagar' ? { cierreId: f.cierreId, cuentaPropia: f.cuentaPropia, cuentaFarmacia: f.cuentaFarmacia, farmacia: f.farmacia } : {}),
@@ -154,7 +158,51 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const porTipo = [...new Set(items.map((x) => x.tipoNombre))].map((t) => { const xs = items.filter((x) => x.tipoNombre === t); return { tipo: t, cantidad: xs.length, monto: suma(xs, 'monto'), isr: suma(xs, 'isr'), neto: suma(xs, 'neto') }; });
     const porBanco = [...new Set(items.map((x) => x.banco ?? 'Sin cuenta'))].map((b) => { const xs = items.filter((x) => (x.banco ?? 'Sin cuenta') === b); return { banco: b, cantidad: xs.length, neto: suma(xs, 'neto') }; });
     await store.addAudit({ actorId: actor.id, action: 'finanzas_reporte_bancario', entity: 'reporte', entityId: `${estado}:${tipo}:${mes ?? 'todo'}`, after: { filas: items.length, neto: suma(items, 'neto') } });
-    return { estado, tipo, mes, items, totales: { cantidad: items.length, monto: suma(items, 'monto'), isr: suma(items, 'isr'), neto: suma(items, 'neto'), sinCuenta: items.filter((x) => !x.conCuenta).length }, porTipo, porBanco };
+    // Resumen del mismo filtro (tipo y mes), haya o no pagos: volumen aprobado, comisiones generadas, pagado y pendiente.
+    const resumen = await resumenComisiones(actor, { tipo, mes });
+    return { estado, tipo, mes, items, resumen, totales: { cantidad: items.length, monto: suma(items, 'monto'), isr: suma(items, 'isr'), neto: suma(items, 'neto'), sinCuenta: items.filter((x) => !x.conCuenta).length }, porTipo, porBanco };
+  }
+
+  /**
+   * Volumen aprobado (lo que vendieron farmacias y dependientes), comisiones que eso genera, lo pagado y lo pendiente.
+   * Las farmacias: reportes aprobados. Las dependientes: períodos cerrados. Mes = mes del pago (pagado) o de la aprobación/cierre.
+   */
+  async function resumenComisiones(actor, { tipo = 'todos', mes = null } = {}) {
+    const ver = (t) => tipo === 'todos' || tipo === t;
+    const enMes = (iso) => !mes || String(iso ?? '').slice(0, 7) === mes;
+    const out = { volumen: 0, comisiones: 0, pagado: 0, pendiente: 0, medicosPagado: 0, medicosPendiente: 0, recetas: 0, porTipo: [] };
+    const linea = (nombre) => { let x = out.porTipo.find((y) => y.tipo === nombre); if (!x) { x = { tipo: nombre, cantidad: 0, volumen: 0, comisiones: 0, pagado: 0, pendiente: 0 }; out.porTipo.push(x); } return x; };
+    if (ver('farmacia')) {
+      const pctAct = await reportes.pctComision();
+      for (const r of await data.list('reportesFarmacia')) {
+        if (r.estado !== 'aprobado' || !enMes(r.pagadoAt ?? r.decididoAt ?? r.createdAt)) continue;
+        const k = comisionReporte(r, pctAct); const x = linea('Reportes de farmacia');
+        const pagado = r.pagadoAt ? (r.montoPagado != null ? Number(r.montoPagado) : k.comision) : 0;
+        x.cantidad += 1; x.volumen += k.ventas; x.comisiones += k.comision; x.pagado += pagado; x.pendiente += r.pagadoAt ? 0 : k.comision;
+      }
+    }
+    if (ver('dependiente')) {
+      for (const c of await data.list('cierres')) {
+        if (!enMes(c.pagadoAt ?? c.createdAt ?? c.hasta)) continue;
+        const x = linea('Vouchers de dependientes'); const com = Number(c.comision) || 0;
+        x.cantidad += (c.voucherIds ?? []).length; x.volumen += Number(c.ventas) || 0; x.comisiones += com; x.pagado += c.pagadoAt ? com : 0; x.pendiente += c.pagadoAt ? 0 : com;
+      }
+    }
+    if (['todos', 'anual', 'mensual', 'rango'].includes(tipo)) {
+      const pend = (await porPagar(actor)).filter((f) => f.tipo === 'medico' && f.listo && (tipo === 'todos' || f.modalidad === tipo));
+      const pag = (await pagos()).filter((f) => f.tipo === 'medico' && enMes(f.fecha) && (tipo === 'todos' || f.modalidad === tipo));
+      if (pend.length || pag.length) {
+        const x = linea('Aportes a médicos');
+        x.cantidad = pend.length + pag.length; x.pagado = pag.reduce((t, f) => t + f.neto, 0); x.pendiente = pend.reduce((t, f) => t + f.neto, 0); x.comisiones = x.pagado + x.pendiente;
+      }
+    }
+    for (const x of out.porTipo) { for (const k of ['volumen', 'comisiones', 'pagado', 'pendiente']) x[k] = r2(x[k]); }
+    const com = out.porTipo.filter((x) => x.tipo !== 'Aportes a médicos');
+    out.volumen = r2(com.reduce((t, x) => t + x.volumen, 0)); out.comisiones = r2(com.reduce((t, x) => t + x.comisiones, 0));
+    out.pagado = r2(com.reduce((t, x) => t + x.pagado, 0)); out.pendiente = r2(com.reduce((t, x) => t + x.pendiente, 0));
+    out.recetas = com.reduce((t, x) => t + x.cantidad, 0);
+    const med = out.porTipo.find((x) => x.tipo === 'Aportes a médicos'); out.medicosPagado = med?.pagado ?? 0; out.medicosPendiente = med?.pendiente ?? 0;
+    return out;
   }
 
   /** Trazabilidad: lo que hizo esta persona (o, para la administración y la gerencia, todo finanzas). */

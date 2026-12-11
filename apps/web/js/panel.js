@@ -846,8 +846,8 @@ async function pagarReporte(r) {
   const fila = (t, v, copiar) => h('div', { class: 'pg-fila' }, h('dt', {}, t), h('dd', {}, v, copiar ? botonCopiar(copiar, t.toLowerCase()) : null));
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Pagar a ${datos.farmacia.nombre}`;
   $('#dialogo-cuerpo').replaceChildren(
-    h('p', { class: 'pg-monto' }, h('span', {}, 'Monto a transferir'), h('strong', {}, RD(datos.reporte.monto)), botonCopiar(Number(datos.reporte.monto).toFixed(2), 'el monto')),
-    h('p', { class: 'hint' }, `Reporte del ${periodoTxt(datos.reporte)}.`),
+    h('p', { class: 'pg-monto' }, h('span', {}, 'Comisión a transferir'), h('strong', {}, RD(datos.reporte.monto)), botonCopiar(Number(datos.reporte.monto).toFixed(2), 'el monto')),
+    h('p', { class: 'hint' }, `Comisión del ${fmtN.format(datos.reporte.pct)} % sobre ${RD(datos.reporte.ventas)} aprobados. Reporte del ${periodoTxt(datos.reporte)}.`),
     h('dl', { class: 'rf-cuenta' }, fila('Banco', c.bancoNombre), fila('Tipo', c.tipoNombre), fila('Número de cuenta', c.numero, c.numero), fila('Titular', c.titular), c.identificacion ? fila('RNC o cédula', c.identificacion, c.identificacion) : null),
     h('div', { class: 'field' }, h('label', { for: 'rf-ref' }, 'Referencia de la transferencia', h('span', { class: 'hint' }, ' (opcional)')), ref),
     h('p', { class: 'hint' }, 'Al registrar el pago, la farmacia recibe el aviso. Un pago registrado no se puede borrar.'), err);
@@ -961,12 +961,13 @@ V.reportesFarmacia = async () => {
   const tablaPagar = tabla([
     { t: 'Farmacia', v: (r) => [r.farmacia, h('small', { style: 'display:block;color:var(--texto-2)' }, [r.municipio, r.provincia].filter(Boolean).join(', '))] },
     { t: 'Período', v: (r) => periodoTxt(r) }, { t: 'Aprobado', num: true, v: (r) => [RD(r.montoAprobado), r.ajustado ? h('small', { style: 'display:block;color:var(--texto-2)' }, `La farmacia puso ${RD(r.montoDeclarado)}`) : null] },
+    { t: 'Comisión a pagar', num: true, v: (r) => (r.comision != null ? [h('strong', {}, RD(r.comision)), h('small', { style: 'display:block;color:var(--texto-2)' }, `${fmtN.format(r.comisionPct)} %`)] : '—') },
     { t: 'Aprobado el', v: (r) => fecha(r.decididoAt) },
     { t: '', v: (r) => h('span', { class: 'acciones-fila' }, verPaginas(r), pagan ? h('button', { class: 'btn btn-peq', type: 'button', onclick: async () => { if (await pagarReporte(r)) router(); } }, 'Pagar') : null) },
   ], porPagar, ['No hay reportes por pagar', 'Los reportes aprobados aparecen aquí hasta que se registra su pago.'], { exportar: { nombre: 'reportes-por-pagar', titulo: 'Reportes por pagar' } });
   const todos = tabla([
     { t: 'Farmacia', v: (r) => r.farmacia }, { t: 'Período', v: (r) => periodoTxt(r) },
-    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) }, { t: 'Monto aprobado', num: true, v: (r) => (r.montoAprobado != null ? RD(r.montoAprobado) : '—') },
+    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) }, { t: 'Monto aprobado', num: true, v: (r) => (r.montoAprobado != null ? RD(r.montoAprobado) : '—') }, { t: 'Comisión a pagar', num: true, v: (r) => (r.comision != null ? [h('strong', {}, RD(r.comision)), h('small', { style: 'display:block;color:var(--texto-2)' }, `${fmtN.format(r.comisionPct)} %`)] : '—') },
     { t: 'Medicamentos', v: (r) => ((r.items ?? []).length ? [`${r.items.length} medicamento(s)`, h('small', { style: 'display:block;color:var(--texto-2)' }, r.items.map((i) => `${i.medicamento}: ${cantLinea(i)}`).join('; '))] : h('span', { style: 'color:var(--texto-2)' }, 'Sin detalle')) },
     { t: 'Estado', v: (r) => [chipReporte(r), r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] }, { t: 'Pago', v: (r) => pagoReporte(r) }, { t: '', v: (r) => verPaginas(r) },
   ], items, ['Todavía no hay reportes', 'Aparecen cuando una farmacia carga su primer reporte.'], { exportar: { nombre: 'reportes-farmacia', titulo: 'Reportes de farmacia' } });
@@ -4030,6 +4031,15 @@ V.comisiones = async () => {
       h('div', { class: 'acciones' }, b));
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(f, b, () => api('POST', '/api/comisiones/config', { porcentaje: f.porcentaje.value, periodo: f.periodo.value }))) router(); });
     bloques.push(S('config', 'Configuración general', f));
+    // % que se paga a las farmacias sobre sus reportes aprobados. Se fija en cada reporte al aprobarlo.
+    const pf = await api('GET', '/api/comisiones/farmacias');
+    const b2 = h('button', { class: 'btn', type: 'submit' }, 'Guardar porcentaje');
+    const f2 = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Comisión de reportes de farmacia'),
+      h('p', { class: 'hint' }, 'A la farmacia se le paga este porcentaje de lo aprobado en su reporte. Los reportes ya aprobados conservan el porcentaje que tenían.'),
+      h('div', { class: 'form-fila' }, campo('porcentaje', 'Porcentaje para farmacias', { type: 'number', min: 0.01, max: 100, step: 0.01, value: pf.porcentaje, inputmode: 'decimal' })),
+      h('div', { class: 'acciones' }, b2));
+    f2.addEventListener('submit', async (e) => { e.preventDefault(); if (await enviar(f2, b2, () => api('POST', '/api/comisiones/farmacias', { porcentaje: f2.porcentaje.value }))) router(); });
+    bloques.push(S('farmacias', 'Comisión de farmacias', f2));
   }
   if (!cfg.global) bloques.push(h('div', { class: 'aviso' }, 'Todavía no hay porcentaje ni período configurados. Hasta entonces no se calculan comisiones.'));
   const sel = campo('dep', 'Dependiente', { options: deps.items.map((d) => ({ value: d.id, label: `${d.fullName}${d.pharmacy ? `, ${d.pharmacy}` : ''}` })), placeholder: 'Elige un dependiente' });
@@ -4075,7 +4085,7 @@ V.comisiones = async () => {
   sel.querySelector('select').addEventListener('change', ver);
   selPer.addEventListener('change', ver);
   bloques.push(S('dep', 'Comisión por dependiente', h('div', { class: 'tarjeta' }, h('h2', {}, 'Comisión por dependiente'), deps.items.length ? h('div', { class: 'form-fila' }, sel, per) : h('p', { class: 'vacio' }, 'Aún no hay dependientes con cuenta activa.'), detalle)));
-  return vistaS('comisiones', ['dep', 'config'], 'Comisiones', 'Configura el porcentaje, revisa lo acumulado y cierra cada período para pagarlo.', ...bloques);
+  return vistaS('comisiones', ['dep', 'config', 'farmacias'], 'Comisiones', 'Configura el porcentaje, revisa lo acumulado y cierra cada período para pagarlo.', ...bloques);
 };
 V.reportes = async () => {
   const q = new URLSearchParams(location.hash.split('?')[1]);
@@ -8139,32 +8149,55 @@ V.finPorPagar = async () => {
  */
 V.finReporte = async () => {
   const estado = param('estado') === 'pagado' ? 'pagado' : 'por_pagar';
-  const TIPOS = [['todos', 'Todos'], ['anual', 'Aporte anual'], ['mensual', 'Aporte mensual'], ['rango', 'Aporte por rango'], ['dependiente', 'Comisiones de dependientes'], ['farmacia', 'Reportes de farmacia']];
+  const TIPOS = [['todos', 'Todos'], ['farmacia', 'Reportes de farmacia'], ['dependiente', 'Vouchers de dependientes'], ['anual', 'Aporte anual'], ['mensual', 'Aporte mensual'], ['rango', 'Aporte por rango']];
   const tipo = TIPOS.some(([t]) => t === param('tipo')) ? param('tipo') : 'todos';
-  const mes = estado === 'pagado' ? (param('mes') || mesActual()) : null;
+  // Pagados: siempre por mes. Por pagar: el mes es opcional y solo filtra el resumen de comisiones.
+  const mes = estado === 'pagado' ? (param('mes') || mesActual()) : (param('mes') || null);
   const r = await api('GET', `/api/finanzas/reporte?${new URLSearchParams({ estado, tipo, ...(mes ? { mes } : {}) })}`);
   const ir = (cambios) => irA('finReporte', { estado, tipo, ...(mes ? { mes } : {}), ...cambios });
   const selTipo = h('select', { id: 'fr-tipo', 'aria-label': 'Tipo de pago' }, ...TIPOS.map(([v, l]) => h('option', { value: v }, l))); selTipo.value = tipo;
   selTipo.addEventListener('change', () => ir({ tipo: selTipo.value }));
-  const selMes = estado === 'pagado' ? h('input', { type: 'month', id: 'fr-mes', value: mes, max: mesActual(), 'aria-label': 'Mes de pago' }) : null;
-  selMes?.addEventListener('change', () => ir({ mes: selMes.value }));
+  const selMes = h('input', { type: 'month', id: 'fr-mes', value: mes ?? '', max: mesActual(), 'aria-label': estado === 'pagado' ? 'Mes de pago' : 'Mes (opcional)' });
+  selMes.addEventListener('change', () => ir({ mes: selMes.value || undefined }));
   const filtros = h('div', { class: 'fr-filtros' },
-    segmentos('Qué pagos', [['por_pagar', 'Por pagar (listos)'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo })),
     h('label', { class: 'fr-campo' }, h('span', {}, 'Tipo'), selTipo),
-    selMes ? h('label', { class: 'fr-campo' }, h('span', {}, 'Mes de pago'), selMes) : null);
+    h('label', { class: 'fr-campo' }, h('span', {}, estado === 'pagado' ? 'Mes de pago' : 'Mes (vacío = todo)'), selMes));
+
+  // 1. Comisiones: lo vendido (volumen aprobado) no es lo que se paga. Se paga la comisión.
+  const s = r.resumen ?? { porTipo: [], volumen: 0, comisiones: 0, pagado: 0, pendiente: 0, recetas: 0 };
+  const lineas = s.porTipo.filter((x) => x.tipo !== 'Aportes a médicos');
+  const avance = s.comisiones > 0 ? Math.min(100, Math.round((s.pagado / s.comisiones) * 100)) : 0;
+  const pctNota = (() => { const ps = [...new Set(r.items.filter((x) => x.pct != null).map((x) => x.pct))]; return ps.length === 1 ? `${fmtN.format(ps[0])} % de lo aprobado` : 'Según el % de cada farmacia o dependiente'; })();
+  const comisiones = h('section', { class: 'tarjeta fr-com', 'aria-labelledby': 'fr-com-t' },
+    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-com-t' }, 'Comisiones de farmacias y dependientes'),
+      h('p', { class: 'hint' }, mes ? `Mes: ${nombreMesLargo(mes)}` : 'Todos los meses')),
+    lineas.length ? [
+      h('dl', { class: 'fr-com-cifras' },
+        h('div', { class: 'fr-cifra' }, h('dt', {}, 'Volumen aprobado'), h('dd', {}, RD(s.volumen)), h('p', {}, `${fmtN.format(s.recetas)} reporte(s) y voucher(s) aprobados`)),
+        h('div', { class: 'fr-cifra principal' }, h('dt', {}, 'Comisiones a pagar'), h('dd', {}, RD(s.comisiones)), h('p', {}, pctNota)),
+        h('div', { class: 'fr-cifra' }, h('dt', {}, 'Pagado'), h('dd', {}, RD(s.pagado)), h('p', {}, `${avance} % de las comisiones`)),
+        h('div', { class: 'fr-cifra alerta' }, h('dt', {}, 'Pendiente'), h('dd', {}, RD(s.pendiente)), h('p', {}, s.pendiente > 0 ? 'Falta transferir' : 'Todo pagado'))),
+      h('div', { class: 'fr-avance', role: 'img', 'aria-label': `Pagado ${avance} % de las comisiones` }, h('span', { style: `width:${avance}%` })),
+      tabla([{ t: 'Origen', v: (x) => x.tipo }, { t: 'Aprobados', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Volumen', num: true, v: (x) => RD(x.volumen) },
+        { t: 'Comisión', num: true, v: (x) => h('strong', {}, RD(x.comisiones)) }, { t: 'Pagado', num: true, v: (x) => RD(x.pagado) }, { t: 'Pendiente', num: true, v: (x) => RD(x.pendiente) }], lineas, ['', '']),
+    ] : h('p', { class: 'vacio-txt' }, tipo === 'todos' || tipo === 'farmacia' || tipo === 'dependiente' ? 'No hay reportes ni vouchers aprobados en este filtro.' : 'Este tipo es de aportes a médicos: no tiene comisiones de farmacias.'),
+    s.medicosPendiente || s.medicosPagado ? h('p', { class: 'hint' }, `Aportes a médicos (aparte): pagado ${RD(s.medicosPagado)} · pendiente ${RD(s.medicosPendiente)}.`) : null);
+
+  // 2. Transferencias: a quién, a qué cuenta y cuánto.
   const t = r.totales;
   const cifras = h('dl', { class: 'rejilla kpi-cifras' },
     kpi(estado === 'pagado' ? 'Transferido' : 'A transferir', RD(t.neto), `${fmtN.format(t.cantidad)} pago(s)`, { destacada: true }),
-    kpi('Bruto', RD(t.monto), 'Antes de retenciones'), kpi('ISR retenido', RD(t.isr), 'Solo aportes a médicos'),
+    kpi('ISR retenido', RD(t.isr), 'Solo aportes a médicos'),
     kpi('Sin cuenta de banco', fmtN.format(t.sinCuenta), t.sinCuenta ? 'No se les puede transferir todavía' : 'Todos tienen cuenta'));
-  const resumen = r.items.length ? h('div', { class: 'fr-resumen' },
-    h('section', { class: 'tarjeta' }, h('h2', {}, 'Por tipo'), tabla([{ t: 'Tipo', v: (x) => x.tipo }, { t: 'Pagos', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') }, { t: 'Neto', num: true, v: (x) => h('strong', {}, RD(x.neto)) }], r.porTipo, ['', ''])),
-    h('section', { class: 'tarjeta' }, h('h2', {}, 'Por banco'), tabla([{ t: 'Banco', v: (x) => x.banco }, { t: 'Pagos', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Neto', num: true, v: (x) => h('strong', {}, RD(x.neto)) }], r.porBanco, ['', '']))) : null;
+  const porBanco = r.items.length ? h('details', { class: 'fr-banco' }, h('summary', {}, 'Ver totales por banco'),
+    tabla([{ t: 'Banco', v: (x) => x.banco }, { t: 'Pagos', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Neto', num: true, v: (x) => h('strong', {}, RD(x.neto)) }], r.porBanco, ['', ''])) : null;
   const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
   const cols = [
     { t: 'Tipo', v: (x) => x.tipoNombre },
     { t: 'Beneficiario', v: (x) => [h('strong', {}, x.beneficiario), sub(x.detalle)] },
     { t: 'Período', v: (x) => x.periodo },
+    { t: 'Volumen aprobado', num: true, v: (x) => (x.ventas != null ? RD(x.ventas) : '—') },
+    { t: '%', num: true, v: (x) => (x.pct != null ? `${fmtN.format(x.pct)} %` : '—') },
     { t: 'Banco', v: (x) => x.banco ?? h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
     { t: 'Tipo de cuenta', v: (x) => x.tipoCuenta ?? '—' },
     { t: 'Número de cuenta', v: (x) => (x.numero ? h('span', { class: 'fr-num' }, x.numero) : '—') },
@@ -8177,11 +8210,14 @@ V.finReporte = async () => {
   ];
   const nombreArch = `pagos-${estado === 'pagado' ? `pagados-${mes}` : 'por-pagar'}${tipo === 'todos' ? '' : `-${tipo}`}`;
   const tituloArch = `${estado === 'pagado' ? `Pagos de ${nombreMesLargo(mes)}` : 'Pagos por hacer'}${tipo === 'todos' ? '' : `: ${TIPOS.find(([v]) => v === tipo)[1]}`}`;
-  return vista('Reporte de pagos', 'Para transferir: a quién, a qué cuenta, por qué período y cuánto (bruto, ISR y neto). Incluye aportes anual, mensual y por rango, comisiones de dependientes y reportes de farmacia. Abrir este reporte queda registrado.',
-    filtros, cifras, resumen,
-    h('section', { class: 'tarjeta fr-tabla' }, h('h2', {}, estado === 'pagado' ? 'Pagos registrados' : 'Pagos listos para transferir'),
-      tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos listos', 'Cuando un aporte, comisión o reporte esté listo para pagar, aparece aquí.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 })),
+  const transferir = h('section', { class: 'tarjeta fr-tabla', 'aria-labelledby': 'fr-tr-t' },
+    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
+      segmentos('Qué pagos', [['por_pagar', 'Por pagar (listos)'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
+    cifras, porBanco,
+    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos listos', 'Cuando un aporte, comisión o reporte esté listo para pagar, aparece aquí.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 }),
     estado === 'por_pagar' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '.') : null);
+  return vista('Reporte de pagos', 'A las farmacias y dependientes se les paga la comisión sobre lo aprobado, no el monto vendido. Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
+    filtros, comisiones, transferir);
 };
 V.finPendientes = async () => {
   const d = await api('GET', '/api/finanzas/panel');

@@ -633,6 +633,18 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/anular$/, async ({ me, p }) => ({ item: await c.vouchers.anular(me, p[1]) }));
   ruta('GET', '/api/comisiones/config', async ({ me }) => c.comisiones.verConfig(me));
   ruta('POST', '/api/comisiones/config', async ({ me, body }) => ({ item: await c.comisiones.configurar(me, body) }));
+  // % de comisión que se paga a las farmacias sobre sus reportes aprobados (por defecto 10 %). Se guarda en cada reporte al aprobarlo.
+  ruta('GET', '/api/comisiones/farmacias', async ({ me }) => { if (!['administrador', 'gerencia', 'finanzas', 'supervisor'].includes(me.role)) throw new AuthError(403, 'No tienes permiso.'); return { porcentaje: await reportesF.pctComision() }; });
+  ruta('POST', '/api/comisiones/farmacias', async ({ me, body }) => {
+    if (!['administrador', 'gerencia', 'finanzas'].includes(me.role)) throw new AuthError(403, 'Solo la administración, la gerencia o finanzas cambian el porcentaje.');
+    const pct = Number(String(body?.porcentaje ?? '').replace(',', '.'));
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) throw new AuthError(422, 'Revisa el porcentaje.', { porcentaje: 'Escribe un porcentaje mayor que 0 y hasta 100.' });
+    const [x] = await data.list('configuracion', { clave: 'comision_reportes_farmacia' });
+    const valor = { porcentaje: Math.round(pct * 100) / 100 };
+    if (x) await data.update('configuracion', x.id, { valor, actualizadoPor: me.id }); else await data.insert('configuracion', { clave: 'comision_reportes_farmacia', valor, actualizadoPor: me.id });
+    await store.addAudit({ actorId: me.id, action: 'config_actualizada', entity: 'configuracion', entityId: 'comision_reportes_farmacia', before: x?.valor ?? null, after: valor });
+    return { porcentaje: valor.porcentaje };
+  });
   const sinComision = (me) => { if (me.role === 'dependiente') throw new AuthError(403, 'Tu avance está en Mis meses.'); };
   ruta('GET', '/api/comisiones/resumen', async ({ me, q }) => { sinComision(me); return c.comisiones.resumen(me, q.get('dependienteId') || me.id, q.get('periodo') || undefined); });
   ruta('GET', '/api/comisiones/cierres', async ({ me, q }) => { sinComision(me); return { items: await c.comisiones.listarCierres(me, q.get('dependienteId')) }; });

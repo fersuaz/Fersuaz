@@ -42,6 +42,10 @@ test('finanzas: comisiones de dependientes por pagar, pago a la farmacia o a la 
     assert.deepEqual([fm.tipoNombre, fm.banco, fm.numero, fm.titular, fm.identificacion, fm.monto, fm.isr, fm.neto], ['Aporte mensual', 'BHD', '1234567890', 'Ejemplo Médico', '001-0000000-1', 5000, 500, 4500]);
     assert.deepEqual([fd.tipoNombre, fd.banco, fd.numero, fd.neto], ['Comisión de dependiente', 'Banco Popular', '7001112223', 1000]);
     assert.equal(rep.totales.neto, 5500);
+    // Resumen: lo vendido (volumen) no es lo que se paga; se paga la comisión. Lo pagado y lo pendiente por separado.
+    const dr = rep.resumen.porTipo.find((x) => x.tipo === 'Vouchers de dependientes');
+    assert.deepEqual([dr.volumen, dr.comisiones, dr.pagado, dr.pendiente], [10000, 1000, 0, 1000]);
+    assert.deepEqual([rep.resumen.comisiones, rep.resumen.pendiente, rep.resumen.medicosPendiente], [1000, 1000, 4500]);
     assert.deepEqual((await call('GET', '/api/finanzas/reporte?estado=por_pagar&tipo=rango', null, tf)).body.items, []);
     assert.equal((await call('GET', '/api/finanzas/reporte?tipo=otro', null, tf)).status, 422);
 

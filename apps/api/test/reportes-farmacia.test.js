@@ -51,7 +51,7 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/aprobar`, { monto: '42,150' }, sup.t)).status, 422);
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/aprobar`, {}, dep.t)).status, 403);
     const ap = await call('POST', `/api/reportes-farmacia/${id}/aprobar`, { monto: '42,150', motivo: 'Se descuenta el voucher ya aprobado' }, sup.t);
-    assert.equal(ap.status, 200); assert.deepEqual([ap.body.item.estado, ap.body.item.montoAprobado], ['aprobado', 42150]);
+    assert.equal(ap.status, 200); assert.deepEqual([ap.body.item.estado, ap.body.item.montoAprobado, ap.body.item.montoComision, Number(ap.body.item.comisionPct)], ['aprobado', 42150, 4215, 10]);
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/rechazar`, { motivo: 'otra vez' }, sup.t)).status, 409, 'ya revisado');
     const mio = (await call('GET', '/api/reportes-farmacia', null, dep.t)).body.items[0];
     assert.deepEqual([mio.ajustado, mio.pagado, mio.avisos.length], [true, false, 0]);
@@ -65,7 +65,8 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     assert.equal(cb.status, 200, JSON.stringify(cb.body)); assert.equal(cb.body.item.titular, 'Farmacia Ejemplo');
     assert.equal((await call('GET', `/api/farmacia/banco?farmaciaId=${f.id}`, null, sup.t)).body.cuenta.numero, '····6789', 'la supervisión la ve enmascarada');
     const pp = await call('GET', `/api/reportes-farmacia/${id}/pago`, null, fin.t);
-    assert.deepEqual([pp.body.reporte.monto, pp.body.cuenta.numero], [42150, '123456789']);
+    // Se le paga a la farmacia la comisión (10 % por defecto), no lo que vendió.
+    assert.deepEqual([pp.body.reporte.monto, pp.body.reporte.ventas, pp.body.reporte.pct, pp.body.cuenta.numero], [4215, 42150, 10, '123456789']);
     const pg = await call('POST', `/api/reportes-farmacia/${id}/pagar`, { referencia: 'TRF-001' }, fin.t);
     assert.equal(pg.status, 200); assert.equal(pg.body.item.pagoCuenta.numero, '····6789');
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/pagar`, {}, fin.t)).status, 409, 'una sola vez');
