@@ -132,3 +132,39 @@ test('traspasar un territorio con todo su historial y ver los territorios de su 
     assert.deepEqual((await call('GET', '/api/desempeno/territorios', null, pro.t)).body.items.map((t) => t.codigo), ['T8'], 'con equipo, solo los de su equipo');
   } finally { server.close(); }
 });
+
+test('vendedor: no ve un territorio fuera de su zona real, aunque esté en el equipo (Ejemplo T9 Cotuí, Fantino, Jima)', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-11T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const ph = await hashPassword('clave123456');
+    const adm = await store.createUser({ fullName: 'Admin Ejemplo', email: 'a@x.do', status: 'activo', passwordHash: ph, role: 'administrador' });
+    const sam = await store.createUser({ fullName: 'Vendedor Uno Ejemplo', email: 's@x.do', status: 'activo', passwordHash: ph, role: 'representante', position: 'Vendedor' });
+    const mar = await store.createUser({ fullName: 'Vendedor Dos Ejemplo', email: 'm@x.do', status: 'activo', passwordHash: ph, role: 'representante', position: 'Vendedor' });
+    const ta = (await call('POST', '/api/auth/login', { email: 'a@x.do', password: 'clave123456' })).body.token;
+    const ts = (await call('POST', '/api/auth/login', { email: 's@x.do', password: 'clave123456' })).body.token;
+    await call('POST', '/api/desempeno/territorios/iniciar', null, ta);
+    const ts_ = (await call('GET', '/api/desempeno/territorios', null, ta)).body.items;
+    const t9 = ts_.find((t) => t.codigo === 'T9'); const t8 = ts_.find((t) => /Bonao/.test(t.nombre)) ?? ts_.find((t) => (t.lugares ?? []).some((l) => l.provincia === 'Monseñor Nouel'));
+    // El otro vendedor cubre Cotuí, Fantino y Jima Abajo. Este vendedor tiene "toda" Sánchez Ramírez (guardado antes), Monseñor Nouel y Jarabacoa.
+    await data.insert('zonas', { representanteId: mar.id, provincias: ['Sánchez Ramírez', 'La Vega'], municipios: { 'Sánchez Ramírez': ['Cotuí', 'Fantino'], 'La Vega': ['Jima Abajo'] }, excluidos: [] });
+    await data.insert('zonas', { representanteId: sam.id, provincias: ['Sánchez Ramírez', 'Monseñor Nouel', 'La Vega'], municipios: { 'La Vega': ['Jarabacoa'] }, excluidos: [] });
+    // Sin equipo: por su zona real no ve T9.
+    let vis = (await call('GET', '/api/desempeno/territorios', null, ts)).body.items.map((t) => t.codigo);
+    assert.ok(!vis.includes('T9'), `no debe ver T9 (ve ${vis.join(', ')})`);
+    // Aunque esté en el equipo de T9 (y de un territorio de su zona), T9 queda fuera.
+    assert.equal((await call('POST', `/api/desempeno/territorios/${t9.id}/equipo`, { representanteId: sam.id, desde: '2026-11-01' }, ta)).status, 201);
+    if (t8) await call('POST', `/api/desempeno/territorios/${t8.id}/equipo`, { representanteId: sam.id, desde: '2026-11-01' }, ta);
+    vis = (await call('GET', '/api/desempeno/territorios', null, ts)).body.items.map((t) => t.codigo);
+    assert.ok(!vis.includes('T9'), 'en el equipo pero fuera de su zona: no lo ve');
+    // La gestión ve el aviso "fuera de su zona" en el equipo de T9.
+    const d = (await call('GET', `/api/desempeno/territorios/${t9.id}`, null, ta)).body.item;
+    assert.equal(d.equipo.find((m) => m.representanteId === sam.id).enZona, 'no');
+    // Al guardar su zona con "toda" Sánchez Ramírez, se guardan solo los municipios libres (sin conflicto).
+    const g = await call('POST', `/api/territorio/zonas/${sam.id}`, { provincias: ['Sánchez Ramírez', 'Monseñor Nouel'], municipios: {} }, ta);
+    assert.equal(g.status, 200, JSON.stringify(g.body));
+    assert.ok(!g.body.item.municipios['Sánchez Ramírez'].includes('Cotuí'));
+  } finally { server.close(); }
+});

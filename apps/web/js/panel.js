@@ -5845,10 +5845,17 @@ function filasZona(div, item) {
     const muns = h('details', { class: 'prov-muns', hidden: !marcadas.has(p), open: elegidos.size > 0 },
       h('summary', {}, resumenMun(elegidos.size)),
       h('div', { class: 'prov-muns-lista' }, div.municipios[p].map((m) => h('label', {}, h('input', { type: 'checkbox', name: `mun:${p}`, value: m, checked: elegidos.has(m) }), h('span', {}, m)))));
-    muns.addEventListener('change', () => { muns.querySelector('summary').textContent = resumenMun(muns.querySelectorAll('input:checked').length); });
+    muns.addEventListener('change', () => { muns.querySelector('summary').textContent = resumenZonaMun(muns, resumenMun); });
     const caja = h('input', { type: 'checkbox', name: 'prov', value: p, checked: marcadas.has(p), onchange: (e) => { muns.hidden = !e.target.checked; if (e.target.checked && muns.dataset.parcial) muns.open = true; } });
     return h('div', { class: 'prov-item', dataset: { prov: p } }, h('label', {}, caja, h('span', {}, p)), h('small', { class: 'ocupada', hidden: true }), muns);
   });
+}
+/** Texto del resumen: si otro de la misma posición cubre municipios, "toda la provincia" son solo los libres. */
+function resumenZonaMun(muns, resumenMun) {
+  const n = muns.querySelectorAll('input:checked').length;
+  if (n || !muns.dataset.parcial) return resumenMun(n);
+  const libres = [...muns.querySelectorAll('input:not([data-bloqueada])')].map((x) => x.value);
+  return libres.length ? `Solo los libres: ${libres.join(', ')}` : 'No queda ningún municipio libre';
 }
 const zonaDeForm = (f) => {
   const provincias = [...f.querySelectorAll('[name=prov]:checked')].map((x) => x.value);
@@ -5881,6 +5888,8 @@ async function marcarOcupadas(cont, posicion, excluirId) {
       bloquear(x); x.closest('label').append(h('small', { class: 'mun-ocupado' }, z.representante));
     }
   }
+  // El resumen dice qué municipios quedan de verdad cuando no se eligió ninguno.
+  cont.querySelectorAll('.prov-muns[data-parcial]').forEach((m) => { const n = m.querySelectorAll('input:checked').length; if (!n) m.querySelector('summary').textContent = resumenZonaMun(m, (k) => (k ? `Solo ${k} municipio(s)` : 'Toda la provincia (elegir municipios)')); });
   // Si toda la provincia quedó repartida, no se puede elegir.
   cont.querySelectorAll('.prov-item').forEach((it) => {
     const ms = [...it.querySelectorAll('[name^="mun:"]')];

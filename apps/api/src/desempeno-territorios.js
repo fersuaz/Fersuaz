@@ -5,7 +5,7 @@
 // - Un representante solo recibe los territorios donde está ACTIVO en el equipo: el filtro va en la consulta.
 import { AuthError as HttpError } from './auth.js';
 import { DIVISION } from './datos/division-territorial.js';
-import { solapes, provinciaOficial, municipioOficial } from './territorio.js';
+import { solapes, provinciaOficial, municipioOficial, zonaEfectiva } from './territorio.js';
 
 export const EDITAN = Object.freeze(['administrador', 'gerencia']);
 export const CONSULTAN = Object.freeze(['administrador', 'gerencia', 'supervisor', 'finanzas']);
@@ -120,18 +120,28 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
    * IDs de los territorios que el actor puede ver HOY. null = todos (gestión).
    * Para un representante la lista sale de una consulta filtrada por SU id en el servidor.
    */
+  /** Zonas reales de todos (sin los municipios que cubre otro de la misma posición). */
+  async function zonasEfectivas() {
+    const [zs, us] = await Promise.all([data.list('zonas'), users.listUsers()]);
+    const U = new Map(us.map((u) => [u.id, u]));
+    const pos = (id) => U.get(id)?.position ?? null;
+    const activos = zs.filter((z) => U.get(z.representanteId)?.status === 'activo' && U.get(z.representanteId)?.role === 'representante');
+    return new Map(zs.map((z) => [z.representanteId, zonaEfectiva(z, activos.filter((o) => o.representanteId !== z.representanteId && pos(o.representanteId) && pos(o.representanteId) === pos(z.representanteId)))]));
+  }
   async function visiblesPara(actor) {
     if (consulta(actor)) return null;
     permitir(activo(actor) && actor.role === 'representante', 'Solo el equipo comercial y la gestión ven los territorios.');
     const dia = hoy();
-    const suyas = await data.list('territorioEquipo', { representanteId: actor.id });
-    const equipo = new Set(suyas.filter((m) => m.activo && vigente(m, dia)).map((m) => m.territorioId));
+    const [suyas, todos, zonas] = await Promise.all([data.list('territorioEquipo', { representanteId: actor.id }), data.list('territorios'), zonasEfectivas()]);
+    const z = zonas.get(actor.id);
+    const T = new Map(todos.map((t) => [t.id, t]));
+    // En el equipo, pero solo si su zona cubre el territorio (o si no tiene zona). Fuera de su zona no lo ve.
+    const equipo = new Set(suyas.filter((m) => m.activo && vigente(m, dia) && T.get(m.territorioId) && zonaCubre(T.get(m.territorioId), z) !== 'no').map((m) => m.territorioId));
     if (equipo.size) return equipo;
     // Sin equipo asignado: ve los territorios de su zona (provincias y municipios), salvo de los que lo quitaron.
-    const z = (await data.list('zonas', { representanteId: actor.id }))[0];
     if (!z || !(z.provincias ?? []).length) return equipo;
     const quitado = new Set(suyas.filter((m) => !m.activo).map((m) => m.territorioId));
-    return new Set((await data.list('territorios')).filter((t) => t.estado !== 'inactivo' && !quitado.has(t.id) && zonaCubre(t, z) === 'si' && (t.lugares ?? []).length).map((t) => t.id));
+    return new Set(todos.filter((t) => t.estado !== 'inactivo' && !quitado.has(t.id) && zonaCubre(t, z) === 'si' && (t.lugares ?? []).length).map((t) => t.id));
   }
   async function puedeVer(actor, territorioId) { const v = await visiblesPara(actor); return v === null || v.has(territorioId); }
 
@@ -173,7 +183,7 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     if (vis !== null) return { items: ts.filter((t) => t.estado === 'activo').map((t) => ({ id: t.id, codigo: t.codigo, nombre: t.nombre, lugares: t.lugares })), puedeEditar: false };
     const [equipo, todos] = await Promise.all([data.list('territorioEquipo'), users.listUsers()]);
     const porId = new Map(todos.map((u) => [u.id, u]));
-    const zonas = new Map((await data.list('zonas')).map((z) => [z.representanteId, z]));
+    const zonas = await zonasEfectivas();
     const activos = await reps();
     return {
       puedeEditar: edita(actor), base: TERRITORIOS_BASE.length, faltan: TERRITORIOS_BASE.filter((b) => !ts.some((t) => t.codigo === b.codigo)).length,
@@ -193,7 +203,7 @@ export function createDesempenoTerritorios({ data, users, audit, hoy }) {
     if (!consulta(actor)) return base;
     const [equipo, todos] = await Promise.all([data.list('territorioEquipo', { territorioId: t.id }), users.listUsers()]);
     const porId = new Map(todos.map((u) => [u.id, u]));
-    const zonas = new Map((await data.list('zonas')).map((z) => [z.representanteId, z]));
+    const zonas = await zonasEfectivas();
     const dia = hoy();
     const fila = (m) => ({ id: m.id, desde: m.desde, hasta: m.hasta ?? null, activo: m.activo, vigente: vigente(m, dia), motivo: m.motivo ?? null,
       ...persona(porId.get(m.representanteId)), enZona: zonaCubre(t, zonas.get(m.representanteId)), agregadoPor: porId.get(m.agregadoPor)?.fullName ?? null, quitadoPor: porId.get(m.quitadoPor)?.fullName ?? null, creado: m.createdAt });
