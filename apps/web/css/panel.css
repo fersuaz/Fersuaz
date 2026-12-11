@@ -2555,3 +2555,15 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .fr-banco summary { cursor: pointer; color: #246C8E; font-weight: 500; padding: .4rem 0; }
 .fr-banco summary:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; border-radius: 6px; }
 .fr-com .vacio-txt { color: #52677A; margin: 0; }
+
+/* Menú lateral: grupos plegables */
+.menu-grupo h3 .menu-plegar { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; width: 100%; cursor: pointer; padding: 6px 4px 6px 0; border-radius: 8px; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; }
+.menu-grupo h3 .menu-plegar:hover { color: #003463; }
+.menu-grupo h3 .menu-plegar:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.menu-chev { flex: none; transition: transform .2s ease; }
+.menu-grupo.cerrado .menu-chev { transform: rotate(-90deg); }
+.menu-lista { display: flex; flex-direction: column; gap: 4px; }
+.menu-grupo.cerrado .menu-lista { display: none; }
+/* Con el menú en iconos se ven todos los grupos */
+.panel.colapsado .menu-grupo.cerrado .menu-lista { display: flex; }
+@media (prefers-reduced-motion: reduce) { .menu-chev { transition: none; } }

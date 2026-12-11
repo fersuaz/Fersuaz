@@ -9205,9 +9205,24 @@ function menuPara(u) {
 function pintarMenu(secciones, actual) {
   const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': id === padre ? 'page' : null, 'data-tip': label }, icono(id), h('span', { class: 'etq' }, label));
-  const grupo = ([titulo, items]) => {
+  // Grupos plegables: cada título abre o cierra su lista. El grupo de la página actual siempre se ve.
+  // Se recuerda qué grupos abrió la persona (en este navegador). Por defecto, cerrados salvo el actual.
+  let abiertos; try { abiertos = new Set(JSON.parse(localStorage.getItem('fz-menu-abiertos') ?? '[]')); } catch { abiertos = new Set(); }
+  const guardar = () => { try { localStorage.setItem('fz-menu-abiertos', JSON.stringify([...abiertos])); } catch { /* sin almacenamiento: no se recuerda */ } };
+  const grupo = ([titulo, items], i) => {
     const vis = items.filter(([, label]) => label);
-    return h('div', { class: 'menu-grupo' }, titulo ? h('h3', {}, titulo) : null, titulo ? h('hr', { class: 'menu-divisor', 'aria-hidden': 'true' }) : null, vis.map(enlace));
+    if (!titulo) return h('div', { class: 'menu-grupo' }, vis.map(enlace));
+    const activo = items.some(([id]) => id === padre);
+    const abierto = activo || abiertos.has(titulo);
+    const lista = h('div', { class: 'menu-lista', id: `menu-g${i}` }, vis.map(enlace));
+    const btn = h('button', { type: 'button', class: 'menu-plegar', 'aria-expanded': String(abierto), 'aria-controls': `menu-g${i}` },
+      h('span', {}, titulo), (() => { const v = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); v.setAttribute('viewBox', '0 0 16 16'); v.setAttribute('width', '14'); v.setAttribute('height', '14'); v.setAttribute('aria-hidden', 'true'); v.setAttribute('class', 'menu-chev'); v.innerHTML = '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'; return v; })());
+    const caja = h('div', { class: `menu-grupo plegable${abierto ? '' : ' cerrado'}` }, h('h3', {}, btn), h('hr', { class: 'menu-divisor', 'aria-hidden': 'true' }), lista);
+    btn.addEventListener('click', () => {
+      const ahora = caja.classList.toggle('cerrado'); btn.setAttribute('aria-expanded', String(!ahora));
+      if (ahora) abiertos.delete(titulo); else abiertos.add(titulo); guardar();
+    });
+    return caja;
   };
   $('#menu').replaceChildren(...secciones.filter((x) => x[2] !== 'pie').map(grupo));
   $('#menu-pie').replaceChildren(...secciones.filter((x) => x[2] === 'pie').flatMap(([, items]) => items.filter(([, l]) => l).map(enlace)));
