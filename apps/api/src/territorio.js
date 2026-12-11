@@ -74,6 +74,25 @@ export function solapes(a, b) {
   }
   return r;
 }
+/**
+ * Zona real de un representante. Una provincia marcada sin municipios significa "toda la provincia", pero los
+ * municipios que ya cubre otro representante de la MISMA posición no son suyos (en pantalla salen bloqueados).
+ * Devuelve la zona con esos municipios fuera; si no le queda ninguno, la provincia sale.
+ * `otras`: zonas { provincias, municipios } de los demás representantes de su posición.
+ */
+export function zonaEfectiva(z, otras = []) {
+  if (!z?.provincias?.length) return z ?? null;
+  const provincias = []; const municipios = {};
+  for (const p of z.provincias) {
+    const propios = z.municipios?.[p]?.length ? z.municipios[p] : null;
+    if (propios) { provincias.push(p); municipios[p] = [...propios]; continue; }
+    const ajenos = new Set(otras.filter((o) => o?.provincias?.includes(p) && o.municipios?.[p]?.length).flatMap((o) => o.municipios[p]));
+    if (!ajenos.size || !DIVISION[p]) { provincias.push(p); continue; }
+    const libres = DIVISION[p].filter((m) => !ajenos.has(m));
+    if (libres.length) { provincias.push(p); municipios[p] = libres; }
+  }
+  return { ...z, provincias, municipios };
+}
 export const textoSolapes = (xs) => xs.map((x) => x.municipios ? `${x.provincia} (${x.municipios.join(', ')})` : `${x.provincia} (toda la provincia)`).join('; ');
 
 export function tipoEstablecimiento(v) {
@@ -175,6 +194,10 @@ export function createTerritorio({ data, users, audit, now = () => new Date() })
     let posicion = rep.position;
     const cambiaPosicion = entrada.posicion !== undefined && entrada.posicion !== rep.position;
     if (cambiaPosicion && !POSITIONS.includes(entrada.posicion)) invalido({ posicion: 'Elige la posición: Visitador, PVC, Vendedor o Promotora.' });
+    // "Toda la provincia" = los municipios que quedan libres: los que ya cubre otro de la misma posición no se guardan.
+    const otras = (await zonasDePosicion(cambiaPosicion ? entrada.posicion : rep.position, repId)).map((x) => x.zona);
+    const ef = zonaEfectiva({ provincias: lista, municipios }, otras);
+    for (const p of lista) if (!municipios[p] && ef.municipios?.[p]?.length) municipios[p] = ef.municipios[p];
     const conflictos = await conflictosZona({ provincias: lista, municipios }, cambiaPosicion ? entrada.posicion : rep.position, repId);
     if (conflictos.length) throw new HttpError(409, mensajeConflicto(conflictos, cambiaPosicion ? entrada.posicion : rep.position), { provincias: 'Esta zona ya la cubre otro representante de la misma posición.' });
     if (cambiaPosicion) {
