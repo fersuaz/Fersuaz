@@ -44,6 +44,17 @@ export function diasCruzados(a, b) {
   return ini <= fin ? dias(ini, fin) : 0;
 }
 
+/** % de comisión que se paga a la farmacia sobre lo que reporta (si la gestión no lo cambia, 10 %). */
+export const COMISION_FARMACIA_INICIAL = 10;
+export const CLAVE_COMISION_FARMACIA = 'comision_reportes_farmacia';
+/** Comisión de un reporte aprobado: la guardada al aprobarlo o, si es de antes, el monto aprobado × el % actual. */
+export function comisionReporte(r, pctActual = COMISION_FARMACIA_INICIAL) {
+  const pct = r.comisionPct != null ? Number(r.comisionPct) : Number(pctActual);
+  const base = Number(r.montoAprobado) || 0;
+  const comision = r.montoComision != null ? Number(r.montoComision) : Math.round(base * pct) / 100;
+  return { ventas: Math.round(base * 100) / 100, pct, comision: Math.round(comision * 100) / 100 };
+}
+
 export function createReportesFarmacia({ data, users, files, audit = async () => {}, notificar = null, cuentaFarmacia = async () => null, lineasVenta = null, lector = null, now = () => new Date() }) {
   const hoy = () => hoyRD(now());
   const activo = (u) => u?.status === STATUS.ACTIVO;
@@ -128,12 +139,14 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (filtro.estado) xs = xs.filter((r) => r.estado === filtro.estado);
     const F = new Map(farmacias.map((f) => [f.id, f])); const N = new Map(us.map((u) => [u.id, u.fullName]));
     const ctx = ve ? { reportes: todos, vouchers: await data.list('vouchers'), depsDe: us.filter((u) => u.role === 'dependiente' && u.farmaciaId).reduce((m, u) => m.set(u.farmaciaId, (m.get(u.farmaciaId) ?? new Set()).add(u.id)), new Map()) } : null;
-    const out = [];
+    const out = []; const pctAct = await pctComision();
     for (const r of xs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
       const f = F.get(r.farmaciaId);
+      const k = r.estado === 'aprobado' ? comisionReporte(r, pctAct) : null;
       out.push({ ...r, paginas: (r.paginas ?? []).map((p) => ({ clave: p.adjunto?.clave ?? null, tipo: p.adjunto?.tipo ?? null, nombre: p.adjunto?.nombre ?? null })),
         farmacia: f?.nombre ?? '', municipio: f?.municipio ?? null, provincia: f?.provincia ?? null, cargadoPorNombre: N.get(r.cargadoPor) ?? '',
         ajustado: r.estado === 'aprobado' && Number(r.montoAprobado) !== Number(r.montoDeclarado), pagado: Boolean(r.pagadoAt),
+        comision: k?.comision ?? null, comisionPct: k?.pct ?? (r.estado === 'pendiente' ? pctAct : null),
         avisos: ve && r.estado === 'pendiente' ? await avisosDe(r, ctx) : [] });
     }
     return out;
@@ -195,6 +208,11 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     await audit({ actorId: actor.id, action: 'reporte_farmacia_medicamentos', entity: 'reporte_farmacia', entityId: r.id, before: { items: (r.items ?? []).length, total: r.itemsTotal ?? null }, after: { items: lineas.length, total } });
     return out;
   }
+  async function pctComision() {
+    const [c] = await data.list('configuracion', { clave: CLAVE_COMISION_FARMACIA });
+    const v = Number(c?.valor?.porcentaje);
+    return Number.isFinite(v) ? v : COMISION_FARMACIA_INICIAL;
+  }
   /** Aprobar (con el monto del reporte o uno corregido, con motivo) o rechazar (con motivo). */
   async function decidir(actor, id, { aprobar, monto, motivo, items } = {}) {
     permitir(revisa(actor), 'Solo la supervisión, finanzas, la gerencia o la administración revisan reportes.');
@@ -208,17 +226,18 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       if (aprobado == null) invalido({ monto: 'Escribe el monto aprobado (mayor que cero).' });
       const cambia = aprobado !== Number(r.montoDeclarado);
       if (cambia && m.length < 3) invalido({ motivo: 'Explica por qué cambia el monto: la farmacia lo verá.' }, 'Explica por qué cambia el monto.');
-      patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null };
+      const pct = await pctComision();
+      patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null, comisionPct: pct, montoComision: Math.round(aprobado * pct) / 100 };
       if (items !== undefined) { const v = await validarItems(items); Object.assign(patch, { items: v.lineas, itemsTotal: v.total, itemsPor: actor.id }); }
     } else {
       if (m.length < 3) invalido({ motivo: 'Escribe el motivo del rechazo.' }, 'Explica por qué se rechaza.');
-      patch = { estado: 'rechazado', montoAprobado: null, motivo: m };
+      patch = { estado: 'rechazado', montoAprobado: null, motivo: m, comisionPct: null, montoComision: null };
     }
     const out = await data.update('reportesFarmacia', r.id, { ...patch, decididoPor: actor.id, decididoAt: now().toISOString() });
-    await audit({ actorId: actor.id, action: `reporte_farmacia_${patch.estado}`, entity: 'reporte_farmacia', entityId: r.id, before: { estado: r.estado, montoDeclarado: r.montoDeclarado }, after: { estado: patch.estado, montoAprobado: patch.montoAprobado, motivo: patch.motivo } });
+    await audit({ actorId: actor.id, action: `reporte_farmacia_${patch.estado}`, entity: 'reporte_farmacia', entityId: r.id, before: { estado: r.estado, montoDeclarado: r.montoDeclarado }, after: { estado: patch.estado, montoAprobado: patch.montoAprobado, comisionPct: patch.comisionPct, montoComision: patch.montoComision, motivo: patch.motivo } });
     const periodo = `del ${r.desde} al ${r.hasta}`;
     avisar(r.cargadoPor, aprobar
-      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)}): ${m}` : '.'} FERSUAZ se lo paga a la farmacia.`, enlace: '#voucher?modo=reporte&sec=mis' }
+      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)}): ${m}` : '.'} La comisión para la farmacia es de ${RD(patch.montoComision)} (${patch.comisionPct} %).`, enlace: '#voucher?modo=reporte&sec=mis' }
       : { tipo: 'reporte', titulo: 'Reporte rechazado', texto: `Tu reporte ${periodo} se rechazó: ${m}`, enlace: '#voucher?modo=reporte&sec=mis' });
     return out;
   }
@@ -230,7 +249,8 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (!r) throw new HttpError(404, 'El reporte no existe.');
     const f = await data.get('farmacias', r.farmaciaId);
     const c = await cuentaFarmacia(r.farmaciaId);
-    return { reporte: { id: r.id, desde: r.desde, hasta: r.hasta, monto: r.montoAprobado, estado: r.estado, pagado: Boolean(r.pagadoAt) }, farmacia: { id: f?.id, nombre: f?.nombre ?? '' },
+    const k = comisionReporte(r, await pctComision());
+    return { reporte: { id: r.id, desde: r.desde, hasta: r.hasta, monto: k.comision, ventas: k.ventas, pct: k.pct, estado: r.estado, pagado: Boolean(r.pagadoAt) }, farmacia: { id: f?.id, nombre: f?.nombre ?? '' },
       cuenta: c ? { banco: c.banco, bancoNombre: BANCOS_MEDICO[c.banco], tipo: c.tipo, tipoNombre: TIPOS_CUENTA[c.tipo], numero: c.numero, titular: c.titular, identificacion: c.identificacion ?? null } : null };
   }
 
@@ -244,11 +264,12 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     const c = await cuentaFarmacia(r.farmaciaId);
     if (!c) throw new HttpError(409, 'La farmacia no tiene cuenta de banco registrada. Regístrala antes de pagar.');
     const ref = normalizeName(referencia).slice(0, 120) || null;
-    const out = await data.update('reportesFarmacia', r.id, { pagadoAt: now().toISOString(), pagadoPor: actor.id, pagoReferencia: ref, pagoCuenta: { banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero), titular: c.titular } });
-    await audit({ actorId: actor.id, action: 'reporte_farmacia_pagado', entity: 'reporte_farmacia', entityId: r.id, after: { monto: r.montoAprobado, referencia: ref, cuenta: enmascarar(c.numero) } });
-    avisar(r.cargadoPor, { tipo: 'reporte', titulo: 'Reporte pagado', texto: `FERSUAZ pagó ${RD(r.montoAprobado)} a la farmacia por el reporte del ${r.desde} al ${r.hasta}${ref ? ` (referencia ${ref})` : ''}.`, enlace: '#voucher?modo=reporte&sec=mis' });
+    const k = comisionReporte(r, await pctComision());
+    const out = await data.update('reportesFarmacia', r.id, { montoPagado: k.comision, comisionPct: k.pct, montoComision: k.comision, pagadoAt: now().toISOString(), pagadoPor: actor.id, pagoReferencia: ref, pagoCuenta: { banco: c.banco, tipo: c.tipo, numero: enmascarar(c.numero), titular: c.titular } });
+    await audit({ actorId: actor.id, action: 'reporte_farmacia_pagado', entity: 'reporte_farmacia', entityId: r.id, after: { monto: k.comision, ventas: k.ventas, pct: k.pct, referencia: ref, cuenta: enmascarar(c.numero) } });
+    avisar(r.cargadoPor, { tipo: 'reporte', titulo: 'Reporte pagado', texto: `FERSUAZ pagó ${RD(k.comision)} de comisión (${k.pct} % de ${RD(k.ventas)}) a la farmacia por el reporte del ${r.desde} al ${r.hasta}${ref ? ` (referencia ${ref})` : ''}.`, enlace: '#voucher?modo=reporte&sec=mis' });
     return out;
   }
 
-  return { crear, listar, decidir, guardarMedicamentos, leerMedicamentos, paraPagar, pagar };
+  return { pctComision, crear, listar, decidir, guardarMedicamentos, leerMedicamentos, paraPagar, pagar };
 }
