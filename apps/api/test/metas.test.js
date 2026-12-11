@@ -65,7 +65,7 @@ test('metas: la gerencia fija por posición y por representante; las visitas cue
     // Recetas de la promotora
     await data.insert('medicamentos', { nombre: 'Jarabe Ejemplo', precio: 200, activo: true });
     const med = (await data.list('medicamentos'))[0];
-    for (const [pac, n] of [['p1', 2], ['p2', 1]]) await data.insert('recetas', { promotoraId: ids.pro, medicoId: 'm', fecha: '2026-11-10', provincia: 'Espaillat', municipio: 'Moca', items: Array.from({ length: n }, () => ({ medicamentoId: med.id, unidades: 5 })), pacienteId: pac });
+    for (const [pac, n] of [['p1', 2], ['p2', 1]]) await data.insert('recetas', { promotoraId: ids.pro, medicoId: 'm', establecimientoId: 'e1', fecha: '2026-11-10', provincia: 'Espaillat', municipio: 'Moca', items: Array.from({ length: n }, () => ({ medicamentoId: med.id, unidades: 5 })), pacienteId: pac });
 
     const av = (await call('GET', '/api/metas/avance?mes=2026-11', null, tok.ger)).body;
     assert.equal(av.items.length, 3);
@@ -112,7 +112,7 @@ test('API: activar metas de recetas por posición, aplicar a todos y por represe
     assert.equal((await call('POST', '/api/metas/posicion', { posicion: 'Visitador', valores: { recetas: 30 } }, tok.ger)).status, 200);
     await call('POST', '/api/metas/recetas', { representanteId: ids.vis2, activo: false }, tok.ger);
     await call('POST', '/api/metas/recetas', { posicion: 'Visitador', activo: true }, tok.ger);
-    await data.insert('recetas', { promotoraId: ids.vis, cargadoPor: ids.vis, fecha: '2026-11-10', estado: 'aprobada', items: [{ medicamentoId: 'm', unidades: 1 }] });
+    await data.insert('recetas', { promotoraId: ids.vis, cargadoPor: ids.vis, fecha: '2026-11-10', estado: 'aprobada', establecimientoId: 'e1', items: [{ medicamentoId: 'm', unidades: 1 }] });
     await data.insert('recetas', { promotoraId: ids.vis, cargadoPor: ids.vis, fecha: '2026-11-11', estado: 'pendiente', items: [{ medicamentoId: 'm', unidades: 1 }] });
     const r = await recetasDe('vis');
     assert.deepEqual([r.meta, r.valor, r.porcentaje], [30, 1, 3], 'solo la aprobada cuenta');

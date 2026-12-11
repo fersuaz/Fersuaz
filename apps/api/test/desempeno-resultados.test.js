@@ -82,7 +82,7 @@ test('API: metas y resultados; cada uno ve solo sus territorios y la venta de su
     const rvis = (await call('GET', '/api/desempeno/resultados?periodo=2026-11&modo=vendedor', null, tok.vis)).body;
     assert.deepEqual([rvis.modo, rvis.territorios[0].neta, rvis.territorios[0].meta], ['etica', 1200, 2500]);
     // Promotora: igual que el visitador, más sus recetas aprobadas del mes
-    await data.insert('recetas', { promotoraId: ids.pro, cargadoPor: ids.pro, fecha: '2026-11-10', estado: 'aprobada', items: [] });
+    await data.insert('recetas', { promotoraId: ids.pro, cargadoPor: ids.pro, fecha: '2026-11-10', estado: 'aprobada', establecimientoId: 'e1', items: [{ medicamentoId: 'm', unidades: 1 }] });
     await data.insert('recetas', { promotoraId: ids.pro, cargadoPor: ids.pro, fecha: '2026-11-11', estado: 'pendiente', items: [] });
     const rpro = (await call('GET', '/api/desempeno/resultados?periodo=2026-11', null, tok.pro)).body;
     assert.deepEqual([rpro.territorios[0].neta, rpro.recetasAprobadas], [1200, 1]);

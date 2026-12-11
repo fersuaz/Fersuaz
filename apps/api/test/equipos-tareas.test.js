@@ -45,7 +45,7 @@ test('equipos por zona y tareas sugeridas', async () => {
     // Mes anterior: la farmacia vendía; este mes, recetas sin venta
     await data.insert('vouchers', { dependienteId: ids.dep, fecha: '2026-10-10', periodo: '2026-10', items: [{ medicamentoId: med.id, medicamento: 'Jarabe Ejemplo', cantidad: 40, monto: 12000 }], total: 12000, estado: 'aprobado' });
     await data.insert('vouchers', { dependienteId: ids.dep, fecha: '2026-11-10', periodo: '2026-11', items: [{ medicamentoId: med.id, medicamento: 'Jarabe Ejemplo', cantidad: 2, monto: 600 }], total: 600, estado: 'pendiente' });
-    await data.insert('recetas', { promotoraId: ids.pro, medicoId: 'm1', fecha: '2026-11-08', provincia: 'Espaillat', municipio: 'Moca', items: [{ medicamentoId: med.id, unidades: 30 }], pacienteId: 'p1' });
+    await data.insert('recetas', { promotoraId: ids.pro, medicoId: 'm1', establecimientoId: 'e1', fecha: '2026-11-08', provincia: 'Espaillat', municipio: 'Moca', items: [{ medicamentoId: med.id, unidades: 30 }], pacienteId: 'p1' });
     await call('POST', '/api/metas/equipo/global', { monto: 50000 }, tok.ger);
     await call('POST', `/api/metas/equipo/${ids.ven}`, { monto: 20000 }, tok.ger);
     assert.equal((await call('POST', `/api/metas/equipo/${ids.ven}`, { monto: 1 }, tok.ven)).status, 403);

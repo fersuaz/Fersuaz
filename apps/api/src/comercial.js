@@ -28,6 +28,13 @@ export function faltanDatosReceta(r) {
 }
 /** Solo las recetas aprobadas cuentan en metas, reportes y alertas. Las de antes de la revisión quedaron aprobadas. */
 export const recetaAprobada = (r) => (r.estado ?? 'aprobada') === 'aprobada';
+/** Lo mínimo para que la receta de un representante cuente: establecimiento y un medicamento (médico y paciente, opcionales). */
+export const faltaParaContar = (r) => (r?.promotoraId ? [!r.establecimientoId && 'establecimiento', !(r.items ?? []).length && 'medicamentos'].filter(Boolean) : []);
+/**
+ * Si la receta cuenta (metas, KPI, aportes, movimiento): aprobada y, si la cargó un representante, con establecimiento
+ * y medicamento. Da igual quién los puso (el representante o la gestión al revisar).
+ */
+export const recetaCuenta = (r) => recetaAprobada(r) && !faltaParaContar(r).length;
 export const esVendedor = (u) => esActivo(u) && u.role === 'representante' && u.position === 'Vendedor';
 export const esDependiente = (u) => esActivo(u) && u.role === 'dependiente';
 /** Vendedor o PVC: también cargan vouchers a nombre de una dependiente de su zona. */
@@ -886,7 +893,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       return rs.map((r) => {
         const p = pacientes[r.pacienteId];
         const quien = nombres[r.cargadoPor ?? r.promotoraId];
-        return { ...r, estado: r.estado ?? 'aprobada', cargadoPorNombre: quien?.nombre ?? '', cargadoPorRol: quien?.rol === 'medico' ? 'Médico' : quien?.posicion ?? '', lugar: lugaresE[r.establecimientoId] ?? null,
+        return { ...r, estado: r.estado ?? 'aprobada', cuenta: recetaCuenta(r), faltaParaContar: faltaParaContar(r), cargadoPorNombre: quien?.nombre ?? '', cargadoPorRol: quien?.rol === 'medico' ? 'Médico' : quien?.posicion ?? '', lugar: lugaresE[r.establecimientoId] ?? null,
           medico: medicos[r.medicoId]?.nombre ?? '', especialidad: medicos[r.medicoId]?.especialidad ?? '',
           paciente: p ? { nombre: p.nombre, telefono: completo ? telefonoVisible(p.telefono) : telefonoOculto(p.telefono) } : null };
       });
@@ -961,7 +968,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     permitir(tieneRol(actor, GESTION));
     if (!AGRUPAR.includes(agrupar)) throw new HttpError(422, 'Agrupación no válida.');
     if (!/^\d{4}-\d{2}$/.test(String(mes))) throw new HttpError(422, 'Elige el mes.');
-    const rs = (await data.list('recetas')).filter((r) => recetaAprobada(r) && r.fecha.startsWith(mes));
+    const rs = (await data.list('recetas')).filter((r) => recetaCuenta(r) && r.fecha.startsWith(mes));
     const medicos = Object.fromEntries((await data.list('medicos')).map((m) => [m.id, m]));
     const ops = Object.fromEntries((await data.list('operativos')).map((o) => [o.id, o]));
     const nombres = Object.fromEntries((await users.listUsers()).map((u) => [u.id, u.fullName]));

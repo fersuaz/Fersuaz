@@ -9,7 +9,7 @@
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
  */
 import { STATUS } from './roles.js';
-import { faltanDatosReceta } from './comercial.js';
+import { faltaParaContar } from './comercial.js';
 
 const DIAS_SEMANA = 6; // no repetir el recordatorio de pendientes antes de 6 días
 const sinTilde = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -85,10 +85,12 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
    */
   async function datosPendientes({ conCorreo = false } = {}) {
     const porUsuario = new Map();
-    const sumar = (id, clave) => { if (!id) return; const x = porUsuario.get(id) ?? { recetas: 0, vouchers: 0, falta: new Map() }; x[clave]++; porUsuario.set(id, x); return x; };
+    const sumar = (id, clave) => { if (!id) return; const x = porUsuario.get(id) ?? { recetas: 0, vouchers: 0, noCuentan: 0, falta: new Map() }; x[clave]++; porUsuario.set(id, x); return x; };
     for (const r of await data.list('recetas')) {
       if (!r.promotoraId) continue; // las de los médicos no aplican
-      const f = faltanDatosReceta(r); if (!f.length) continue;
+      // Solo se recuerda lo que hace que no cuente: establecimiento y medicamentos (médico y paciente son opcionales).
+      if (['rechazada', 'anulada'].includes(r.estado)) continue;
+      const f = faltaParaContar(r); if (!f.length) continue;
       const x = sumar(r.cargadoPor ?? r.promotoraId, 'recetas'); for (const k of f) x.falta.set(k, (x.falta.get(k) ?? 0) + 1);
     }
     for (const v of await data.list('vouchers')) if ((v.estado ?? 'pendiente') === 'pendiente' && !(v.items ?? []).length) sumar(v.dependienteId, 'vouchers');
@@ -96,7 +98,7 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     for (const [id, x] of porUsuario) {
       const u = await users.findUserById(id); if (!activo(u) || !['representante', 'dependiente'].includes(u.role)) continue;
       const partes = [];
-      if (x.recetas) partes.push(`• ${x.recetas} receta${x.recetas === 1 ? '' : 's'} con datos por completar (${[...x.falta].map(([k, n]) => `${n} sin ${k}`).join(', ')}).`);
+      if (x.recetas) partes.push(`• ${x.recetas} receta${x.recetas === 1 ? '' : 's'} que todavía no te cuenta${x.recetas === 1 ? '' : 'n'} (${[...x.falta].map(([k, n]) => `${n} sin ${k}`).join(', ')}). Cuentan cuando tienen el establecimiento y los medicamentos.`);
       if (x.vouchers) partes.push(`• ${x.vouchers} voucher${x.vouchers === 1 ? '' : 's'} sin medicamentos.`);
       const total = x.recetas + x.vouchers;
       await notificar(id, { tipo: 'datos_pendientes', titulo: total === 1 ? 'Tienes un registro por completar' : `Tienes ${total} registros por completar`,
