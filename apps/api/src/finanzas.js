@@ -140,6 +140,30 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     }
     filas = filas.filter((f) => tipo === 'todos' || (tipo === 'dependiente' || tipo === 'farmacia' ? f.tipo === tipo : f.tipo === 'medico' && f.modalidad === tipo));
     const NOM = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte por rango' };
+    // Fechas de cada pago: cuándo se cargó, cuándo se aprobó y cuándo se pagó (día en hora de Santo Domingo).
+    const [repsT, cierresT, vouchersT] = await Promise.all([data.list('reportesFarmacia'), data.list('cierres'), data.list('vouchers')]);
+    const RF = new Map(repsT.map((r) => [r.id, r])); const CI = new Map(cierresT.map((c) => [c.id, c])); const VO = new Map(vouchersT.map((v) => [v.id, v]));
+    const dia = (iso) => (iso ? hoyRD(new Date(iso)) : null);
+    const ultima = (xs) => xs.filter(Boolean).map(String).sort().pop() ?? null;
+    const fechasDe = (f) => {
+      if (f.tipo === 'farmacia') { const r = RF.get(f.reporteId); return { fechaCarga: dia(r?.createdAt), fechaAprobacion: dia(r?.decididoAt), fechaPago: dia(r?.pagadoAt) }; }
+      if (f.tipo === 'dependiente') {
+        const c = CI.get(f.cierreId); const vs = (c?.voucherIds ?? []).map((id) => VO.get(id)).filter(Boolean);
+        return { fechaCarga: dia(ultima(vs.map((v) => v.createdAt))), fechaAprobacion: dia(ultima(vs.map((v) => v.decididoAt)) ?? c?.createdAt), fechaPago: dia(c?.pagadoAt) };
+      }
+      return { fechaCarga: null, fechaAprobacion: estado === 'por_pagar' ? f.desde ?? null : null, fechaPago: estado === 'pagado' ? dia(f.fecha) : null };
+    };
+    const farmaciasT = new Map((await data.list('farmacias')).map((x) => [x.id, x]));
+    const lugar = (x) => [x?.sector, x?.municipio && x.municipio !== 'Por confirmar' ? x.municipio : null, x?.provincia].filter(Boolean).join(', ') || null;
+    // Perfil del beneficiario para el reporte: contacto y a quién se le registra la cuenta.
+    const perfilDe = (f, c) => {
+      if (f.tipo === 'medico') { const m = M.get(f.medicoId); return { tipo: 'medico', id: f.medicoId ?? null, nombre: m?.nombre ?? f.beneficiario, especialidad: m?.especialidad ?? null, centro: m?.centro ?? null, ubicacion: lugar(m), telefono: m?.telefono ?? null, correo: c?.correo ?? m?.correo ?? null }; }
+      if (f.tipo === 'farmacia') { const x = farmaciasT.get(f.farmaciaId); return { tipo: 'farmacia', id: f.farmaciaId ?? null, nombre: x?.nombre ?? f.beneficiario, ubicacion: lugar(x), direccion: x?.direccion ?? null, telefono: x?.telefono ?? null, correo: c?.correo ?? null }; }
+      const d = U.get(f.dependienteId); const x = farmaciasT.get(d?.farmaciaId);
+      return { tipo: 'dependiente', id: f.dependienteId ?? null, nombre: d?.fullName ?? f.beneficiario, telefono: d?.phone ?? null, correo: d?.email ?? null, ubicacion: lugar(x),
+        farmacia: x ? { id: x.id, nombre: x.nombre, telefono: x.telefono ?? null } : null,
+        cuentaPropia: Boolean(cuentaComision(cuentas, d, 'dependiente')), cuentaFarmacia: Boolean(cuentaComision(cuentas, d, 'farmacia')) };
+    };
     const items = filas.map((f) => {
       const c = cuentaDe(f);
       const dep = f.dependienteId ? U.get(f.dependienteId) : null; const med = f.medicoId ? M.get(f.medicoId) : null;
@@ -150,7 +174,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
         identificacion: c?.identificacion ?? null, correo: c?.correo ?? med?.correo ?? null,
         ventas: f.ventas != null ? r2(f.ventas) : null, pct: f.pct != null ? Number(f.pct) : null,
         monto: r2(f.monto), isr: r2(f.isr ?? 0), neto: r2(f.neto), estado: estado === 'pagado' ? 'pagado' : 'por_pagar',
-        fechaPago: estado === 'pagado' ? String(f.fecha).slice(0, 10) : null, referencia: f.referencia ?? null, conCuenta: Boolean(c),
+        ...fechasDe(f), perfil: perfilDe(f, c), referencia: f.referencia ?? null, conCuenta: Boolean(c),
         ...(f.tipo === 'dependiente' && estado === 'por_pagar' ? { cierreId: f.cierreId, cuentaPropia: f.cuentaPropia, cuentaFarmacia: f.cuentaFarmacia, farmacia: f.farmacia } : {}),
       };
     }).sort((a, b) => a.tipoNombre.localeCompare(b.tipoNombre, 'es') || a.beneficiario.localeCompare(b.beneficiario, 'es'));
