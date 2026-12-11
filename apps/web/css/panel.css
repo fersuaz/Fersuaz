@@ -2567,3 +2567,9 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 /* Con el menú en iconos se ven todos los grupos */
 .panel.colapsado .menu-grupo.cerrado .menu-lista { display: flex; }
 @media (prefers-reduced-motion: reduce) { .menu-chev { transition: none; } }
+
+.fr-benef { font-weight: 600; text-align: left; color: #246C8E; text-decoration: underline; text-underline-offset: 3px; }
+.fr-sin { cursor: pointer; border: 0; font: inherit; }
+.fr-sin:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.fr-tabla td:has(> .fr-benef) { min-width: 12rem; }
+.fr-sin { white-space: nowrap; }

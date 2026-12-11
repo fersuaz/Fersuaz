@@ -1,3 +1,4 @@
+import { hoyRD } from '../src/periodos.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -71,6 +72,10 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     assert.equal(pg.status, 200); assert.equal(pg.body.item.pagoCuenta.numero, '····6789');
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/pagar`, {}, fin.t)).status, 409, 'una sola vez');
     assert.ok(store.audit.some((a) => a.action === 'reporte_farmacia_pagado'));
+    // Reporte de pagos: fecha de carga, de aprobación y de pago del reporte de farmacia.
+    const rp = (await call('GET', '/api/finanzas/reporte?estado=pagado&tipo=farmacia', null, fin.t)).body.items.find((x) => x.id === `reporte:${id}`);
+    const re = (await data.get('reportesFarmacia', id));
+    assert.deepEqual([rp.fechaCarga, rp.fechaAprobacion, rp.fechaPago, rp.neto], [hoyRD(new Date(re.createdAt)), hoyRD(new Date(re.decididoAt)), hoyRD(new Date(re.pagadoAt)), 4215]);
     // Rechazo con motivo
     const c2 = await call('POST', '/api/reportes-farmacia', { ...base, desde: '2026-11-16', hasta: '2026-11-19', paginas: [{ foto: jpg(5) }] }, dep2.t);
     assert.equal((await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, {}, fin.t)).status, 422);

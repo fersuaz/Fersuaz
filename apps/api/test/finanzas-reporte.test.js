@@ -42,6 +42,12 @@ test('finanzas: comisiones de dependientes por pagar, pago a la farmacia o a la 
     assert.deepEqual([fm.tipoNombre, fm.banco, fm.numero, fm.titular, fm.identificacion, fm.monto, fm.isr, fm.neto], ['Aporte mensual', 'BHD', '1234567890', 'Ejemplo Médico', '001-0000000-1', 5000, 500, 4500]);
     assert.deepEqual([fd.tipoNombre, fd.banco, fd.numero, fd.neto], ['Comisión de dependiente', 'Banco Popular', '7001112223', 1000]);
     assert.equal(rep.totales.neto, 5500);
+    // Fechas: la comisión de la dependiente muestra cuándo se cargó y aprobó su último voucher; todavía sin pago.
+    assert.equal(fd.fechaPago, null); assert.ok('fechaCarga' in fd && 'fechaAprobacion' in fd);
+    assert.equal(fm.fechaCarga, null);
+    // Perfil del beneficiario (clic en el nombre): contacto y si tiene cuenta.
+    assert.deepEqual([fm.perfil.tipo, fm.perfil.id, fm.perfil.especialidad], ['medico', med.id, 'Pediatría']);
+    assert.deepEqual([fd.perfil.tipo, fd.perfil.id, fd.perfil.farmacia.nombre, fd.perfil.cuentaPropia, fd.perfil.cuentaFarmacia], ['dependiente', dep.id, 'Farmacia Ejemplo', false, true]);
     // Resumen: lo vendido (volumen) no es lo que se paga; se paga la comisión. Lo pagado y lo pendiente por separado.
     const dr = rep.resumen.porTipo.find((x) => x.tipo === 'Vouchers de dependientes');
     assert.deepEqual([dr.volumen, dr.comisiones, dr.pagado, dr.pendiente], [10000, 1000, 0, 1000]);
@@ -57,6 +63,7 @@ test('finanzas: comisiones de dependientes por pagar, pago a la farmacia o a la 
     assert.equal((await call('POST', `/api/finanzas/comisiones/${c1.id}/pagar`, { destinatario: 'farmacia' }, tf)).status, 409, 'no se paga dos veces');
 
     const pagados = (await call('GET', `/api/finanzas/reporte?estado=pagado&mes=${new Date().toISOString().slice(0, 7)}`, null, tf)).body.items;
+    assert.ok(pagados.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.fechaPago)), 'cada pago trae su fecha de pago');
     assert.deepEqual(pagados.map((x) => [x.tipo, x.beneficiario, x.referencia, x.numero]), [['dependiente', 'Farmacia Ejemplo', 'TRX-1', '7001112223']]);
     assert.ok(!(await call('GET', '/api/finanzas/panel', null, tf)).body.porPagar.some((f) => f.tipo === 'dependiente'));
     assert.ok((await store.listAudit({ actions: ['finanzas_reporte_bancario'] })).length >= 2, 'queda constancia de quién abrió el reporte');

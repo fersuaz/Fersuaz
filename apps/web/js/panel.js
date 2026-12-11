@@ -8147,6 +8147,61 @@ V.finPorPagar = async () => {
  * Reporte de pagos para el banco: aportes (anual, mensual y rango), comisiones de dependientes y reportes de
  * farmacia, con los datos bancarios completos, el período y los montos (bruto, ISR y neto). Se exporta a Excel o PDF.
  */
+/** Cuenta de banco de una dependiente, registrada por finanzas, la gerencia o la administración. */
+async function editarBancoDependiente(usuarioId, nombre) {
+  const [{ bancos, tipos }, actual] = await Promise.all([api('GET', '/api/banco/opciones'), api('GET', `/api/banco/${encodeURIComponent(usuarioId)}`)]);
+  const c = actual.cuenta;
+  const sel = (id, opts, v, etq) => { const x = h('select', { id }, h('option', { value: '' }, etq), ...opts.map((o) => h('option', { value: o.value }, o.label))); x.value = v ?? ''; return x; };
+  const banco = sel('bd-banco', bancos, c?.banco, 'Elige el banco'); const tipo = sel('bd-tipo', tipos, c?.tipo, 'Ahorro o corriente');
+  const numero = h('input', { id: 'bd-numero', inputmode: 'numeric', autocomplete: 'off', value: c?.completo ? c.numero : '', placeholder: c && !c.completo ? c.numero : 'Solo dígitos' });
+  const titular = h('input', { id: 'bd-titular', value: c?.titular ?? actual.titularSugerido ?? nombre ?? '' });
+  const correo = h('input', { id: 'bd-correo', type: 'email', value: c?.correo || actual.correoSugerido || '' });
+  const err = h('div', { role: 'alert' });
+  const f = (id, etq, el) => h('div', { class: 'field' }, h('label', { for: id }, etq), el);
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = `Cuenta de banco de ${nombre}`;
+  $('#dialogo-cuerpo').replaceChildren(h('p', { class: 'hint' }, 'Aquí FERSUAZ le transfiere a la dependiente su comisión. El número completo solo lo ven ella, finanzas, la gerencia y la administración.'),
+    h('div', { class: 'ap-fechas' }, f('bd-banco', 'Banco', banco), f('bd-tipo', 'Tipo de cuenta', tipo)), f('bd-numero', 'Número de cuenta', numero),
+    h('div', { class: 'ap-fechas' }, f('bd-titular', 'Titular', titular), f('bd-correo', 'Correo para el aviso de pago', correo)), err);
+  $('#dialogo-ok').textContent = c ? 'Guardar cambios' : 'Guardar cuenta';
+  for (;;) {
+    d.showModal();
+    const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    if (!ok) return false;
+    err.replaceChildren();
+    try { await api('POST', `/api/banco/${encodeURIComponent(usuarioId)}`, { banco: banco.value, tipo: tipo.value, numero: numero.value || (c?.completo ? c.numero : ''), titular: titular.value, correo: correo.value }); aviso('Cuenta guardada.'); return true; }
+    catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  }
+}
+/** Perfil del beneficiario desde el Reporte de pagos: contacto, cuenta y la opción de agregarla o cambiarla. */
+async function perfilBeneficiario(x) {
+  const p = x.perfil ?? { tipo: x.tipo, nombre: x.beneficiario };
+  const TIPO = { medico: 'Médico', farmacia: 'Farmacia', dependiente: 'Dependiente de farmacia' };
+  const tel = (t) => (t ? [h('a', { href: `tel:${String(t).replace(/[^\d+]/g, '')}` }, t), ' ', botonCopiar(t, 'el teléfono')] : h('span', { class: 'hint' }, 'Sin teléfono registrado'));
+  const fila = (t, v) => (v ? h('div', { class: 'pg-fila' }, h('dt', {}, t), h('dd', {}, v)) : null);
+  const cuenta = x.conCuenta ? `${x.banco} · ${x.tipoCuenta} · ${x.numero}${x.titular ? ` (${x.titular})` : ''}` : h('span', { class: 'chip pendiente' }, 'Sin cuenta de banco');
+  let accion = null;
+  const btn = (texto, fn) => h('button', { class: x.conCuenta ? 'btn-sec' : 'btn', type: 'button', onclick: () => { accion = fn; $('#dialogo').close('otro'); } }, texto);
+  const botones = [];
+  if (p.id && p.tipo === 'medico') botones.push(btn(x.conCuenta ? 'Cambiar la cuenta' : 'Agregar la cuenta', () => editarBancoMedico(p.id, p.nombre)));
+  if (p.id && p.tipo === 'farmacia') botones.push(btn(x.conCuenta ? 'Cambiar la cuenta' : 'Agregar la cuenta', () => editarBancoFarmacia(p.id, p.nombre)));
+  if (p.id && p.tipo === 'dependiente') {
+    botones.push(btn(p.cuentaPropia ? 'Cambiar su cuenta' : 'Agregar su cuenta', () => editarBancoDependiente(p.id, p.nombre)));
+    if (p.farmacia) botones.push(btn(p.cuentaFarmacia ? 'Cambiar la cuenta de la farmacia' : 'Agregar la cuenta de la farmacia', () => editarBancoFarmacia(p.farmacia.id, p.farmacia.nombre)));
+  }
+  const d = $('#dialogo'); $('#dialogo-titulo').textContent = p.nombre;
+  $('#dialogo-cuerpo').replaceChildren(
+    h('p', { class: 'hint' }, [TIPO[p.tipo], p.especialidad].filter(Boolean).join(', ')),
+    h('dl', { class: 'rf-cuenta' }, fila('Teléfono', tel(p.telefono)), fila('Correo', p.correo), fila('Centro', p.centro), fila('Dirección', p.direccion), fila('Ubicación', p.ubicacion),
+      p.farmacia ? fila('Farmacia', [p.farmacia.nombre, p.farmacia.telefono ? [', ', ...tel(p.farmacia.telefono)] : null]) : null,
+      fila('Cuenta de banco', cuenta), fila('Este pago', `${x.periodo}: ${RD(x.neto)}`)),
+    botones.length ? h('div', { class: 'acciones' }, ...botones) : null);
+  $('#dialogo-ok').textContent = 'Cerrar';
+  const cancelar = d.querySelector('.dialogo-botones button[value="cancelar"]'); if (cancelar) cancelar.hidden = true;
+  d.showModal();
+  await new Promise((res) => d.addEventListener('close', res, { once: true }));
+  if (cancelar) cancelar.hidden = false;
+  if (accion && (await accion())) router();
+}
 V.finReporte = async () => {
   const estado = param('estado') === 'pagado' ? 'pagado' : 'por_pagar';
   const TIPOS = [['todos', 'Todos'], ['farmacia', 'Reportes de farmacia'], ['dependiente', 'Vouchers de dependientes'], ['anual', 'Aporte anual'], ['mensual', 'Aporte mensual'], ['rango', 'Aporte por rango']];
@@ -8194,11 +8249,14 @@ V.finReporte = async () => {
   const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
   const cols = [
     { t: 'Tipo', v: (x) => x.tipoNombre },
-    { t: 'Beneficiario', v: (x) => [h('strong', {}, x.beneficiario), sub(x.detalle)] },
+    { t: 'Beneficiario', v: (x) => [h('button', { type: 'button', class: 'btn-enlace fr-benef', title: 'Ver perfil, teléfono y cuenta', onclick: () => perfilBeneficiario(x) }, x.beneficiario), sub(x.detalle)] },
     { t: 'Período', v: (x) => x.periodo },
+    { t: 'Cargado', v: (x) => (x.fechaCarga ? fecha(x.fechaCarga) : '—') },
+    { t: 'Aprobado', v: (x) => (x.fechaAprobacion ? fecha(x.fechaAprobacion) : '—') },
+    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : h('span', { class: 'chip pendiente' }, 'Pendiente')) },
     { t: 'Volumen aprobado', num: true, v: (x) => (x.ventas != null ? RD(x.ventas) : '—') },
     { t: '%', num: true, v: (x) => (x.pct != null ? `${fmtN.format(x.pct)} %` : '—') },
-    { t: 'Banco', v: (x) => x.banco ?? h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
+    { t: 'Banco', v: (x) => x.banco ?? h('button', { type: 'button', class: 'chip pendiente fr-sin', title: 'Agregar la cuenta', onclick: () => perfilBeneficiario(x) }, 'Sin cuenta: agregar') },
     { t: 'Tipo de cuenta', v: (x) => x.tipoCuenta ?? '—' },
     { t: 'Número de cuenta', v: (x) => (x.numero ? h('span', { class: 'fr-num' }, x.numero) : '—') },
     { t: 'Titular', v: (x) => x.titular ?? '—' },
@@ -8206,7 +8264,7 @@ V.finReporte = async () => {
     { t: 'Bruto', num: true, v: (x) => RD(x.monto) },
     { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') },
     { t: estado === 'pagado' ? 'Transferido' : 'A transferir', num: true, v: (x) => h('strong', {}, RD(x.neto)) },
-    ...(estado === 'pagado' ? [{ t: 'Fecha de pago', v: (x) => fecha(x.fechaPago) }, { t: 'Referencia', v: (x) => x.referencia || '—' }] : []),
+    ...(estado === 'pagado' ? [{ t: 'Referencia', v: (x) => x.referencia || '—' }] : []),
   ];
   const nombreArch = `pagos-${estado === 'pagado' ? `pagados-${mes}` : 'por-pagar'}${tipo === 'todos' ? '' : `-${tipo}`}`;
   const tituloArch = `${estado === 'pagado' ? `Pagos de ${nombreMesLargo(mes)}` : 'Pagos por hacer'}${tipo === 'todos' ? '' : `: ${TIPOS.find(([v]) => v === tipo)[1]}`}`;
