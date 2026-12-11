@@ -5,7 +5,7 @@
 // Se agrupa por provincia, municipio, establecimiento, médico, quién cargó (promotora, visitador, vendedor,
 // PVC, dependiente o médico), farmacia y medicamento. Los filtros se combinan entre sí.
 import { AuthError as HttpError } from './auth.js';
-import { recetaAprobada } from './comercial.js';
+import { recetaCuenta } from './comercial.js';
 import { ventasDeReportes } from './reportes-farmacia.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -77,7 +77,7 @@ export function createKpis({ data, users }) {
       return { establecimientoId: est?.id ?? null, establecimiento: est?.nombre ?? null, provincia: prov ?? 'Sin provincia', municipio: mun ?? 'Sin municipio',
         medicoId: x.medicoId ?? null, medico: d?.nombre ?? null, especialidad: d?.especialidad ?? null };
     };
-    for (const r of recetas.filter((r) => recetaAprobada(r) && enPeriodo(r.fecha))) {
+    for (const r of recetas.filter((r) => recetaCuenta(r) && enPeriodo(r.fecha))) {
       const est = r.establecimientoId ? E.get(r.establecimientoId) : null;
       const quien = U.get(r.cargadoPor ?? r.promotoraId);
       const b = base(r, est, r.provincia ?? est?.provincia, r.municipio ?? est?.municipio);

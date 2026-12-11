@@ -5,7 +5,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { EDITAN, CONSULTAN, ordenTerritorio } from './desempeno-territorios.js';
 import { indicadores, resumenComparacion, netaSegun, deduccionesSegun, modoDe, repartir, mesAnterior, MODOS } from './desempeno-calculo.js';
-import { recetaAprobada } from './comercial.js';
+import { recetaCuenta } from './comercial.js';
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -131,7 +131,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     }
     let recetas = null;
     if (!gestion && actor.position === 'Promotora') {
-      recetas = (await data.list('recetas')).filter((r) => r.promotoraId === actor.id && recetaAprobada(r) && String(r.fecha).startsWith(p)).length;
+      recetas = (await data.list('recetas')).filter((r) => r.promotoraId === actor.id && recetaCuenta(r) && String(r.fecha).startsWith(p)).length;
     }
     return { ...base, periodo: p, anterior: ant, anteriorPublicado: Boolean(pubB),
       publicado: pubA ? { version: pubA.reporte.version, fecha: pubA.reporte.publicadoAt, alDia: pubA.reporte.resumen?.fecha?.dia ?? null, cierre: pubA.reporte.resumen?.fecha?.fuente === 'cierre' } : null,

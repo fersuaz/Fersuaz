@@ -58,7 +58,7 @@ test('recordatorio de datos por completar: recetas de representantes y vouchers 
   assert.deepEqual(c.corrio.find(([k]) => k === 'datosPendientes')[1], { enviados: 2 });
   const aRep = enviados.find(([id]) => id === rep.id);
   assert.equal(aRep[1].titulo, 'Tienes un registro por completar');
-  assert.match(aRep[1].texto, /1 receta con datos por completar \(1 sin médico, 1 sin lugar, 1 sin paciente, 1 sin medicamentos\)/);
+  assert.match(aRep[1].texto, /1 receta que todavía no te cuenta \(1 sin establecimiento, 1 sin medicamentos\)/, 'solo lo que hace que no cuente: médico y paciente son opcionales');
   assert.equal(aRep[1].enlace, '#misRecetas?faltan=1'); assert.equal(aRep[2].conCorreo, false, 'martes: solo campana');
   assert.match(enviados.find(([id]) => id === dep.id)[1].texto, /1 voucher sin medicamentos/);
   assert.equal(enviados.some(([id]) => id === inactivo.id), false);
