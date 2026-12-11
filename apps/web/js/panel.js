@@ -4809,6 +4809,57 @@ function bloqueResumen(p) {
     h('div', { class: 'cifra' }, h('dt', {}, 'Justificado'), h('dd', {}, RD(r.justificado))),
     h('div', { class: 'cifra destacada' }, h('dt', {}, r.saldo > 0 ? 'Saldo por devolver' : r.saldo < 0 ? 'FERSUAZ te debe' : 'Saldo'), h('dd', {}, RD(Math.abs(r.saldo)))));
 }
+/**
+ * Filtros avanzados del catálogo: línea, precio, margen, forma de venta, código y rango de costo.
+ * Se recuerdan en la dirección (#catalogo?linea=…) para volver o compartir la vista.
+ */
+function filtrosCatalogo(ms, pintarTabla) {
+  const sinT = (x) => String(x ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const lineas = [...new Set(ms.map((m) => m.linea).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const sel = (id, etq, opciones, valor) => {
+    const x = h('select', { id, class: 'tabla-filtro' }, ...opciones.map(([v, l]) => h('option', { value: v }, l))); x.value = valor ?? '';
+    return { x, el: h('label', { class: 'cat-f-campo', for: id }, h('span', {}, etq), x) };
+  };
+  const q = (k) => param(k) ?? '';
+  const fLinea = sel('cat-linea', 'Línea', [['', 'Todas'], ...lineas.map((l) => [l, l]), ...(ms.some((m) => !m.linea) ? [['__sin', 'Sin línea']] : [])], q('linea'));
+  const fPrecio = sel('cat-precio', 'Precio', [['', 'Todos'], ['con', 'Con precio'], ['sin', 'Sin precio']], q('precio'));
+  const fMargen = sel('cat-margen', 'Margen', [['', 'Todos'], ['general', 'General'], ['propio', 'Propio']], q('margen'));
+  const fForma = sel('cat-forma', 'Se indica en', [['', 'Cajas o unidades'], ['caja', 'Cajas'], ['unidad', 'Unidades']], q('forma'));
+  const fCodigo = sel('cat-codigo', 'Código', [['', 'Todos'], ['con', 'Con código'], ['sin', 'Sin código']], q('codigo'));
+  const num = (id, etq, v) => { const x = h('input', { id, type: 'number', min: 0, step: 0.01, inputmode: 'decimal', value: v, placeholder: 'RD$' }); return { x, el: h('label', { class: 'cat-f-campo cat-f-num', for: id }, h('span', {}, etq), x) }; };
+  const fMin = num('cat-min', 'Costo desde', q('min')); const fMax = num('cat-max', 'Costo hasta', q('max'));
+  const cuenta = h('p', { class: 'tabla-estado', 'aria-live': 'polite' });
+  const caja = h('div', { class: 'cat-f-tabla' });
+  const limpiar = h('button', { type: 'button', class: 'btn-enlace' }, 'Quitar filtros');
+  const todos = [fLinea, fPrecio, fMargen, fForma, fCodigo, fMin, fMax];
+  const aplicar = () => {
+    const L = fLinea.x.value; const P = fPrecio.x.value; const M = fMargen.x.value; const F = fForma.x.value; const C = fCodigo.x.value;
+    const mn = fMin.x.value === '' ? null : Number(fMin.x.value); const mx = fMax.x.value === '' ? null : Number(fMax.x.value);
+    const xs = ms.filter((m) => (!L || (L === '__sin' ? !m.linea : sinT(m.linea) === sinT(L)))
+      && (!P || (P === 'con' ? m.precio != null : m.precio == null))
+      && (!M || (M === 'propio' ? m.margenFarmacia != null : m.margenFarmacia == null))
+      && (!F || (F === 'unidad' ? m.formaDefecto === 'unidad' : m.formaDefecto !== 'unidad'))
+      && (!C || (C === 'con' ? Boolean(m.codigo) : !m.codigo))
+      && (mn == null || (m.precio != null && Number(m.precio) >= mn)) && (mx == null || (m.precio != null && Number(m.precio) <= mx)));
+    const activos = todos.filter((f) => f.x.value !== '').length;
+    limpiar.hidden = !activos;
+    cuenta.textContent = activos ? `${fmtN.format(xs.length)} de ${fmtN.format(ms.length)} medicamentos con ${activos} filtro(s)` : '';
+    caja.replaceChildren(pintarTabla(xs));
+    // Recordar en la dirección sin recargar la vista.
+    try {
+      const [ruta, qs] = location.hash.slice(1).split('?'); const u = new URLSearchParams(qs ?? '');
+      for (const [k, f] of [['linea', fLinea], ['precio', fPrecio], ['margen', fMargen], ['forma', fForma], ['codigo', fCodigo], ['min', fMin], ['max', fMax]]) { if (f.x.value) u.set(k, f.x.value); else u.delete(k); }
+      history.replaceState(null, '', `#${ruta}${u.toString() ? `?${u}` : ''}`);
+    } catch { /* la dirección no es imprescindible */ }
+  };
+  for (const f of todos) f.x.addEventListener(f.x.tagName === 'SELECT' ? 'change' : 'input', aplicar);
+  limpiar.addEventListener('click', () => { for (const f of todos) f.x.value = ''; aplicar(); fLinea.x.focus(); });
+  const barra = h('details', { class: 'cat-filtros', open: todos.some((f) => f.x.value !== '') || undefined },
+    h('summary', {}, 'Filtros avanzados'),
+    h('div', { class: 'cat-f-fila' }, ...todos.map((f) => f.el), limpiar), cuenta);
+  aplicar();
+  return h('div', {}, barra, caja);
+}
 function tablaGastos(p, acciones) {
   return tabla([
     { t: 'Fecha', v: (g) => fecha(g.fecha) }, { t: 'Categoría', v: (g) => CAT[g.categoria] }, { t: 'Comprobante', v: (g) => [g.referencia, g.adjunto ? h('button', { class: 'enlace', style: 'display:block', onclick: () => verAdjunto(g.adjunto.clave) }, 'Ver archivo') : null] },
@@ -5295,13 +5346,14 @@ V.catalogo = async () => {
       const { items } = await api('GET', `/api/catalogo/medicamentos/${m.id}/precios`);
       await confirmar(`Precios de ${m.nombre}`, items.length ? items.map((p) => `${fecha(p.vigenteDesde)}: ${RD(p.precio)} (${p.fuente})`).join('  ·  ') : 'Sin historial de precios.', { okTexto: 'Cerrar' });
     };
-    bloques.push(S('lista', `Medicamentos (${fmtN.format(ms.length)})`, tabla([{ t: 'Código', v: (m) => (m.codigo ? h('code', { class: 'codigo-med' }, m.codigo) : '') }, { t: 'Medicamento / Producto', v: (m) => [m.nombre, m.presentacion ? h('small', { style: 'display:block;color:var(--texto-2)' }, m.presentacion) : null] }, { t: 'Línea', v: (m) => m.linea ?? '' },
+    const colsCat = [{ t: 'Código', v: (m) => (m.codigo ? h('code', { class: 'codigo-med' }, m.codigo) : '') }, { t: 'Medicamento / Producto', v: (m) => [m.nombre, m.presentacion ? h('small', { style: 'display:block;color:var(--texto-2)' }, m.presentacion) : null] }, { t: 'Línea', v: (m) => m.linea ?? '' },
         { t: 'Costo', num: true, v: (m) => m.precio != null ? h('span', { class: 'precio-unidad' }, h('strong', {}, RD(m.precio)), h('small', {}, m.unidadesPorCaja && precioUnidadMed(m) ? `${RD(precioUnidadMed(m))} c/u` : 'por caja'), m.formaDefecto === 'unidad' ? h('small', {}, 'Se indica en unidades') : null) : h('span', { class: 'chip pendiente' }, 'Sin precio') },
         { t: 'Margen', num: true, v: (m) => h('span', { class: 'precio-unidad' }, h('strong', {}, `${fmtN.format(m.margenAplicado ?? 15)} %`), h('small', {}, m.margenFarmacia != null ? 'propio' : 'general')) },
         { t: 'Precio en farmacia', num: true, v: (m) => m.precioFarmacia != null ? h('span', { class: 'precio-unidad' }, h('strong', { class: 'precio-cat' }, RD(m.precioFarmacia)), h('small', {}, m.precioFarmaciaUnidad != null ? `${RD(m.precioFarmaciaUnidad)} c/u (caja de ${fmtN.format(m.unidadesPorCaja)})` : 'por caja')) : h('span', { class: 'hint' }, '—') },
         { t: '', v: (m) => h('span', { class: 'acciones-fila' }, ES_GER() ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => editarMed(m) }, 'Editar') : null, ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => ponerPrecio(m) }, m.precio != null ? 'Cambiar precio' : 'Poner precio') : null,
           h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => historial(m) }, 'Historial'),
-          ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => eliminarMed(m) }, 'Eliminar') : null) }], ms, ['Catálogo vacío', 'Agrega los medicamentos de FERSUAZ o impórtalos desde Excel.'], { exportar: { nombre: 'medicamentos-fersuaz', titulo: 'Medicamentos' } })));
+          ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => eliminarMed(m) }, 'Eliminar') : null) }];
+    bloques.push(S('lista', `Medicamentos (${fmtN.format(ms.length)})`, filtrosCatalogo(ms, (xs) => tabla(colsCat, xs, ms.length ? ['Ningún medicamento cumple los filtros', 'Cambia o quita algún filtro.'] : ['Catálogo vacío', 'Agrega los medicamentos de FERSUAZ o impórtalos desde Excel.'], { exportar: { nombre: 'medicamentos-fersuaz', titulo: 'Medicamentos' }, buscar: 'Buscar por código, medicamento / producto, línea…' }))));
     if (ES_GER()) {
       const { grupos } = await api('GET', '/api/catalogo/medicamentos/repetidos');
       const exactos = grupos.filter((g) => g.exacto);
