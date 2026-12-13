@@ -54,7 +54,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -143,6 +143,11 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if (lunes && (await ultima('correo_pendientes'))?.valor?.fecha !== h) {
       await marcar('correo_pendientes', h);
       corrio.push(['pendientesSemanal', await pendientesSemanal()]);
+    }
+    // Lunes: a la promotora y al visitador, las farmacias con productos colocados que tocan contar.
+    if (lunes && inventario && (await ultima('aviso_inventario_semanal'))?.valor?.fecha !== h) {
+      await marcar('aviso_inventario_semanal', h);
+      corrio.push(['inventarioSemanal', await inventario.avisoSinContar()]);
     }
     // De lunes a viernes: recordatorio de datos por completar (campana; el lunes también por correo).
     const diaSemana = new Date(`${h}T12:00:00Z`).getUTCDay();

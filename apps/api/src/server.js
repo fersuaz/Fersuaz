@@ -214,7 +214,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     for (const id of ids) avisar(() => n.notificar(id, { tipo: 'desempeno', titulo: 'Resultados de ventas publicados', texto: `Ya están las ventas de tus territorios${r.resumen?.fecha?.dia ? ` al ${Number(r.resumen.fecha.dia.slice(8))} de ${nombrePeriodo(r.periodo)}` : ` de ${nombrePeriodo(r.periodo)}`}.`, enlace: '#misTerritorios' }));
   } });
   const desRes = createDesempenoResultados({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
-  const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
+  const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
@@ -578,6 +578,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
           texto: `${ok.length ? `Aprobados por RD$${ok.reduce((s2, v) => s2 + Number(v.total || 0), 0).toLocaleString('es-DO', { minimumFractionDigits: 2 })}. ` : ''}${no ? 'Revisa el motivo de los rechazados y corrígelos si se puede.' : 'Gracias por cargarlos a tiempo.'}`, enlace: '#misVouchers' });
       }
     });
+    for (const id of r.ids ?? []) avisar(() => invZona.avisoVenta(id)); // venta: aviso al vendedor, visitador y promotora de la zona
     for (const id of r.ids ?? []) {
       avisar(async () => { const item = await data.get('vouchers', id); if (item) await n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }); });
     }
@@ -587,6 +588,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/vouchers/porcentaje', async ({ me, q }) => { sinComision(me); return { item: await c.vouchers.porcentaje(me, q.get('dependienteId')) }; });
   ruta('POST', /^\/api\/vouchers\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => {
     const item = await c.vouchers.decidir(me, p[1], p[2] === 'aprobar', body?.motivo, { corregible: body?.corregible });
+    if (item.estado === 'aprobado') avisar(() => invZona.avisoVenta(item.id));
     if (item.registradoPor && item.registradoPor !== item.dependienteId) avisar(() => n.notificar(item.registradoPor, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Se aprobó un voucher que cargaste' : 'Se rechazó un voucher que cargaste', texto: `Voucher del ${item.fecha} de ${item.farmacia ?? 'la farmacia'} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })}${item.estado !== 'aprobado' && item.motivo ? `. Motivo: ${item.motivo}` : '.'}`, enlace: '#misVouchers' }));
     avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: item.estado === 'aprobado' ? 'Voucher aprobado' : 'Voucher rechazado', texto: `Tu voucher del ${item.fecha}${item.referencia ? ` (${item.referencia})` : ''} por RD$${Number(item.total).toLocaleString('es-DO', { minimumFractionDigits: 2 })} fue ${item.estado}${item.motivo ? `: ${item.motivo}` : '.'}${item.corregible ? ' Corrígelo en Mis vouchers antes de que termine el mes; si no, se elimina.' : ''}`, enlace: '#misVouchers' }));
     return { item };
@@ -769,6 +771,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('POST', '/api/inventario/conteo', async ({ me, body }) => [201, await invZona.contar(me, body ?? {})]);
+  ruta('GET', /^\/api\/inventario\/farmacia\/([\w-]+)$/, async ({ me, p }) => invZona.farmacia(me, p[1]));
+  ruta('GET', '/api/inventario/farmacias', async ({ me, q }) => invZona.listaConteo(me, { provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
+  ruta('GET', '/api/inventario/reposicion', async ({ me, q }) => invZona.reposicion(me, { mes: q.get('mes') || undefined }));
   ruta('GET', '/api/alertas', async ({ me, q }) => ({ umbral: await c.promotoras.umbral(), items: await c.promotoras.misAlertas(me, q.get('mes') || undefined) }));
   ruta('POST', '/api/alertas/umbral', async ({ me, body }) => ({ item: await c.promotoras.configurarUmbral(me, body.umbral) }));
   ruta('GET', '/api/reportes/recetas', async ({ me, q }) => c.reporteRecetas(me, { mes: q.get('mes'), agrupar: q.get('agrupar') }));
@@ -942,7 +947,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
   ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ cumpleanos, calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });

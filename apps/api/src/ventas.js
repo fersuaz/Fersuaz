@@ -156,7 +156,7 @@ export function createVentas({ data, audit, lector, territorio, hoy }) {
       if (ya.has(llave(v))) { duplicadas++; continue; }
       ya.add(llave(v));
       const m = x.precioUnitario != null ? r2(x.precioUnitario * x.unidades) : null;
-      await data.insert('ventasFarmacia', { ...v, precioUnitario: x.precioUnitario, monto: m, provincia: x.fa.provincia, municipio: x.fa.municipio, lote, fuente: ['ia', 'pedido'].includes(fuente) ? fuente : 'plantilla', archivo: archivo ?? null, cargadoPor: actor.id });
+      await data.insert('ventasFarmacia', { ...v, precioUnitario: x.precioUnitario, monto: m, provincia: x.fa.provincia, municipio: x.fa.municipio, lote, fuente: ['ia', 'pedido', 'manual'].includes(fuente) ? fuente : 'plantilla', archivo: archivo ?? null, cargadoPor: actor.id });
       insertadas++; unidadesTot += x.unidades; monto += m ?? 0;
       const k = `${x.fa.id}|${x.me.id}`;
       const acc = porInventario.get(k) ?? { farmaciaId: x.fa.id, medicamentoId: x.me.id, unidades: 0, fecha: x.fecha };
