@@ -560,7 +560,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const estado = aprobar ? 'aprobado' : 'rechazado';
       // Al aprobar, el motivo es una nota opcional. Al rechazar, `corregible` deja que el usuario lo corrija y lo reenvíe
       // dentro del mes; si no lo hace, se elimina al cerrar el mes (ver limpiarRechazados).
-      const out = await data.update('vouchers', id, { estado, decididoPor: actor.id, decididoAt: now().toISOString(), motivo: aprobar ? null : m, nota: aprobar ? (m || null) : null, corregible: !aprobar && Boolean(corregible) });
+      const out = await data.update('vouchers', id, { estado, decididoPor: actor.id, decididoAt: now().toISOString(), motivo: aprobar ? null : m, nota: aprobar ? (m || 'Voucher aprobado por FERSUAZ') : null, corregible: !aprobar && Boolean(corregible) });
       await audit({ actorId: actor.id, action: `voucher_${estado}`, entity: 'voucher', entityId: id, before: { estado: v.estado }, after: { estado, motivo: m || null, corregible: !aprobar && Boolean(corregible) } });
       return out;
     },
@@ -770,7 +770,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
       if (aprobar && faltaParaAprobar(r).length) throw new HttpError(409, `Antes de aprobar esta receta, pon ${textoFalta(faltaParaAprobar(r))} (botón Corregir datos).`, { items: 'Completa los datos.' });
       const estado = aprobar ? 'aprobada' : 'rechazada';
-      const out = await data.update('recetas', r.id, { estado, decididoPor: actor.id, decididoAt: now().toISOString(), motivo: aprobar ? null : m, nota: aprobar ? (m || null) : null, corregible: !aprobar && Boolean(corregible) });
+      const out = await data.update('recetas', r.id, { estado, decididoPor: actor.id, decididoAt: now().toISOString(), motivo: aprobar ? null : m, nota: aprobar ? (m || 'Prescripción aprobada por FERSUAZ') : null, corregible: !aprobar && Boolean(corregible) });
       await audit({ actorId: actor.id, action: `receta_${estado}`, entity: 'receta', entityId: r.id, before: { estado: r.estado ?? 'pendiente' }, after: { estado, motivo: m || null } });
       return out;
     },
