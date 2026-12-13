@@ -19,7 +19,8 @@ export function gruposMedicosRepetidos(medicos, usos = new Map()) {
   const padre = new Map(act.map((m) => [m.id, m.id]));
   const raiz = (x) => { while (padre.get(x) !== x) x = padre.get(x); return x; };
   const razones = [];
-  const unir = (a, b, motivo, exacto) => { const ra = raiz(a.id); const rb = raiz(b.id); if (ra !== rb) padre.set(rb, ra); razones.push({ a: a.id, b: b.id, motivo, exacto }); };
+  const distintos = (a, b) => (a.noEsMismo ?? []).includes(b.id) || (b.noEsMismo ?? []).includes(a.id);
+  const unir = (a, b, motivo, exacto) => { if (distintos(a, b)) return; const ra = raiz(a.id); const rb = raiz(b.id); if (ra !== rb) padre.set(rb, ra); razones.push({ a: a.id, b: b.id, motivo, exacto }); };
   for (const f of fichas) {
     if (f.w.length < 2) continue;
     // Candidatos: los que comparten la palabra menos común de este nombre.
@@ -179,5 +180,23 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     return { unidos, grupos: grupos.length, saltados };
   }
 
-  return { listar, unir, unirUno };
+  /**
+   * "No son la misma persona": la gestión rechaza la unión de un grupo. Cada par queda marcado (en los dos médicos) y el
+   * grupo deja de salir como repetido. No se borra ni se cambia ningún médico; queda en la auditoría.
+   */
+  async function separar(actor, { ids = [] } = {}) {
+    gestion(actor);
+    const unicos = [...new Set((Array.isArray(ids) ? ids : []).map(String))];
+    if (unicos.length < 2 || unicos.length > 20) throw new HttpError(422, 'Elige el grupo de médicos que no son la misma persona.');
+    const meds = await Promise.all(unicos.map((id) => data.get('medicos', id)));
+    if (meds.some((m) => !m)) throw new HttpError(404, 'Uno de esos médicos ya no existe. Vuelve a cargar la lista.');
+    for (const m of meds) {
+      const lista = [...new Set([...(m.noEsMismo ?? []), ...unicos.filter((x) => x !== m.id)])];
+      await data.update('medicos', m.id, { noEsMismo: lista });
+    }
+    await audit({ actorId: actor.id, action: 'medicos_no_son_el_mismo', entity: 'medico', entityId: unicos[0], after: { medicos: meds.map((m) => ({ id: m.id, nombre: m.nombre })) } });
+    return { separados: unicos.length };
+  }
+
+  return { listar, unir, unirUno, separar };
 }

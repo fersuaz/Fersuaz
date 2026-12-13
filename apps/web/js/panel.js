@@ -5782,7 +5782,14 @@ V.catalogo = async () => {
           if (!(await confirmar('Quitar repetidos', `Se conserva ${nombreM(g.items.find((m) => m.id === conservar))} y se eliminan ${quitar.length} repetido(s). Si al conservado le falta código, precio o línea, se le pasan.`, { okTexto: 'Quitar repetidos' }))) return;
           try { await api('POST', '/api/catalogo/medicamentos/repetidos', { grupos: [{ conservar, quitar }] }); cache = {}; router(); } catch (e) { alert(e.message); }
         } }, 'Conservar el marcado y eliminar los demás');
-        return h('div', { class: 'tarjeta rep-grupo' }, h('p', {}, h('span', { class: `chip ${g.exacto ? 'alerta' : 'pendiente'}` }, g.exacto ? 'Repetido' : 'Posible repetido'), ` ${g.motivo}`), op, h('div', { class: 'acciones' }, b));
+        const no = h('button', { class: 'btn-enlace', type: 'button', onclick: async () => {
+      if (!(await confirmar('No son la misma persona', `${g.items.map((m) => m.nombre).join(' y ')} quedan como médicos distintos y este grupo deja de salir como repetido. No se borra ni se cambia ninguno.`, { okTexto: 'No son la misma persona' }))) return;
+      no.disabled = true;
+      try { await api('POST', '/api/catalogo/medicos/repetidos/separar', { ids: g.items.map((m) => m.id) }); card.remove(); aviso('Listo: quedan como médicos distintos.', 'ok'); }
+      catch (e) { no.disabled = false; alert(e.message); }
+    } }, 'No son la misma persona');
+    const card = h('div', { class: 'tarjeta rep-grupo' }, h('p', {}, h('span', { class: `chip ${g.exacto ? 'alerta' : 'pendiente'}` }, g.exacto ? 'Repetido' : 'Posible repetido'), ` ${g.motivo}`), op, h('div', { class: 'acciones' }, b, no));
+    return card;
       };
       const auto = exactos.length ? h('button', { class: 'btn', type: 'button', onclick: async () => {
         if (!(await confirmar('Eliminar repetidos automáticamente', `Se quitan ${exactos.reduce((n, g) => n + g.items.length - 1, 0)} medicamento(s) repetidos exactos (mismo código, o mismo nombre y presentación). En cada grupo queda el más completo.`, { okTexto: 'Eliminar repetidos' }))) return;
@@ -5857,7 +5864,14 @@ async function seccionMedicosRepetidos() {
       accionPendiente = 'unir médicos';
       try { await api('POST', '/api/catalogo/medicos/repetidos', { conservar, quitar: otros.map((m) => m.id) }); router(); } catch (e) { alert(e.message); }
     } }, 'Conservar el marcado y unir los demás');
-    return h('div', { class: 'tarjeta rep-grupo' }, h('p', {}, h('span', { class: `chip ${g.exacto ? 'alerta' : 'pendiente'}` }, g.exacto ? 'Repetido' : 'Posible repetido'), ` ${g.motivo}`), op, h('div', { class: 'acciones' }, b));
+    const no = h('button', { class: 'btn-enlace', type: 'button', onclick: async () => {
+      if (!(await confirmar('No son la misma persona', `${g.items.map((m) => m.nombre).join(' y ')} quedan como médicos distintos y este grupo deja de salir como repetido. No se borra ni se cambia ninguno.`, { okTexto: 'No son la misma persona' }))) return;
+      no.disabled = true;
+      try { await api('POST', '/api/catalogo/medicos/repetidos/separar', { ids: g.items.map((m) => m.id) }); card.remove(); aviso('Listo: quedan como médicos distintos.', 'ok'); }
+      catch (e) { no.disabled = false; alert(e.message); }
+    } }, 'No son la misma persona');
+    const card = h('div', { class: 'tarjeta rep-grupo' }, h('p', {}, h('span', { class: `chip ${g.exacto ? 'alerta' : 'pendiente'}` }, g.exacto ? 'Repetido' : 'Posible repetido'), ` ${g.motivo}`), op, h('div', { class: 'acciones' }, b, no));
+    return card;
   };
   const auto = exactos.length ? h('button', { class: 'btn', type: 'button', onclick: async () => {
     if (!(await confirmar('Unir repetidos automáticamente', `Se unen ${exactos.length} grupo(s) con el mismo nombre en la misma zona. En cada uno se conserva el de más historial. Los que tengan el mismo tipo de aporte o dos cuentas en el portal se saltan para revisarlos a mano.`, { okTexto: 'Unir repetidos' }))) return;
