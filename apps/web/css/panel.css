@@ -2846,3 +2846,4 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .ap-tramos span { background: #fff; border-radius: 8px; padding: .3rem .5rem; display: grid; min-width: 0; }
 .ap-tramos small { font-size: .72rem; color: #52677A; }
 .ap-tramos strong { font-size: .85rem; color: #003463; overflow-wrap: anywhere; }
+.fr-pagar { display: inline-flex; margin-top: .35rem; }
