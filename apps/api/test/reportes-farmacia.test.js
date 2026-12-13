@@ -47,9 +47,8 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     const lista = (await call('GET', '/api/reportes-farmacia?estado=pendiente', null, sup.t)).body.items;
     assert.equal(lista.length, 1); assert.match(lista[0].avisos[0].texto, /1 voucher\(s\) aprobado\(s\).*6,200\.00/);
     assert.equal(lista[0].farmacia, 'Farmacia Ejemplo');
-    // Aprobar con otro monto exige motivo
+    // Aprobar con otro monto: el motivo es opcional (aquí se pone uno)
     const id = c.body.item.id;
-    assert.equal((await call('POST', `/api/reportes-farmacia/${id}/aprobar`, { monto: '42,150' }, sup.t)).status, 422);
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/aprobar`, {}, dep.t)).status, 403);
     const ap = await call('POST', `/api/reportes-farmacia/${id}/aprobar`, { monto: '42,150', motivo: 'Se descuenta el voucher ya aprobado' }, sup.t);
     assert.equal(ap.status, 200); assert.deepEqual([ap.body.item.estado, ap.body.item.montoAprobado, ap.body.item.montoComision, Number(ap.body.item.comisionPct)], ['aprobado', 42150, 4215, 10]);
@@ -76,10 +75,10 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     const rp = (await call('GET', '/api/finanzas/reporte?estado=pagado&tipo=farmacia', null, fin.t)).body.items.find((x) => x.id === `reporte:${id}`);
     const re = (await data.get('reportesFarmacia', id));
     assert.deepEqual([rp.fechaCarga, rp.fechaAprobacion, rp.fechaPago, rp.neto], [hoyRD(new Date(re.createdAt)), hoyRD(new Date(re.decididoAt)), hoyRD(new Date(re.pagadoAt)), 4215]);
-    // Rechazo con motivo
     const c2 = await call('POST', '/api/reportes-farmacia', { ...base, desde: '2026-11-16', hasta: '2026-11-19', paginas: [{ foto: jpg(5) }] }, dep2.t);
-    assert.equal((await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, {}, fin.t)).status, 422);
-    assert.equal((await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, { motivo: 'La foto no se lee' }, fin.t)).body.item.estado, 'rechazado');
+    // Rechazo sin motivo: queda con el motivo por defecto
+    const rz = (await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, {}, fin.t)).body.item;
+    assert.deepEqual([rz.estado, rz.motivo], ['rechazado', 'Reporte rechazado por FERSUAZ']);
   } finally { server.close(); }
 });
 

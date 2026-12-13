@@ -225,19 +225,17 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       const aprobado = monto === undefined || monto === null || monto === '' ? Number(r.montoDeclarado) : leerMonto(monto);
       if (aprobado == null) invalido({ monto: 'Escribe el monto aprobado (mayor que cero).' });
       const cambia = aprobado !== Number(r.montoDeclarado);
-      if (cambia && m.length < 3) invalido({ motivo: 'Explica por qué cambia el monto: la farmacia lo verá.' }, 'Explica por qué cambia el monto.');
       const pct = await pctComision();
       patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null, comisionPct: pct, montoComision: Math.round(aprobado * pct) / 100 };
       if (items !== undefined) { const v = await validarItems(items); Object.assign(patch, { items: v.lineas, itemsTotal: v.total, itemsPor: actor.id }); }
     } else {
-      if (m.length < 3) invalido({ motivo: 'Escribe el motivo del rechazo.' }, 'Explica por qué se rechaza.');
-      patch = { estado: 'rechazado', montoAprobado: null, motivo: m, comisionPct: null, montoComision: null };
+      patch = { estado: 'rechazado', montoAprobado: null, motivo: m || 'Reporte rechazado por FERSUAZ', comisionPct: null, montoComision: null };
     }
     const out = await data.update('reportesFarmacia', r.id, { ...patch, decididoPor: actor.id, decididoAt: now().toISOString() });
     await audit({ actorId: actor.id, action: `reporte_farmacia_${patch.estado}`, entity: 'reporte_farmacia', entityId: r.id, before: { estado: r.estado, montoDeclarado: r.montoDeclarado }, after: { estado: patch.estado, montoAprobado: patch.montoAprobado, comisionPct: patch.comisionPct, montoComision: patch.montoComision, motivo: patch.motivo } });
     const periodo = `del ${r.desde} al ${r.hasta}`;
     avisar(r.cargadoPor, aprobar
-      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)}): ${m}` : '.'} La comisión para la farmacia es de ${RD(patch.montoComision)} (${patch.comisionPct} %).`, enlace: '#voucher?modo=reporte&sec=mis' }
+      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)})${m ? `: ${m}` : '.'}` : '.'} La comisión para la farmacia es de ${RD(patch.montoComision)} (${patch.comisionPct} %).`, enlace: '#voucher?modo=reporte&sec=mis' }
       : { tipo: 'reporte', titulo: 'Reporte rechazado', texto: `Tu reporte ${periodo} se rechazó: ${m}`, enlace: '#voucher?modo=reporte&sec=mis' });
     return out;
   }
