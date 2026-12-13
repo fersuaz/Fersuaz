@@ -16,6 +16,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { vigente } from './desempeno-territorios.js';
 import { zonaEfectiva, dentroDeZona } from './territorio.js';
+import { montoCategoria } from './aportes-calculo.js';
 
 export const CLAVE = 'metas_etapas';
 export const POSICIONES_META = Object.freeze(['Visitador', 'PVC']);
@@ -34,11 +35,8 @@ export const CONFIG_INICIAL = Object.freeze({ porMedico: [40000, 80000, 120000],
  * rangos en Aportes se parte igual (el último, proporcional). Por debajo del % mínimo de la categoría no suma.
  */
 export function valorMedicamento(cat, pct) {
-  const p = Math.max(0, Math.min(100, Number(pct) || 0)); const max = Math.max(0, Number(cat?.monto) || 0);
-  if (!cat || cat.elegible === false || p <= 0 || p < (Number(cat.pctMinimo) || 0)) return 0;
-  const n = cat.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4;
-  const nivel = Math.max(1, Math.min(n, Math.ceil(p / (100 / n) - 1e-3)));
-  return r2(nivel === n ? (max * p) / 100 : (max * nivel) / n);
+  if (!cat || cat.elegible === false) return 0;
+  return montoCategoria(cat, pct);
 }
 /** Rangos de una categoría para mostrarlos: [{ desde, hasta, pct (null = su mismo %), monto }]. */
 export function rangosDe(cat) {
