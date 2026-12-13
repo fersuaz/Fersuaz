@@ -117,14 +117,14 @@ test('vouchers: carga, duplicado, fecha futura, permisos y aprobación', async (
   } finally { server.close(); }
 });
 
-test('comisiones: sin configuración no se inventa el porcentaje', async () => {
+test('comisiones: sin configuración se usa el 10 % mensual que fijó la gerencia', async () => {
   const { server, call, t } = await setup();
   try {
     // La dependiente no ve montos de comisión (prototipo aprobado); la gestión sí.
     assert.equal((await call('GET', '/api/comisiones/resumen', null, t.dep)).status, 403);
     const depId = (await call('GET', '/api/auth/me', null, t.dep)).body.user.id;
     const r = await call('GET', `/api/comisiones/resumen?dependienteId=${depId}`, null, t.finanzas);
-    assert.equal(r.body.configurado, false);
+    assert.deepEqual([r.body.configurado, r.body.porcentaje, r.body.tipo], [true, 10, 'mensual']);
   } finally { server.close(); }
 });
 
