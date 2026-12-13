@@ -2850,3 +2850,6 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .perfil-sol { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1rem; margin: 0 0 1rem; }
 .perfil-sol dt { color: #52677A; font-size: .85rem; }
 .perfil-sol dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.kpi-deficit { color: #C0462C; font-weight: 600; }
+.cifra.kpi-alerta dd { color: #C0462C; }
+.cifra.kpi-alerta { border-color: #C0462C; }

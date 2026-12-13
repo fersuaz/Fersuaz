@@ -2702,12 +2702,15 @@ V.kpis = async () => {
     hayFiltro ? h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => ir(Object.fromEntries(FILTROS.map(([k]) => [k, null]))) }, 'Quitar filtros')) : null);
   // Cifras
   const t = r.totales;
+  const sinRep = r.vendedor?.mesesSinReporte ?? [];
   const cifras = h('dl', { class: 'rejilla kpi-cifras' },
     kpi('Recetas aprobadas', fmtN.format(t.recetas), `${fmtN.format(t.cajasRecetadas)} caja(s) recetada(s)`),
     kpi('Volumen recetado', RD(t.volumenRecetado), 'A precio del catálogo', { destacada: true }),
     kpi('Vouchers aprobados', fmtN.format(t.vouchers), `${fmtN.format(t.cajasVendidas)} caja(s) vendida(s)`),
     kpi('Vendido en farmacias', RD(t.montoVendido), 'Según los vouchers'),
-    kpi('Médicos que prescriben', fmtN.format(t.medicos), `En ${fmtN.format(t.establecimientos)} establecimiento(s)`));
+    kpi('Médicos que prescriben', fmtN.format(t.medicos), `En ${fmtN.format(t.establecimientos)} establecimiento(s)`),
+    ...(fuente === 'todos' ? [kpi('Déficit de recetas', RD(t.deficit), t.deficit > 0 ? 'Lo vendido en farmacias supera lo recetado' : 'Lo recetado cubre lo vendido en farmacias', { alerta: t.deficit > 0 })] : []),
+    ...(t.ventaVendedor != null ? [kpi('Vendido por el vendedor', RD(t.ventaVendedor), sinRep.length ? `Sin reporte publicado: ${sinRep.map(nombreMesLargo).join(', ')}` : t.deficitVendedor > 0 ? `Déficit de recetas: ${RD(t.deficitVendedor)}` : 'Lo recetado cubre esta venta', { alerta: t.deficitVendedor > 0 })] : []));
   // Tabla por dimensión, con barra proporcional al total y "Ver detalle" que filtra y baja un nivel
   const SIG = { provincia: 'municipio', municipio: 'establecimiento', establecimiento: 'medico', medico: 'medicamento', cargadoPor: 'medicamento', farmacia: 'medicamento', medicamento: 'provincia' };
   const filtroDe = Object.fromEntries(FILTROS.map(([k, dim]) => [dim, k]));
@@ -2719,6 +2722,8 @@ V.kpis = async () => {
     { t: nombreDim.replace(/s$/, ''), v: (x) => [x.nombre, sub(x.detalle)] },
     ...(fuente !== 'vouchers' ? [{ t: 'Recetas', num: true, v: (x) => [fmtN.format(x.recetas), sub(`${fmtN.format(x.cajasRecetadas)} caja(s)`)] }, { t: 'Volumen recetado', num: true, v: (x) => RD(x.volumenRecetado) }] : []),
     ...(fuente !== 'recetas' ? [{ t: 'Vouchers', num: true, v: (x) => [fmtN.format(x.vouchers), sub(`${fmtN.format(x.cajasVendidas)} caja(s)`)] }, { t: 'Vendido', num: true, v: (x) => RD(x.montoVendido) }] : []),
+    ...(fuente === 'todos' ? [{ t: 'Déficit', num: true, v: (x) => (x.deficit > 0 ? h('span', { class: 'kpi-deficit' }, `−${RD(x.deficit)}`) : '') }] : []),
+    ...(['provincia', 'municipio'].includes(ver) && t.ventaVendedor != null ? [{ t: 'Vendido por el vendedor', num: true, v: (x) => [RD(x.ventaVendedor ?? 0), x.deficitVendedor > 0 ? h('small', { class: 'kpi-deficit', style: 'display:block' }, `Déficit −${RD(x.deficitVendedor)}`) : null] }] : []),
     { t: 'Total', num: true, v: (x) => h('span', { class: 'kpi-total' }, h('span', {}, RD(x.total)), h('span', { class: 'kpi-barra', 'aria-hidden': 'true' }, h('span', { style: `--w:${Math.max(2, Math.round((x.total / max) * 100))}%` }))) },
     ...(ver !== 'medicamento' ? [{ t: 'Más movido', v: (x) => x.masMovido ?? '' }] : []),
     { t: '', v: (x) => (q[filtroDe[ver]] === x.id ? h('small', { class: 'hint' }, 'Filtrado') : h('button', { type: 'button', class: 'btn-enlace', onclick: () => ir({ [filtroDe[ver]]: x.id, ver: SIG[ver] }) }, 'Ver detalle')) },
@@ -8174,9 +8179,9 @@ function medidor(valor, total, { etiqueta, fmt = fmtN.format, marca, marcaTexto 
     marcaTexto ? h('p', { class: 'medidor-nota' }, marcaTexto) : null);
 }
 
-const kpi = (dt, dd, nota, { destacada, enlace } = {}) => {
+const kpi = (dt, dd, nota, { destacada, enlace, alerta } = {}) => {
   const cont = [h('dt', {}, dt), h('dd', {}, dd), nota ? h('p', { class: 'kpi-nota' }, nota) : null];
-  return h('div', { class: `cifra kpi${destacada ? ' destacada' : ''}` }, enlace ? h('a', { href: enlace }, cont) : cont);
+  return h('div', { class: `cifra kpi${destacada ? ' destacada' : ''}${alerta ? ' kpi-alerta' : ''}` }, enlace ? h('a', { href: enlace }, cont) : cont);
 };
 const chipsZona = (z) => z.provincias.length ? h('ul', { class: 'chips-zona' }, z.provincias.map((p) => h('li', {}, h('strong', {}, p), z.municipios?.[p]?.length ? h('span', {}, z.municipios[p].join(', ')) : h('span', {}, 'toda la provincia')))) : h('p', { class: 'kpi-nota' }, 'Sin zona asignada todavía.');
 

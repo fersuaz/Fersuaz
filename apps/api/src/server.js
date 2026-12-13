@@ -203,7 +203,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const medicos = createMedicos({ data, audit: (e) => store.addAudit(e), lector: lectorIA, users: store });
   const medicosDup = createMedicosDup({ data, audit: (e) => store.addAudit(e) });
   const movimiento = createMovimiento({ data, users: store });
-  const kpis = createKpis({ data, users: store });
+  const kpis = createKpis({ data, users: store, ventaVendedor: (m) => desArt.montoPorLugar(m) });
   const aportes = createAportes({ data, usuarios: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m),
     correoMedico: async (medico, m) => { const email = await banco.correoMedico(medico.id); return email ? n.correoA(email, medico.nombre, m) : { enviado: false }; } });
   const metas = createMetas({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
