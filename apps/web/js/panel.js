@@ -1288,7 +1288,9 @@ function editorRevision({ tipo, x, meds, catMed }) {
       return out;
     } catch (e) { avisosEnPausa = false; err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); return null; }
   }
-  return { el, guardar, falta, cambiado: () => cambiado };
+  // Se puede guardar solo, sin mostrar errores: cada fila con su medicamento y el médico completo (si es nuevo).
+  const sePuedeGuardar = () => { const ls = ed.valores(); return ls.every((l) => l.medicamentoId) && !med.valido(); };
+  return { el, guardar, falta, cambiado: () => cambiado, sePuedeGuardar };
 }
 const textoFalta = (f) => (f.length > 1 ? `${f.slice(0, -1).join(', ')} y ${f.at(-1)}` : f[0]);
 /** Lo que le falta a un registro para poder aprobarse (medicamentos, médico, establecimiento). */
@@ -1316,23 +1318,57 @@ async function corregirRevision({ tipo, x, foto = null }) {
  * los cambios pendientes; si falta algo, se dice qué.
  */
 function panelRevision({ tipo, x, meds, catMed, alGuardar }) {
-  let ed = null; let caja = null;
+  // Cada cambio se guarda solo. "Deshacer el último cambio" vuelve a como estaba antes de ese guardado.
+  let ed = null; let caja = null; let timer = null; let guardando = null;
+  const pila = [];
   const estado = h('p', { class: 'hint rev-estado', 'aria-live': 'polite' });
+  const deshacer = h('button', { type: 'button', class: 'btn-sec btn-peq', disabled: true }, 'Deshacer el último cambio');
+  const cuerpo = h('div');
+  const foto = () => ({ items: (x.items ?? []).map((l) => ({ ...l })), medicoId: x.medicoId ?? null, medico: x.medico ?? null, establecimientoId: x.establecimientoId ?? null });
+  const montar = (datos) => {
+    ed = editorRevision({ tipo, x: datos, meds, catMed });
+    const programar = (ms) => { clearTimeout(timer); timer = setTimeout(autoGuardar, ms); };
+    ed.el.addEventListener('change', () => programar(500));
+    ed.el.addEventListener('input', (e) => { if (e.target.matches('input[type=number], input[inputmode]')) programar(900); });
+    cuerpo.replaceChildren(ed.el);
+  };
+  const aplicar = (out) => { Object.assign(x, out); alGuardar?.(x); };
+  async function autoGuardar() {
+    clearTimeout(timer); timer = null;
+    if (!ed?.cambiado() || !ed.sePuedeGuardar()) return;
+    const antes = foto();
+    estado.textContent = 'Guardando…';
+    guardando = ed.guardar();
+    const out = await guardando; guardando = null;
+    if (!out) { estado.textContent = 'No se pudo guardar este cambio. Revisa el aviso.'; return; }
+    pila.push(antes); aplicar(out);
+    deshacer.disabled = false;
+    estado.textContent = `Guardado (${new Date().toLocaleTimeString('es-DO', { hour: 'numeric', minute: '2-digit' })}).`;
+  }
+  deshacer.addEventListener('click', async () => {
+    const prev = pila.pop(); if (!prev) return;
+    clearTimeout(timer); timer = null;
+    deshacer.disabled = true; estado.textContent = 'Deshaciendo…';
+    montar({ ...x, ...prev });
+    const out = await ed.guardar();
+    if (out) { aplicar(out); estado.textContent = 'Listo: volvió a como estaba antes del último cambio.'; }
+    else { pila.push(prev); estado.textContent = 'No se pudo deshacer. Inténtalo otra vez.'; }
+    deshacer.disabled = !pila.length;
+  });
   const crear = () => {
-    ed = editorRevision({ tipo, x, meds, catMed });
-    const b = h('button', { type: 'button', class: 'btn btn-peq' }, 'Guardar cambios');
-    b.addEventListener('click', async () => { b.disabled = true; const out = await ed.guardar(); b.disabled = false; if (out) { Object.assign(x, out); estado.textContent = 'Cambios guardados. Ya puedes aprobar.'; alGuardar?.(x); } });
-    caja = h('div', { class: 'rev-panel' }, h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, 'Si cargó otro medicamento de FERSUAZ, cámbialo aquí en vez de rechazar.'), ed.el, h('div', { class: 'acciones' }, b), estado);
+    montar(x);
+    caja = h('div', { class: 'rev-panel' }, h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, 'Si cargó otro medicamento de FERSUAZ, cámbialo aquí en vez de rechazar. Cada cambio se guarda solo.'), cuerpo, h('div', { class: 'acciones' }, deshacer), estado);
     return caja;
   };
   return {
     panel: { nodo: () => caja ?? crear(), devolver: () => {} },
-    /** Antes de aprobar: guarda lo que cambió y verifica que no falte nada. */
+    /** Antes de aprobar: guarda lo pendiente y verifica que no falte nada. */
     async listo() {
       if (!ed) return faltaDe(x).length ? (alert(`Antes de aprobar, pon ${textoFalta(faltaDe(x).map((f) => ({ medicamentos: 'los medicamentos', médico: 'el médico', establecimiento: 'el establecimiento' }[f])))}.`), false) : true;
+      if (guardando) await guardando;
       const f = ed.falta();
       if (f.length) { estado.textContent = `Antes de aprobar, pon ${textoFalta(f)}.`; return false; }
-      if (ed.cambiado() || faltaDe(x).length) { const out = await ed.guardar(); if (!out) return false; Object.assign(x, out); alGuardar?.(x); }
+      if (ed.cambiado() || faltaDe(x).length) { clearTimeout(timer); timer = null; const antes = foto(); const out = await ed.guardar(); if (!out) return false; pila.push(antes); aplicar(out); deshacer.disabled = false; }
       return true;
     },
   };
