@@ -2847,3 +2847,6 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .ap-tramos small { font-size: .72rem; color: #52677A; }
 .ap-tramos strong { font-size: .85rem; color: #003463; overflow-wrap: anywhere; }
 .fr-pagar { display: inline-flex; margin-top: .35rem; }
+.perfil-sol { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1rem; margin: 0 0 1rem; }
+.perfil-sol dt { color: #52677A; font-size: .85rem; }
+.perfil-sol dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
