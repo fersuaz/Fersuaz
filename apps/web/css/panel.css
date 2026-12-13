@@ -2614,3 +2614,11 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
   .factura-hoja { border: 0; padding: 0; max-width: none; }
 }
 .inv-conteo td:first-child { min-width: 13rem; }
+/* Filtros: un nombre largo (San Francisco de Macorís) se corta con "…" y no empuja al campo de al lado; todos a la misma altura */
+.lf-barra > *, .lf-mas-campos > *, .lf-campo { min-width: 0; }
+.lf-campo .ms, .lf-campo .ms-boton { min-width: 0; max-width: 100%; }
+.ms-texto { flex: 1 1 auto; min-width: 0; text-align: left; }
+.lf-campo input, .lf-campo select, .lf-campo .ms-boton { min-height: 48px; border-radius: 12px; }
+.lf-campo select { text-overflow: ellipsis; }
+.lf-campo { align-content: start; }
+.lf-campo input, .lf-campo select, .lf-campo .ms-boton { box-sizing: border-box; height: 48px; }
