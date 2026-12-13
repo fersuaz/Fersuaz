@@ -4292,6 +4292,112 @@ V.revisar = async () => {
   return vista('Vouchers por revisar', 'Todos los pendientes, de cualquier dependiente, provincia o municipio. Solo los aprobados cuentan para la comisión. En la foto puedes comparar lo cargado, corregir el medicamento, el médico o el establecimiento, y aprobar o rechazar sin cerrarla.',
     listaFiltrada('revisar', filas, campos, (vs, activos) => { vistos = vs; for (const id of [...sel]) if (!vs.some((v) => v.id === id)) sel.delete(id); pintarLote(); return h('div', {}, loteCaja, tabla(cols, vs, activos ? ['Ningún voucher pendiente con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay vouchers pendientes', 'Cuando un dependiente cargue uno, aparecerá aquí.'], { porPagina: 25 })); }, (vs) => `Total ${RD(vs.reduce((n, v) => n + v.total, 0))}`));
 };
+/**
+ * Revisión global: recetas, vouchers y reportes de farmacia por revisar en un solo lugar.
+ * "Todo" muestra la lista unida; cada tipo abre su revisión completa (foto, corregir datos, aprobar en lote).
+ */
+const RG_TIPOS = [['todos', 'Todo'], ['recetas', 'Recetas'], ['vouchers', 'Vouchers'], ['reportes', 'Reportes de farmacia']];
+const RG_COLOR = { recetas: '#003463', vouchers: '#3085AC', reportes: '#246C8E' };
+const RG_NOMBRE = { recetas: 'Receta', vouchers: 'Voucher', reportes: 'Reporte de farmacia' };
+V.revisionGlobal = async () => {
+  const conRecetas = yo.role !== 'finanzas'; const conReportes = puedeRevisarReportes();
+  const tipos = RG_TIPOS.filter(([k]) => (k !== 'recetas' || conRecetas) && (k !== 'reportes' || conReportes));
+  const tipo = tipos.some(([k]) => k === param('tipo')) ? param('tipo') : 'todos';
+  const [rec, vou, rep] = await Promise.all([
+    conRecetas ? api('GET', '/api/recetas?estado=pendiente').then((x) => x.items) : [],
+    api('GET', '/api/vouchers?estado=pendiente').then((x) => x.items),
+    conReportes ? api('GET', '/api/reportes-farmacia').then((x) => x.items.filter((r) => r.estado === 'pendiente')) : [],
+  ]);
+  // Una fila común para los tres tipos.
+  const faltaRep = (r) => ((r.items ?? []).length ? [] : ['medicamentos']);
+  const todas = [
+    ...rec.map((r) => ({ tipo: 'recetas', id: r.id, x: r, quien: r.cargadoPorNombre, rol: r.cargadoPorRol, provincia: r.provincia, municipio: r.municipio, fecha: r.fecha, fechaTxt: fecha(r.fecha), detalle: r.items.length ? medsTexto(r.items) : 'Sin medicamentos', medico: r.medico, monto: null, falta: faltaDe(r) })),
+    ...vou.map((v) => ({ tipo: 'vouchers', id: v.id, x: v, quien: v.dependiente, rol: v.farmacia, provincia: v.provincia, municipio: v.municipio, fecha: v.fecha, fechaTxt: fecha(v.fecha), detalle: v.items.length ? medsTexto(v.items) : 'Sin medicamentos', medico: v.medico, monto: Number(v.total) || 0, falta: faltaDe(v) })),
+    ...rep.map((r) => ({ tipo: 'reportes', id: r.id, x: r, quien: r.farmacia, rol: `Cargó ${r.cargadoPorNombre}`, provincia: r.provincia, municipio: r.municipio, fecha: r.desde, fechaTxt: r.desde === r.hasta ? fecha(r.desde) : `${fecha(r.desde)} al ${fecha(r.hasta)}`, detalle: (r.items ?? []).length ? `${r.items.length} medicamento(s)` : 'Medicamentos por agregar', medico: null, monto: Number(r.montoDeclarado) || 0, falta: faltaRep(r) })),
+  ].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  const delTipo = tipo === 'todos' ? todas : todas.filter((f) => f.tipo === tipo);
+
+  // Tablero: tarjetas y gráficos del tipo elegido.
+  const listos = delTipo.filter((f) => !f.falta.length);
+  const montoRev = delTipo.reduce((n, f) => n + (f.monto ?? 0), 0);
+  const kpi2 = (t, v, n, cls = '') => h('div', { class: `mv-kpi ${cls}` }, h('span', {}, t), h('strong', {}, v), h('small', {}, n));
+  const kpis = h('div', { class: 'mv-kpis' },
+    kpi2('Por revisar', fmtN.format(delTipo.length), tipo === 'todos' ? 'Recetas, vouchers y reportes' : RG_TIPOS.find(([k]) => k === tipo)[1], 'principal'),
+    kpi2('Listos para aprobar', fmtN.format(listos.length), 'Con todo lo necesario'),
+    kpi2('Les falta algo', fmtN.format(delTipo.length - listos.length), 'Medicamentos o establecimiento', delTipo.length - listos.length ? 'alerta' : ''),
+    kpi2('Monto en revisión', tipo === 'recetas' ? '—' : RD(montoRev), tipo === 'recetas' ? 'Las recetas no llevan monto' : 'Vouchers y reportes'));
+  const cuenta = (xs, k) => { const m = new Map(); for (const f of xs) { const c = k(f); if (c) m.set(c, (m.get(c) ?? 0) + 1); } return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es')); };
+  const barras = (titulo, pares, color) => {
+    const max = Math.max(1, ...pares.map(([, n]) => n));
+    return h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, titulo), pares.length
+      ? h('ol', { class: 'inv-top' }, ...pares.slice(0, 6).map(([t, n]) => h('li', {}, h('div', { class: 'inv-top-fila' }, h('span', {}, t), h('strong', {}, fmtN.format(n))), h('div', { class: 'inv-barra' }, h('span', { style: `width:${Math.round((n / max) * 100)}%;background:${color}` })))))
+      : h('p', { class: 'hint' }, 'Nada pendiente.'));
+  };
+  const porTipo = tipos.filter(([k]) => k !== 'todos' && (tipo === 'todos' || k === tipo)).map(([k, t]) => [k, t, delTipo.filter((f) => f.tipo === k).length]);
+  let acc = 0; const seg = [];
+  for (const [k, , n] of porTipo) { if (!n) continue; const a0 = (acc / delTipo.length) * 360; acc += n; seg.push(`${RG_COLOR[k]} ${a0}deg ${(acc / delTipo.length) * 360}deg`); }
+  const dona = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Pendientes por tipo'),
+    h('div', { class: 'mv-dona-fila' },
+      h('div', { class: 'mv-dona', role: 'img', 'aria-label': porTipo.map(([, t, n]) => `${t}: ${n}`).join('; '), style: `background:${seg.length ? `conic-gradient(${seg.join(', ')})` : '#E9F0F6'}` }, h('div', {}, h('strong', {}, fmtN.format(delTipo.length)), h('small', {}, 'por revisar'))),
+      h('ul', { class: 'mv-ley' }, ...porTipo.map(([k, t, n]) => h('li', {}, h('span', { style: `background:${RG_COLOR[k]}` }), t, h('strong', {}, fmtN.format(n)))))));
+  const tablero = [kpis, h('div', { class: 'rg-graficos' }, dona, barras('Pendientes por municipio', cuenta(delTipo, (f) => f.municipio), '#3085AC'), barras('Pendientes por quien cargó', cuenta(delTipo, (f) => f.quien), '#003463'))];
+  const selTipo = segmentos('Tipo de revisión', tipos.map(([k, t]) => [k, k === 'todos' ? `${t} (${fmtN.format(todas.length)})` : `${t} (${fmtN.format(todas.filter((f) => f.tipo === k).length)})`]), tipo, (k) => irA('revisionGlobal', { tipo: k }));
+  const rgTitulo = 'Revisión global'; const rgSub = 'Recetas, vouchers y reportes de farmacia por revisar en un solo lugar. Solo lo aprobado cuenta en metas, comisiones y pagos.';
+
+  // Un tipo: su revisión completa debajo del tablero.
+  if (tipo !== 'todos') {
+    const propia = await ({ recetas: V.revisarRecetas, vouchers: V.revisar, reportes: V.reportesFarmacia })[tipo]();
+    return vista(rgTitulo, rgSub, selTipo, ...tablero, ...propia.slice(2));
+  }
+
+  // Todo: la lista unida con sus filtros.
+  const uni = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  let vistos = todas;
+  async function aprobar(fs) {
+    const rs = fs.filter((f) => f.tipo === 'recetas' && !f.falta.length); const vs = fs.filter((f) => f.tipo === 'vouchers' && !f.falta.length);
+    const n = rs.length + vs.length; if (!n) return;
+    if (fs.length > 1 && !(await confirmar(`Aprobar ${fmtN.format(n)}`, `¿Seguro que quieres aprobar ${[rs.length ? `${fmtN.format(rs.length)} receta(s)` : '', vs.length ? `${fmtN.format(vs.length)} voucher(s)` : ''].filter(Boolean).join(' y ')}? Son los listos que se ven con los filtros de ahora. Los reportes de farmacia se aprueban uno por uno, con su monto.`, { okTexto: `Sí, aprobar ${fmtN.format(n)}` }))) return;
+    try {
+      const outs = await Promise.all([
+        rs.length ? api('POST', '/api/recetas/decidir', { ids: rs.map((f) => f.id), aprobar: true, motivo: 'Prescripción aprobada por FERSUAZ' }) : { hechos: 0, errores: [] },
+        vs.length ? api('POST', '/api/vouchers/decidir', { ids: vs.map((f) => f.id), aprobar: true, motivo: 'Voucher aprobado por FERSUAZ' }) : { hechos: 0, errores: [] },
+      ]);
+      const hechos = outs.reduce((a, o) => a + o.hechos, 0); const errores = outs.flatMap((o) => o.errores);
+      aviso(errores.length ? `${fmtN.format(hechos)} aprobado(s); ${errores.length} no se pudieron: ${errores[0].error}` : `Listo: ${fmtN.format(hechos)} aprobado(s).`, errores.length ? 'error' : 'ok');
+    } catch (e) { alert(e.message); }
+    router();
+  }
+  const loteCaja = h('div', { class: 'lote-barra' });
+  const pintarLote = () => {
+    const n = vistos.filter((f) => f.tipo !== 'reportes' && !f.falta.length).length;
+    loteCaja.replaceChildren(...(vistos.length ? [h('span', { class: 'lote-estado' }, `${fmtN.format(vistos.length)} por revisar con estos filtros`),
+      h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn', type: 'button', disabled: !n, onclick: () => aprobar(vistos) }, `Aprobar los listos (${fmtN.format(n)})`))] : []));
+  };
+  const campos = [
+    { id: 'q', etiqueta: 'Buscar', tipo: 'buscar', placeholder: 'Medicamento, médico, farmacia, quien cargó…', valor: (f) => [f.detalle, f.medico, f.quien, f.rol].join(' ') },
+    { id: 'tipo', etiqueta: 'Tipo', tipo: 'opciones', opciones: uni(todas.map((f) => RG_NOMBRE[f.tipo])), valor: (f) => RG_NOMBRE[f.tipo] },
+    { id: 'prov', etiqueta: 'Provincia', tipo: 'opciones', plural: 'provincias', opciones: uni(todas.map((f) => f.provincia)), valor: (f) => f.provincia },
+    { id: 'mun', etiqueta: 'Municipio', tipo: 'opciones', plural: 'municipios', opciones: uni(todas.map((f) => f.municipio)), valor: (f) => f.municipio },
+    { id: 'por', etiqueta: 'Cargado por', tipo: 'opciones', opciones: uni(todas.map((f) => f.quien)), valor: (f) => f.quien },
+    { id: 'falta', etiqueta: 'Le falta', tipo: 'opciones', opciones: ['Medicamentos', 'Establecimiento', 'Nada: listo para aprobar'], valor: (f) => (f.falta.length ? f.falta.map((x) => x[0].toUpperCase() + x.slice(1)) : ['Nada: listo para aprobar']) },
+    { id: 'medico', etiqueta: 'Médico', tipo: 'opciones', plural: 'médicos', opciones: uni(todas.map((f) => f.medico)), valor: (f) => f.medico },
+    { id: 'desde', etiqueta: 'Desde', tipo: 'desde', valor: (f) => f.fecha }, { id: 'hasta', etiqueta: 'Hasta', tipo: 'hasta', valor: (f) => f.fecha },
+  ];
+  const sub2 = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  const cols = [
+    { t: 'Tipo', v: (f) => h('span', { class: 'rg-tipo', style: `background:${RG_COLOR[f.tipo]}` }, RG_NOMBRE[f.tipo]) },
+    { t: 'Quién · dónde', v: (f) => [h('strong', {}, f.quien), sub2([f.rol, [f.municipio, f.provincia].filter(Boolean).join(', ')].filter(Boolean).join(' · '))] },
+    { t: 'Fecha', v: (f) => f.fechaTxt },
+    { t: 'Detalle', v: (f) => [f.detalle, f.medico ? sub2(f.medico) : null] },
+    { t: 'Monto', num: true, v: (f) => (f.monto == null ? '—' : RD(f.monto)) },
+    { t: 'Estado', v: (f) => (f.falta.length ? h('span', { class: 'chip pendiente' }, `Falta: ${f.falta.join(', ')}`) : h('span', { class: 'chip ok' }, 'Listo para aprobar')) },
+    { t: '', clase: 'td-acciones', v: (f) => h('span', { class: 'rg-acciones' },
+      h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => irA('revisionGlobal', { tipo: f.tipo }) }, 'Revisar'),
+      f.tipo !== 'reportes' ? h('button', { class: 'btn btn-peq', type: 'button', disabled: f.falta.length > 0, title: f.falta.length ? `Antes de aprobar, pon: ${f.falta.join(', ')} (en Revisar)` : null, onclick: () => aprobar([f]) }, 'Aprobar') : null) },
+  ];
+  return vista(rgTitulo, rgSub, selTipo, ...tablero,
+    listaFiltrada('revisionGlobal', todas, campos, (vs, activos) => { vistos = vs; pintarLote(); return h('div', {}, loteCaja, h('div', { class: 'rg-tabla' }, tabla(cols, vs, activos ? ['Nada por revisar con estos filtros', 'Cambia o limpia los filtros.'] : ['Todo está al día', 'Cuando alguien cargue una receta, un voucher o un reporte, aparecerá aquí.'], { porPagina: 25 }))); }));
+};
 V.comisiones = async () => {
   const puedeConfig = ['administrador', 'gerencia', 'finanzas'].includes(yo.role);
   const [cfg, deps] = await Promise.all([api('GET', '/api/comisiones/config'), api('GET', '/api/dependientes')]);
@@ -8725,6 +8831,7 @@ const ICONOS = {
   miApoyo: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/><path d="m9.5 11.5 1.8 1.8 3.3-3.6"/>',
   planRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/><path d="M11.5 10.5h1M11.5 13.5h1"/>',
   miRuta: '<path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
+  revisionGlobal: '<path d="M4 5h16M4 12h10M4 19h7"/><circle cx="17" cy="17" r="3"/><path d="m19.2 19.2 1.8 1.8"/>',
   revisarRecetas: '<path d="M7 3.5h10a.5.5 0 0 1 .5.5v16a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M9.5 8h3a2 2 0 0 1 0 4h-3V8Zm0 4v4M12 12l3 4"/>',
   miPerfilMedico: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/><path d="M12 14.5v3M10.5 16h3"/>',
   inicio: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/>',
@@ -9585,7 +9692,7 @@ function menuPara(u) {
   }
   if (!G) return [[null, [['inicio', 'Inicio']]]];
   return [
-    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
+    [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
@@ -9702,6 +9809,12 @@ let rutaPintada = null; let turnoRouter = 0;
 async function router() {
   const ruta = location.hash.slice(1).split('?')[0];
   const permitidas = [...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta']; // Mi cuenta: para todos, desde el menú del perfil
+  // Las revisiones de antes (enlaces de avisos y tareas) ahora viven en Revisión global.
+  const ALIAS_RG = { revisar: 'vouchers', revisarRecetas: 'recetas', reportesFarmacia: 'reportes' };
+  if (ALIAS_RG[ruta] && permitidas.includes('revisionGlobal')) {
+    const q = new URLSearchParams(location.hash.split('?')[1]); q.set('tipo', ALIAS_RG[ruta]);
+    history.replaceState(null, '', `#revisionGlobal?${q}`); return router();
+  }
   const id = permitidas.includes(ruta) ? ruta : permitidas[0];
   if (id !== ruta) { history.replaceState(null, '', `#${id}`); }
   pintarMenu(secciones, id);

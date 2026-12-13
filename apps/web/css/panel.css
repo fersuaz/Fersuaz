@@ -2691,3 +2691,12 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .mm-cols { grid-auto-columns: minmax(0, 76px); justify-content: space-around; }
 .mv-graf .inv-top + .hint { margin-top: .75rem; }
 .rf-nav .btn-sec { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }
+
+/* Revisión global */
+.rg-graficos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr); gap: .9rem; margin-bottom: 1rem; }
+.rg-tipo { display: inline-block; padding: .2rem .65rem; border-radius: 999px; color: #fff; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+@media (max-width: 1100px) { .rg-graficos { grid-template-columns: 1fr; } }
+.rg-acciones { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
+.rg-tabla td:nth-child(3) { min-width: 7rem; }
+.rg-tabla .chip { white-space: normal; }
+.rg-tabla td:nth-child(2) { min-width: 12rem; }
