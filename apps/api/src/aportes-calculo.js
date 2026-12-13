@@ -23,16 +23,19 @@ export function pctDeActividad(cajas, requeridas) {
   return req > 0 ? Math.min(100, r2((c / req) * 100)) : 100;
 }
 
-/** Monto de una categoría según el porcentaje: fijo (todo si hay actividad) o por rangos (tramo alcanzado ÷ tramos). */
+/**
+ * Monto de un medicamento según su categoría y su % de prescripción, en rangos (4 por defecto):
+ * 1–25 % → 25 % del monto; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo % (80 % → 80 %; solo el 100 % da
+ * todo el monto). Debajo del % mínimo de la categoría no paga. Vale igual para el aporte anual, el mensual y las metas.
+ */
 export function montoCategoria(cat, pct) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0));
   const monto = Math.max(0, Number(cat?.monto) || 0);
   if (p <= 0 || p < (Number(cat?.pctMinimo) || 0)) return 0;
-  if (cat?.modo !== 'rangos') return r2(monto);
-  const n = Math.max(2, Math.min(7, Number(cat.rangos) || 4));
+  const n = cat?.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4;
   // Tolerancia: los porcentajes vienen redondeados a 2 decimales (20 de 30 = 66.67 %, que es el 2.º tramo de 3).
   const nivel = Math.max(1, Math.min(n, Math.ceil(p / (100 / n) - 1e-3)));
-  return r2((monto * nivel) / n);
+  return r2(nivel === n ? (monto * p) / 100 : (monto * nivel) / n);
 }
 
 const categoriaDe = (config, id) => (config?.categorias ?? []).find((c) => c.id === id) ?? null;
@@ -107,7 +110,10 @@ export function evaluarMesMensual({ config, montoMensual, medicamentos = [], act
     return { medicamentoId: m.medicamentoId, categoria: m.categoria, cajas, pct, elegible, mesesCalificados, mesesMinimos: Number(m.mesesMinimos ?? cat?.mesesMinimos) || 1 };
   });
   const activos = meds.filter((m) => m.elegible);
-  const generado = activos.length ? r2(Math.max(0, Number(montoMensual) || 0)) : 0;
+  // Con montos por categoría: cada medicamento elegible paga su monto según el rango de su %; sin montos: el monto fijo del médico.
+  const porCategoria = (config?.categorias ?? []).some((c) => Number(c.monto) > 0);
+  for (const m of meds) m.monto = porCategoria && m.elegible ? montoCategoria(categoriaDe(config, m.categoria), m.pct) : 0;
+  const generado = !activos.length ? 0 : porCategoria ? r2(meds.reduce((t, m) => t + m.monto, 0)) : r2(Math.max(0, Number(montoMensual) || 0));
   const cumple = activos.some((m) => m.mesesCalificados >= m.mesesMinimos);
   const pagable = generado > 0 && cumple ? r2(generado + (Number(diferidoPrevio) || 0)) : 0;
   const diferido = generado > 0 && !cumple ? generado : 0;
@@ -209,7 +215,7 @@ export function validarConfig(tipo, x = {}) {
       const modo = c.modo === 'rangos' ? 'rangos' : 'fijo';
       return {
         id, etiqueta: String(c.etiqueta ?? '').trim().slice(0, 60) || id, modo, elegible: c.elegible !== false,
-        monto: tipo === 'anual' ? num(c.monto, `categorias.${i}.monto`, { requerido: true }) ?? 0 : null,
+        monto: tipo === 'anual' ? num(c.monto, `categorias.${i}.monto`, { requerido: true }) ?? 0 : num(c.monto, `categorias.${i}.monto`),
         rangos: modo === 'rangos' ? num(c.rangos, `categorias.${i}.rangos`, { min: 2, max: 7, entero: true, requerido: true }) ?? 4 : null,
         unidadesRequeridas: num(c.unidadesRequeridas, `categorias.${i}.unidadesRequeridas`, { max: 100000 }),
         pctMinimo: num(c.pctMinimo, `categorias.${i}.pctMinimo`, { max: 100 }) ?? 0,

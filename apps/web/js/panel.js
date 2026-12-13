@@ -1850,18 +1850,19 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
   const cats = h('div', { class: 'ap-cats' });
   const filaCat = (x = {}) => {
     const i = cats.children.length; if (i >= 7) { aviso('Máximo 7 categorías (C1 a C7).', 'info'); return; }
-    const modo = h('select', { 'data-k': 'modo', 'aria-label': 'Modo' }, h('option', { value: 'fijo' }, 'Monto fijo'), h('option', { value: 'rangos' }, 'Por rangos'));
-    modo.value = x.modo ?? 'fijo';
     const inp = (k, ph, v, etq) => h('label', {}, h('span', {}, etq), h('input', { 'data-k': k, inputmode: 'decimal', placeholder: ph, value: v ?? '' }));
-    const rangos = inp('rangos', '2 a 7', x.rangos ?? '', 'Rangos');
+    const tramos = h('div', { class: 'ap-tramos', 'aria-label': 'Rangos de % de prescripción' });
     const el = h('div', { class: 'ap-cat' },
       h('strong', { class: 'ap-cat-id' }, `C${i + 1}`),
       h('label', {}, h('span', {}, 'Nombre'), h('input', { 'data-k': 'etiqueta', value: x.etiqueta && x.etiqueta !== x.id ? x.etiqueta : '', placeholder: `C${i + 1}` })),
-      tipo === 'anual' ? [h('label', {}, h('span', {}, 'Modo'), modo), inp('monto', 'RD$', x.monto, 'Monto RD$'), rangos] : h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-k': 'elegible', checked: x.elegible !== false }), h('span', {}, 'Elegible')),
+      inp('monto', 'RD$', x.monto, tipo === 'anual' ? 'Máximo por medicamento RD$' : 'Máximo por medicamento al mes RD$'), tramos,
+      tipo === 'anual' ? null : h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-k': 'elegible', checked: x.elegible !== false }), h('span', {}, 'Elegible')),
       inp('unidadesRequeridas', 'Opcional', x.unidadesRequeridas, 'Cajas requeridas al mes'), inp('pctMinimo', '0', x.pctMinimo || '', '% mínimo'), inp('mesesMinimos', '1', x.mesesMinimos, 'Meses mínimos'),
       h('button', { type: 'button', class: 'btn-enlace', onclick: () => { el.remove(); [...cats.children].forEach((n, j) => { n.querySelector('.ap-cat-id').textContent = `C${j + 1}`; }); } }, 'Quitar'));
-    const ver = () => { rangos.hidden = modo.value !== 'rangos'; };
-    modo.addEventListener('change', ver); ver();
+    // Los 4 rangos de % de prescripción con su monto, al momento.
+    function pintarTramos() { const m = Number(String(el.querySelector('[data-k=monto]').value).replace(/,/g, '')) || 0;
+      tramos.replaceChildren(...[['1–25 %', m * 0.25], ['26–50 %', m * 0.5], ['51–75 %', m * 0.75], ['76–100 %', null]].map(([t, v]) => h('span', {}, h('small', {}, t), h('strong', {}, v == null ? (m ? `su %: 80 % → ${RD(m * 0.8)}` : 'su %') : RD(v))))); }
+    el.querySelector('[data-k=monto]').addEventListener('input', pintarTramos); pintarTramos();
     cats.append(el);
   };
   (c.categorias?.length ? c.categorias : tipo === 'rango' ? [] : [{}, {}, {}, {}]).forEach(filaCat);
@@ -1884,8 +1885,8 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     ].filter(Boolean)),
     tipo !== 'anual' ? h('p', { class: 'hint' }, 'Día de pago: la 4.ª semana del mes siguiente (del 22 al 28), igual para todos. Solo se paga si el aporte está activo' + (tipo === 'rango' ? ' y cumplió la meta de recetas.' : '.')) : null,
     tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
-      ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Monto fijo: todo el monto. Por rangos: de 2 a 7 tramos según el % de prescripción (cajas recetadas entre las cajas requeridas al mes; sin cajas requeridas, cualquier receta cuenta 100 %). Una categoría con monto 0 cuenta como apoyo, no como logro.'
-      : 'El médico recibe su monto mensual si al menos un medicamento de una categoría elegible tuvo actividad y ya cumple sus meses mínimos; si no, se difiere hasta cumplirlos.'), cats,
+      ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Cada categoría va en 4 rangos de % de prescripción (Close Up): 1–25 % paga el 25 % del máximo, 26–50 % el 50 %, 51–75 % el 75 % y 76–100 % su mismo % (solo el 100 % paga el máximo). Las mismas categorías alimentan Close Up y las metas.'
+      : 'Con máximo por categoría: cada mes, cada medicamento elegible paga según el rango de su % de prescripción (1–25 % → 25 %; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo %). Sin máximos: el médico recibe su monto mensual fijo. Si ningún medicamento cumple aún sus meses mínimos, se difiere hasta cumplirlos.'), cats,
     h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')]
       : [h('h3', { class: 'rev-sub' }, 'Tabla de rangos de recetas'), h('p', { class: 'hint' }, 'Se cuentan las recetas aprobadas del médico en el mes que tengan algún medicamento elegible. Según cuántas sean, cae en un rango y cobra su monto fijo. Ejemplo: de 100 a 200 recetas = RD$ 5,000. Menos del primer rango: no cobra. El último rango puede quedar sin tope ("o más").'),
         tablaEl, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaRango() }, 'Agregar rango'), ms],
@@ -1900,7 +1901,7 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     const val = (n) => form.querySelector(`[name="${n}"]`)?.value?.replace(/,/g, '') ?? '';
     const categorias = [...cats.querySelectorAll('.ap-cat')].map((el) => {
       const g = (k) => el.querySelector(`[data-k="${k}"]`);
-      return { etiqueta: g('etiqueta').value, modo: g('modo')?.value, monto: g('monto')?.value.replace(/,/g, ''), rangos: g('modo')?.value === 'rangos' ? g('rangos').value : null,
+      return { etiqueta: g('etiqueta').value, modo: 'rangos', monto: g('monto')?.value.replace(/,/g, ''), rangos: 4,
         elegible: g('elegible') ? g('elegible').checked : true, unidadesRequeridas: g('unidadesRequeridas').value, pctMinimo: g('pctMinimo').value, mesesMinimos: g('mesesMinimos').value };
     });
     enviar(form, form.querySelector('button[type=submit]'), async () => {

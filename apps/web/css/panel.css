@@ -2842,3 +2842,7 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .me-rangos strong { color: #003463; font-size: .92rem; white-space: nowrap; }
 .me-rangos li:last-child { background: #E9F0F6; }
 
+.ap-tramos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; flex: 1 1 100%; order: 10; }
+.ap-tramos span { background: #fff; border-radius: 8px; padding: .3rem .5rem; display: grid; min-width: 0; }
+.ap-tramos small { font-size: .72rem; color: #52677A; }
+.ap-tramos strong { font-size: .85rem; color: #003463; overflow-wrap: anywhere; }

@@ -14,8 +14,11 @@ const CAT_ANUAL = { categorias: [
   { id: 'C3', modo: 'fijo', monto: 0, mesesMinimos: 1 },
 ], metaMeses: 4 };
 
-test('categorías: monto fijo, rangos de 2 a 7 tramos y porcentaje por cajas', () => {
-  assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 10), 40000);
+test('categorías: 4 rangos (el último según su %), rangos de 2 a 7 tramos y porcentaje por cajas', () => {
+  // 1–25 % → 25 %; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo %. Solo el 100 % paga todo.
+  assert.deepEqual([10, 25, 26, 50, 51, 75, 76, 80, 100].map((p) => montoCategoria({ monto: 40000 }, p)), [10000, 10000, 20000, 20000, 30000, 30000, 30400, 32000, 40000]);
+  assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 10), 10000, 'el modo fijo también va por rangos');
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 90), 27000, 'último tramo: su mismo %');
   assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 0), 0);
   assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 20), 10000, 'primer tramo');
   assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 66.67), 20000);
@@ -180,4 +183,13 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
     assert.equal(pg.tipo, 'medico'); assert.equal(pg.meses.length, 12);
     assert.doesNotMatch(JSON.stringify(pg), /monto|generado|pagable|pagado/i, 'mi-progreso no lleva dinero');
   } finally { server.close(); }
+});
+
+test('mensual con montos por categoría: cada medicamento elegible paga según el rango de su %', () => {
+  const config = { categorias: [{ id: 'C1', monto: 20000 }, { id: 'C2', monto: 10000 }, { id: 'C3', monto: 0, elegible: false }] };
+  const meds = [{ medicamentoId: 'a', categoria: 'C1' }, { medicamentoId: 'b', categoria: 'C2' }, { medicamentoId: 'c', categoria: 'C3' }];
+  const r = evaluarMesMensual({ config, montoMensual: 99999, medicamentos: meds, ajustes: { a: 80, b: 40, c: 90 } });
+  assert.deepEqual([r.generado, r.pagable], [21000, 21000], 'C1 al 80 % = 16,000 + C2 al 40 % = 5,000; C3 no elegible; el monto fijo no se usa');
+  const sinMontos = evaluarMesMensual({ config: { categorias: [{ id: 'C1' }] }, montoMensual: 7000, medicamentos: [{ medicamentoId: 'a', categoria: 'C1' }], ajustes: { a: 30 } });
+  assert.equal(sinMontos.generado, 7000, 'sin montos por categoría: el monto mensual del médico, como antes');
 });
