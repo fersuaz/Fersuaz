@@ -6,7 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
-import { calcularMeta, unidadesPorMedicamento, ritmo, diasLaborablesQuedan, validarConfig, CONFIG_INICIAL } from '../src/metas-etapas.js';
+import { calcularMeta, unidadesPorMedicamento, ritmo, diasLaborablesQuedan, validarConfig, CONFIG_INICIAL, metaZona, aporteMedico } from '../src/metas-etapas.js';
 
 test('meta por etapas: mismas cifras que el Excel "Metas FZ MA 2.0"', () => {
   // PVC con 36 médicos de aporte y paquete de RD$80,000.
@@ -51,6 +51,32 @@ test('reglas: los porcentajes suman 100, medicamentos del catálogo, etapas en o
   assert.ok(mal({ ...base, nomina: 0, medicamentos: [{ medicamentoId: 'a', pct: 100 }] }).nomina);
 });
 
+test('meta por zona: base por provincia, médicos activos por categoría × % y reparto por lugar', () => {
+  const cfg = { ...CONFIG_INICIAL, porCategoria: { C1: [40000, 80000, 120000], C2: [20000, 40000, 60000], C3: [10000, 20000, 30000] } };
+  // Ciprosay (C1) al 50 % y Zitrosay (C2) al 20 %: 20,000 + 4,000 en la 1ra etapa.
+  assert.deepEqual(aporteMedico([{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }, { categoria: 'C5', pct: 90 }], cfg.porCategoria), [24000, 48000, 72000]);
+  const z = metaZona({ paquete: 80000, cfg, provincias: ['Azua', 'Peravia'],
+    tandas: [{ provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Padre Las Casas' }, { provincia: 'Peravia', municipio: 'Baní' }, { provincia: 'Santiago', municipio: 'Santiago de los Caballeros' }],
+    medicos: [{ provincia: 'Azua', municipio: 'Azua de Compostela', items: [{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }] }, { provincia: 'Azua', municipio: 'Padre Las Casas', items: [{ categoria: 'C3', pct: 30 }] }],
+    venta: 100000, estimado: new Map([['Azua|Azua de Compostela', 6000], ['Azua|Padre Las Casas', 1000], ['Peravia|Baní', 3000]]) });
+  assert.equal(z.equilibrio, 222222.22); assert.equal(z.minimo, 800000);
+  assert.deepEqual(z.etapas, [107000, 134000, 161000], 'paquete + médicos activos');
+  assert.equal(z.basePorProvincia, 40000, '80,000 ÷ 2 provincias');
+  const [azua, peravia] = z.provincias;
+  const adc = azua.lugares.find((l) => l.municipio === 'Azua de Compostela'); const plc = azua.lugares.find((l) => l.municipio === 'Padre Las Casas');
+  assert.deepEqual([adc.base, plc.base], [30000, 10000], 'la base de la provincia por tandas (3 y 1)');
+  assert.deepEqual(adc.etapas, [54000, 78000, 102000]); assert.deepEqual(plc.etapas, [13000, 16000, 19000]);
+  assert.deepEqual(peravia.etapas, [40000, 40000, 40000], 'sin médicos: solo la base');
+  // El mínimo se reparte como la 1ra etapa: un lugar sin médicos lleva poco.
+  assert.equal(adc.minimo, Math.round(800000 * 54000 / 107000 * 100) / 100);
+  assert.equal(Math.round(z.provincias.reduce((a, p) => a + p.minimo, 0)), 800000);
+  // La venta oficial se reparte según el reporte por pueblo.
+  assert.deepEqual([adc.venta, plc.venta, peravia.venta], [60000, 10000, 30000]);
+  assert.deepEqual(adc.siguiente.marca, 'minimo'); assert.equal(adc.logroMinimo, false);
+  // Sin reporte por pueblo no se inventa la venta de cada lugar.
+  assert.equal(metaZona({ paquete: 80000, cfg, provincias: ['Azua'], venta: 1 }).provincias[0].venta, null);
+});
+
 test('API: la gestión configura; el visitador ve su meta; promotora y vendedor suman las de su zona; nadie más ve el salario', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
   const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-10T15:00:00Z') })).listen(0);
@@ -68,6 +94,19 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     const t2 = await data.insert('territorios', { codigo: 'T2', nombre: 'Zona dos (Ejemplo)', lugares: [], estado: 'activo' });
     const eq = (t, u) => data.insert('territorioEquipo', { territorioId: t.id, representanteId: u.id, activo: true, desde: '2026-01-01' });
     await eq(t1, vis.u); await eq(t1, pro.u); await eq(t1, ven.u); await eq(t2, pvc.u); await eq(t2, ven.u);
+    // Zonas, plan de ruta aprobado, médicos de aporte y Close Up (Ejemplo).
+    await data.insert('zonas', { representanteId: vis.u.id, provincias: ['Azua'], municipios: {} });
+    await data.insert('zonas', { representanteId: pvc.u.id, provincias: ['Peravia'], municipios: {} });
+    const tanda = (m) => ({ provincia: 'Azua', municipio: m });
+    await data.insert('planesRuta', { representanteId: vis.u.id, mes: '2026-12', estado: 'aprobado', dias: [{ fecha: '2026-12-01', semana: 1, am: tanda('Azua de Compostela'), pm: tanda('Azua de Compostela') }, { fecha: '2026-12-02', semana: 1, am: tanda('Azua de Compostela'), pm: tanda('Padre Las Casas') }] });
+    const med = async (nombre, municipio, items, part = {}) => { const m = await data.insert('medicos', { nombre, provincia: 'Azua', municipio, estado: 'activo' });
+      await data.insert('aporteParticipaciones', { medicoId: m.id, tipo: 'anual', fechaAceptacion: '2026-01-01', fechaInicio: '2026-02-01', ...part });
+      if (items) await data.insert('closeupReportes', { medicoId: m.id, mes: '2026-11', items }); return m; };
+    await med('Dr. Uno Ejemplo', 'Azua de Compostela', [{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }]);
+    await med('Dr. Dos Ejemplo', 'Padre Las Casas', [{ categoria: 'C3', pct: 30 }]);
+    await med('Dr. Tres Ejemplo', 'Azua de Compostela', [{ categoria: 'C1', pct: 0 }]);
+    await med('Dr. Cuatro Ejemplo', 'Azua de Compostela', [{ categoria: 'C1', pct: 80 }], { estadoManual: 'suspendido' });
+    await med('Dr. Cerrado Ejemplo', 'Azua de Compostela', [{ categoria: 'C1', pct: 80 }], { estadoManual: 'cerrado' });
     const rep = await data.insert('reportesVentas', { periodo: '2026-12', version: 1, estado: 'publicado', resumen: {} });
     await data.insert('reportesVentasLineas', { reporteId: rep.id, territorioId: t1.id, codigo: 'T1', netaEtica: 50000, netaVendedor: 60000 });
     await data.insert('reportesVentasLineas', { reporteId: rep.id, territorioId: t2.id, codigo: 'T2', netaEtica: 30000, netaVendedor: 35000 });
@@ -82,28 +121,42 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     assert.equal((await call('POST', `/api/metas-etapas/representante/${pro.u.id}`, { medicosAporte: 2, paqueteSalarial: 40000, etapa: 1 }, ger.t)).status, 404, 'la promotora no tiene meta propia');
     await call('POST', `/api/metas-etapas/representante/${vis.u.id}`, { medicosAporte: 2, paqueteSalarial: '40,000', etapa: 1 }, ger.t);
     const g = await call('POST', `/api/metas-etapas/representante/${pvc.u.id}`, { medicosAporte: 13, paqueteSalarial: 65000, etapa: 1 }, ger.t);
-    assert.deepEqual(g.body.totales.etapas, [705000, 1305000, 1905000]);
+    // Sin montos por categoría: cada categoría vale el RD$ por médico de la etapa. Dr. Uno: 40,000 × 70 %; Dr. Dos: 40,000 × 30 %.
+    assert.deepEqual(g.body.totales.etapas, [145000, 185000, 225000]);
+    const iv = g.body.items.find((x) => x.representanteId === vis.u.id);
+    assert.deepEqual([iv.medicos.total, iv.medicos.activos, iv.medicos.inactivos, iv.medicos.porCategoria], [4, 2, 2, { C1: 1, C2: 1, C3: 1 }], 'el cerrado no cuenta; suspendido y 0 % son inactivos');
+    assert.deepEqual(iv.marcas.map((m) => [m.id, m.logrado]), [['equilibrio', false], ['minimo', false], ['etapa1', false], ['etapa2', false], ['etapa3', false]]);
+    assert.equal(iv.venta, 50000);
     assert.equal((await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 90 }] }, ger.t)).status, 422);
     assert.equal((await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 100 }] }, vis.t)).status, 403);
-    assert.equal((await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 100 }] }, ger.t)).status, 200);
+    assert.equal((await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], porCategoria: { C1: [40000, 80000, 120000], C2: [20000, 40000, 60000], C3: [10000, 30000, 20000] }, factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 100 }] }, ger.t)).status, 422, 'C3 fuera de orden');
+    assert.equal((await call('POST', '/api/metas-etapas/reglas', { porMedico: [40000, 80000, 120000], porCategoria: { C1: [40000, 80000, 120000], C2: [20000, 40000, 60000], C3: [10000, 20000, 30000] }, factorEquilibrio: 36, nomina: 10, medicamentos: [{ medicamentoId: cipro.id, pct: 100 }] }, ger.t)).status, 200);
 
     // El visitador: su meta, sus marcas y su venta (neta ética de su territorio); sin el paquete salarial.
     const v = (await call('GET', '/api/metas-etapas/vista', null, vis.t)).body;
-    assert.deepEqual([v.tipo, v.meta, v.etapas, v.venta, v.equilibrio, v.minimo], ['propia', 120000, [120000, 200000, 280000], 50000, 111111.11, 400000]);
-    assert.equal(v.ritmo.porDiaQueda, 4375, '70,000 ÷ 16 días');
-    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades]), [['Ciprosay', 51]]);
+    // Etapas = 40,000 + Dr. Uno (40,000 × 50 % + 20,000 × 20 %) + Dr. Dos (10,000 × 30 %).
+    assert.deepEqual([v.tipo, v.meta, v.etapas, v.venta, v.equilibrio, v.minimo], ['propia', 67000, [67000, 94000, 121000], 50000, 111111.11, 400000]);
+    assert.equal(v.ritmo.porDiaQueda, 1062.5, '17,000 ÷ 16 días');
+    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades]), [['Ciprosay', 29]]);
+    const azua = v.zona.provincias[0];
+    assert.deepEqual(azua.lugares.map((l) => [l.municipio, l.tandas, l.medicos, l.etapas[0]]), [['Azua de Compostela', 3, 1, 54000], ['Padre Las Casas', 1, 1, 13000]]);
+    assert.equal(azua.base, null, 'la base (parte del salario) solo la ve la gestión');
     assert.doesNotMatch(JSON.stringify(v), /paqueteSalarial|40000(?!\d)/);
+    const vg = (await call('GET', `/api/metas-etapas/vista?representante=${vis.u.id}`, null, ger.t)).body;
+    assert.equal(vg.zona.provincias[0].base, 40000);
     // Un visitador no ve la meta de otro.
     assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${pvc.u.id}`, null, vis.t)).status, 403);
     // La promotora tiene la meta del visitador de su zona; el vendedor suma las dos zonas.
     const p = (await call('GET', '/api/metas-etapas/vista', null, pro.t)).body;
-    assert.deepEqual([p.tipo, p.meta, p.venta], ['suma', 120000, 50000]);
+    assert.deepEqual([p.tipo, p.meta, p.venta], ['suma', 67000, 50000]);
+    assert.deepEqual(p.zonas[0].marcas.map((m) => [m.id, m.meta]), [['equilibrio', null], ['minimo', null], ['etapa1', 67000], ['etapa2', 94000], ['etapa3', 121000]], 'mismas marcas, sin los montos del salario');
+    assert.equal(p.zonas[0].zona.provincias[0].lugares[0].minimo, null);
     assert.equal(p.equilibrio, undefined); assert.equal(p.minimo, undefined);
     const s = (await call('GET', '/api/metas-etapas/vista', null, ven.t)).body;
-    assert.deepEqual([s.meta, s.etapas, s.venta], [705000, [705000, 1305000, 1905000], 95000]);
-    assert.deepEqual(s.zonas.map((z) => z.nombre), ['pvc Ejemplo', 'vis Ejemplo']);
-    assert.doesNotMatch(JSON.stringify(s), /paquete|equilibrio|minimo|medicosAporte/);
+    assert.deepEqual([s.meta, s.etapas, s.venta], [132000, [132000, 159000, 186000], 95000]);
+    assert.deepEqual(s.zonas.map((z) => z.nombre), ['vis Ejemplo', 'pvc Ejemplo']);
+    assert.doesNotMatch(JSON.stringify(s), /paquete|medicosAporte|"base":\d|111111|400000|180555|650000/);
     // La gestión ve "como lo ve" cada uno.
-    assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 705000);
+    assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 132000);
   } finally { server.close(); }
 });

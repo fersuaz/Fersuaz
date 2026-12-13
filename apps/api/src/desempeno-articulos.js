@@ -286,5 +286,33 @@ export function createDesempenoArticulos({ data, files, audit, hoy = () => new D
     return { publicado: true, alDia: r.resumen?.rango?.hasta ?? null, porMedicamento: out };
   }
 
-  return { cargar, ver, listar, publicar, descartar, original, asignarPueblo, asignarArticulo, unidadesEn };
+  /**
+   * Venta estimada en RD$ por lugar del reporte publicado del mes: unidades de cada artículo × precio del catálogo,
+   * agrupada por "provincia|municipio" (municipio vacío si el pueblo es una provincia entera). Sirve para repartir la
+   * venta neta oficial entre los lugares; no reemplaza la cifra oficial.
+   */
+  async function montoPorLugar(periodo) {
+    const [r] = await data.list('reportesArticulos', { periodo, estado: 'publicado' });
+    if (!r) return { publicado: false, porLugar: new Map() };
+    const [lineas, meds, asg] = await Promise.all([data.list('reportesArticulosLineas', { reporteId: r.id }), data.list('medicamentos'), asignaciones()]);
+    const cat = meds.map((m) => ({ id: m.id, nombre: m.nombre, presentacion: m.presentacion ?? null, activo: m.activo !== false }));
+    const precio = new Map(meds.map((m) => [m.id, Number(m.precio) > 0 ? Number(m.precio) : 0]));
+    const lCache = new Map(); const mCache = new Map(); const out = new Map();
+    for (const l of lineas) {
+      if (!lCache.has(l.pueblo)) {
+        const k = norm(l.pueblo); const a = asg.pueblos.get(k);
+        const al = ALIAS_PUEBLO[k];
+        lCache.set(l.pueblo, a?.provincia ? { provincia: a.provincia, municipio: a.municipio ?? null } : al ? { provincia: al[0], municipio: al[1] } : lugarOficial(l.pueblo));
+      }
+      const lug = lCache.get(l.pueblo); if (!lug?.provincia) continue;
+      if (!mCache.has(l.articulo)) mCache.set(l.articulo, medicamentoDeArticulo(l.articulo, cat, asg.articulos));
+      const monto = (Number(l.unidades) || 0) * (precio.get(mCache.get(l.articulo)) ?? 0);
+      if (!monto) continue;
+      const clave = `${lug.provincia}|${lug.municipio ?? ''}`;
+      out.set(clave, (out.get(clave) ?? 0) + monto);
+    }
+    return { publicado: true, porLugar: out };
+  }
+
+  return { cargar, ver, listar, publicar, descartar, original, asignarPueblo, asignarArticulo, unidadesEn, montoPorLugar };
 }
