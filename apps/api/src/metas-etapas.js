@@ -29,19 +29,17 @@ export const ETAPAS = Object.freeze([
 export const MEDICAMENTOS_EXCEL = Object.freeze(['Ciprosay', 'Zitrosay', 'Lisin Prenatal', 'Ketoflax Clin', 'Acetafer 750']);
 export const CONFIG_INICIAL = Object.freeze({ porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [] });
 /**
- * Lo que vale un medicamento de un médico activo en la meta, según su categoría (las de Close Up y Aportes, con su
- * monto máximo) y su % de prescripción, en 4 rangos: 1–25 % → 25 % del máximo; 26–50 % → 50 %; 51–75 % → 75 %;
- * 76–100 % → su mismo % (80 % → 80 % del máximo; solo el 100 % da el máximo). Una categoría con otro número de
- * rangos en Aportes se parte igual (el último, proporcional). Por debajo del % mínimo de la categoría no suma.
+ * Lo que vale un medicamento de un médico activo en la meta: su % de prescripción (último Close Up) del monto máximo de
+ * su categoría (las de Close Up y Aportes). Debajo del % mínimo o en una categoría no elegible, no suma.
  */
 export function valorMedicamento(cat, pct) {
   if (!cat || cat.elegible === false) return 0;
   return montoCategoria(cat, pct);
 }
-/** Rangos de una categoría para mostrarlos: [{ desde, hasta, pct (null = su mismo %), monto }]. */
+/** Ejemplos de lo que vale una categoría según el % (para mostrarlos): 25, 50, 75 y 100 %. */
 export function rangosDe(cat) {
-  const n = cat?.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4; const max = Number(cat?.monto) || 0; const t = 100 / n;
-  return Array.from({ length: n }, (_, i) => ({ desde: i ? Math.floor(t * i) + 1 : 1, hasta: Math.round(t * (i + 1)), pct: i === n - 1 ? null : r2((100 * (i + 1)) / n), monto: i === n - 1 ? null : r2((max * (i + 1)) / n) }));
+  const max = Number(cat?.monto) || 0;
+  return [25, 50, 75, 100].map((p) => ({ pct: p, monto: r2((max * p) / 100) }));
 }
 /** Multiplicadores de la 2da y 3ra etapa sobre la 1ra (RD$ por médico de cada etapa ÷ el de la 1ra: 1, 2 y 3). */
 const multiplicadores = (cfg) => { const pm = (cfg?.porMedico ?? CONFIG_INICIAL.porMedico).map(Number); return pm.map((x) => (pm[0] ? x / pm[0] : 1)); };

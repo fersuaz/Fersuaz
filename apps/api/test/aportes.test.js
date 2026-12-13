@@ -14,17 +14,12 @@ const CAT_ANUAL = { categorias: [
   { id: 'C3', modo: 'fijo', monto: 0, mesesMinimos: 1 },
 ], metaMeses: 4 };
 
-test('categorías: 4 rangos (el último según su %), rangos de 2 a 7 tramos y porcentaje por cajas', () => {
-  // 1–25 % → 25 %; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo %. Solo el 100 % paga todo.
-  assert.deepEqual([10, 25, 26, 50, 51, 75, 76, 80, 100].map((p) => montoCategoria({ monto: 40000 }, p)), [10000, 10000, 20000, 20000, 30000, 30000, 30400, 32000, 40000]);
-  assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 10), 10000, 'el modo fijo también va por rangos');
-  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 90), 27000, 'último tramo: su mismo %');
+test('categorías: el monto es el mismo % del máximo que el % de prescripción; % mínimo y porcentaje por cajas', () => {
+  // 1 % → 1 % del máximo … 80 % → 80 % … solo el 100 % paga todo.
+  assert.deepEqual([1, 10, 25, 26, 50, 80, 100].map((p) => montoCategoria({ monto: 40000 }, p)), [400, 4000, 10000, 10400, 20000, 32000, 40000]);
   assert.equal(montoCategoria({ modo: 'fijo', monto: 40000 }, 0), 0);
-  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 20), 10000, 'primer tramo');
-  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 66.67), 20000);
-  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 100), 30000);
-  assert.equal(montoCategoria({ modo: 'rangos', monto: 70000, rangos: 7 }, 50), 40000);
-  assert.equal(montoCategoria({ modo: 'fijo', monto: 5000, pctMinimo: 50 }, 40), 0, 'bajo el mínimo de participación');
+  assert.equal(montoCategoria({ modo: 'rangos', monto: 30000, rangos: 3 }, 66.67), 20001, 'el modo ya no cambia nada');
+  assert.equal(montoCategoria({ monto: 5000, pctMinimo: 50 }, 40), 0, 'bajo el mínimo de participación');
   assert.equal(pctDeActividad(15, 30), 50);
   assert.equal(pctDeActividad(45, 30), 100);
   assert.equal(pctDeActividad(2, null), 100, 'sin requisito: cualquier actividad cuenta completa');
@@ -34,15 +29,15 @@ test('categorías: 4 rangos (el último según su %), rangos de 2 a 7 tramos y p
 test('anual: lo diferido se paga al cerrar el ciclo si el medicamento llegó a sus meses mínimos; si no, pasa al siguiente', () => {
   const meds = [{ medicamentoId: 'a', categoria: 'C1' }, { medicamentoId: 'b', categoria: 'C2' }, { medicamentoId: 'c', categoria: 'C3' }];
   const mes1 = evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a: 1, b: 15, c: 2 } });
-  assert.deepEqual([mes1.generado, mes1.logrado, mes1.pagable, mes1.diferido], [60000, true, 0, 60000], 'C1 40,000 + C2 al 50% (2.º tramo de 3 = 20,000) + C3 0');
+  assert.deepEqual([mes1.generado, mes1.logrado, mes1.pagable, mes1.diferido], [55000, true, 0, 55000], 'C1 al 100 % = 40,000 + C2 al 50 % del máximo = 15,000 + C3 0');
   const soloApoyo = evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { c: 5 } });
   assert.deepEqual([soloApoyo.generado, soloApoyo.logrado], [0, false], 'categoría sin monto: apoyo, no logro');
   // Ciclo de 4 meses: "a" solo tuvo actividad 2 meses (mínimo 3) → pasa al siguiente ciclo; "b" sí cumple
   const p = (a, b) => evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a, b } });
   const ciclo = liquidarCicloAnual({ periodos: [p(1, 30), p(1, 0), p(0, 10), p(0, 0)], meta: 4 });
-  // Una vez por medicamento en el ciclo: a = 40,000 (C1 fijo); b = promedio de sus meses con actividad (30,000 y 10,000) = 20,000
-  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 60000]);
-  assert.equal(ciclo.pagable, 20000, 'b cumplió sus meses mínimos');
+  // Una vez por medicamento en el ciclo: a = 40,000 (C1 al 100 %); b = promedio de sus meses con actividad (30,000 al 100 % y 9,999 al 33.33 %) = 19,999.50
+  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 59999.5]);
+  assert.equal(ciclo.pagable, 19999.5, 'b cumplió sus meses mínimos');
   assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 40000, meses: 2, minimos: 3 } });
   assert.deepEqual(ciclo.detalle.find((d) => d.medicamentoId === 'b').pctPromedio, 33.33, '(100 + 0 + 33.33 + 0) / 4');
   // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga lo de este ciclo más lo arrastrado
@@ -185,11 +180,11 @@ test('API: configuración con versiones, participaciones, cierre congelado y pag
   } finally { server.close(); }
 });
 
-test('mensual con montos por categoría: cada medicamento elegible paga según el rango de su %', () => {
+test('mensual con montos por categoría: cada medicamento elegible paga su % del máximo', () => {
   const config = { categorias: [{ id: 'C1', monto: 20000 }, { id: 'C2', monto: 10000 }, { id: 'C3', monto: 0, elegible: false }] };
   const meds = [{ medicamentoId: 'a', categoria: 'C1' }, { medicamentoId: 'b', categoria: 'C2' }, { medicamentoId: 'c', categoria: 'C3' }];
   const r = evaluarMesMensual({ config, montoMensual: 99999, medicamentos: meds, ajustes: { a: 80, b: 40, c: 90 } });
-  assert.deepEqual([r.generado, r.pagable], [21000, 21000], 'C1 al 80 % = 16,000 + C2 al 40 % = 5,000; C3 no elegible; el monto fijo no se usa');
+  assert.deepEqual([r.generado, r.pagable], [20000, 20000], 'C1 al 80 % = 16,000 + C2 al 40 % = 4,000; C3 no elegible; el monto fijo no se usa');
   const sinMontos = evaluarMesMensual({ config: { categorias: [{ id: 'C1' }] }, montoMensual: 7000, medicamentos: [{ medicamentoId: 'a', categoria: 'C1' }], ajustes: { a: 30 } });
   assert.equal(sinMontos.generado, 7000, 'sin montos por categoría: el monto mensual del médico, como antes');
 });

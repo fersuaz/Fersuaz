@@ -51,28 +51,28 @@ test('reglas: los porcentajes suman 100, medicamentos del catálogo, etapas en o
   assert.ok(mal({ ...base, nomina: 0, medicamentos: [{ medicamentoId: 'a', pct: 100 }] }).nomina);
 });
 
-test('meta por zona: categorías de Close Up en 4 rangos de %, base por provincia y reparto por lugar', () => {
+test('meta por zona: categorías de Close Up (% del máximo), base por provincia y reparto por lugar', () => {
   const C1 = { id: 'C1', monto: 40000 };
-  // 1–25 % → 25 %; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo %.
-  assert.deepEqual([0, 1, 25, 26, 50, 51, 75, 76, 80, 100].map((p) => valorMedicamento(C1, p)), [0, 10000, 10000, 20000, 20000, 30000, 30000, 30400, 32000, 40000]);
+  // El mismo % del máximo que el % de prescripción.
+  assert.deepEqual([0, 1, 25, 50, 80, 100].map((p) => valorMedicamento(C1, p)), [0, 400, 10000, 20000, 32000, 40000]);
   assert.equal(valorMedicamento({ ...C1, pctMinimo: 10 }, 5), 0, 'debajo del % mínimo de la categoría');
   assert.equal(valorMedicamento({ ...C1, elegible: false }, 90), 0);
-  assert.deepEqual(rangosDe(C1).map((r) => [r.desde, r.hasta, r.monto]), [[1, 25, 10000], [26, 50, 20000], [51, 75, 30000], [76, 100, null]]);
+  assert.deepEqual(rangosDe(C1).map((r) => [r.pct, r.monto]), [[25, 10000], [50, 20000], [75, 30000], [100, 40000]]);
   const categorias = [C1, { id: 'C2', monto: 26000 }, { id: 'C3', monto: 20000 }];
-  assert.deepEqual(aporteMedico([{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }, { categoria: 'C9', pct: 90 }], categorias), [26500, 53000, 79500], '2da y 3ra: × 2 y × 3');
+  assert.deepEqual(aporteMedico([{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }, { categoria: 'C9', pct: 90 }], categorias), [25200, 50400, 75600], '2da y 3ra: × 2 y × 3');
   const z = metaZona({ paquete: 80000, cfg: CONFIG_INICIAL, categorias, provincias: ['Azua', 'Peravia'],
     tandas: [{ provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Azua de Compostela' }, { provincia: 'Azua', municipio: 'Padre Las Casas' }, { provincia: 'Peravia', municipio: 'Baní' }, { provincia: 'Santiago', municipio: 'Santiago de los Caballeros' }],
     medicos: [{ provincia: 'Azua', municipio: 'Azua de Compostela', items: [{ categoria: 'C1', pct: 50 }, { categoria: 'C2', pct: 20 }] }, { provincia: 'Azua', municipio: 'Padre Las Casas', items: [{ categoria: 'C3', pct: 30 }] }],
     venta: 100000, estimado: new Map([['Azua|Azua de Compostela', 6000], ['Azua|Padre Las Casas', 1000], ['Peravia|Baní', 3000]]) });
   assert.equal(z.equilibrio, 222222.22); assert.equal(z.minimo, 800000);
-  assert.deepEqual(z.etapas, [116500, 153000, 189500], 'paquete + médicos activos (26,500 + 10,000)');
+  assert.deepEqual(z.etapas, [111200, 142400, 173600], 'paquete + médicos activos (25,200 + 6,000)');
   assert.equal(z.basePorProvincia, 40000, '80,000 ÷ 2 provincias');
   const [azua, peravia] = z.provincias;
   const adc = azua.lugares.find((l) => l.municipio === 'Azua de Compostela'); const plc = azua.lugares.find((l) => l.municipio === 'Padre Las Casas');
   assert.deepEqual([adc.base, plc.base], [30000, 10000], 'la base de la provincia por tandas (3 y 1)');
-  assert.deepEqual(adc.etapas, [56500, 83000, 109500]); assert.deepEqual(plc.etapas, [20000, 30000, 40000]);
+  assert.deepEqual(adc.etapas, [55200, 80400, 105600]); assert.deepEqual(plc.etapas, [16000, 22000, 28000]);
   assert.deepEqual(peravia.etapas, [40000, 40000, 40000], 'sin médicos: solo la base');
-  assert.equal(adc.minimo, Math.round(800000 * 56500 / 116500 * 100) / 100);
+  assert.equal(adc.minimo, Math.round(800000 * 55200 / 111200 * 100) / 100);
   assert.equal(Math.round(z.provincias.reduce((a, p) => a + p.minimo, 0)), 800000);
   assert.deepEqual([adc.venta, plc.venta, peravia.venta], [60000, 10000, 30000]);
   assert.deepEqual(adc.siguiente.marca, 'minimo'); assert.equal(adc.logroMinimo, false);
@@ -124,8 +124,8 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     assert.equal((await call('POST', `/api/metas-etapas/representante/${pro.u.id}`, { medicosAporte: 2, paqueteSalarial: 40000, etapa: 1 }, ger.t)).status, 404, 'la promotora no tiene meta propia');
     await call('POST', `/api/metas-etapas/representante/${vis.u.id}`, { medicosAporte: 2, paqueteSalarial: '40,000', etapa: 1 }, ger.t);
     const g = await call('POST', `/api/metas-etapas/representante/${pvc.u.id}`, { medicosAporte: 13, paqueteSalarial: 65000, etapa: 1 }, ger.t);
-    // Dr. Uno: C1 al 50 % (20,000) + C2 al 20 % (5,000); Dr. Dos: C3 al 30 % (5,000) → 30,000 + paquete 40,000; PVC 65,000.
-    assert.deepEqual(g.body.totales.etapas, [135000, 165000, 195000]);
+    // % del máximo: Dr. Uno C1 al 50 % (20,000) + C2 al 20 % (4,000); Dr. Dos C3 al 30 % (3,000) → 27,000 + paquete 40,000; PVC 65,000.
+    assert.deepEqual(g.body.totales.etapas, [132000, 159000, 186000]);
     assert.deepEqual(g.body.categorias.map((c) => [c.id, c.monto, c.rangos.length]), [['C1', 40000, 4], ['C2', 20000, 4], ['C3', 10000, 4]]);
     const iv = g.body.items.find((x) => x.representanteId === vis.u.id);
     assert.deepEqual([iv.medicos.total, iv.medicos.activos, iv.medicos.inactivos, iv.medicos.porCategoria], [4, 2, 2, { C1: 1, C2: 1, C3: 1 }], 'el cerrado no cuenta; suspendido y 0 % son inactivos');
@@ -137,12 +137,12 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
 
     // El visitador: su meta, sus marcas y su venta (neta ética de su territorio); sin el paquete salarial.
     const v = (await call('GET', '/api/metas-etapas/vista', null, vis.t)).body;
-    // 1ra etapa = 40,000 + Dr. Uno (20,000 + 5,000) + Dr. Dos (5,000); 2da y 3ra: el aporte × 2 y × 3.
-    assert.deepEqual([v.tipo, v.meta, v.etapas, v.venta, v.equilibrio, v.minimo], ['propia', 70000, [70000, 100000, 130000], 50000, 111111.11, 400000]);
-    assert.equal(v.ritmo.porDiaQueda, 1250, '20,000 ÷ 16 días');
-    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades]), [['Ciprosay', 30]]);
+    // 1ra etapa = 40,000 + Dr. Uno (20,000 + 4,000) + Dr. Dos (3,000); 2da y 3ra: el aporte × 2 y × 3.
+    assert.deepEqual([v.tipo, v.meta, v.etapas, v.venta, v.equilibrio, v.minimo], ['propia', 67000, [67000, 94000, 121000], 50000, 111111.11, 400000]);
+    assert.equal(v.ritmo.porDiaQueda, 1062.5, '17,000 ÷ 16 días');
+    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades]), [['Ciprosay', 29]]);
     const azua = v.zona.provincias[0];
-    assert.deepEqual(azua.lugares.map((l) => [l.municipio, l.tandas, l.medicos, l.etapas[0]]), [['Azua de Compostela', 3, 1, 55000], ['Padre Las Casas', 1, 1, 15000]]);
+    assert.deepEqual(azua.lugares.map((l) => [l.municipio, l.tandas, l.medicos, l.etapas[0]]), [['Azua de Compostela', 3, 1, 54000], ['Padre Las Casas', 1, 1, 13000]]);
     assert.equal(azua.base, null, 'la base (parte del salario) solo la ve la gestión');
     assert.doesNotMatch(JSON.stringify(v), /paqueteSalarial|40000(?!\d)/);
     const vg = (await call('GET', `/api/metas-etapas/vista?representante=${vis.u.id}`, null, ger.t)).body;
@@ -151,24 +151,24 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${pvc.u.id}`, null, vis.t)).status, 403);
     // La promotora tiene la meta del visitador de su zona; el vendedor suma las dos zonas.
     const p = (await call('GET', '/api/metas-etapas/vista', null, pro.t)).body;
-    assert.deepEqual([p.tipo, p.meta, p.venta], ['suma', 70000, 50000]);
-    assert.deepEqual(p.zonas[0].marcas.map((m) => [m.id, m.meta]), [['equilibrio', null], ['minimo', null], ['etapa1', 70000], ['etapa2', 100000], ['etapa3', 130000]], 'mismas marcas, sin los montos del salario');
+    assert.deepEqual([p.tipo, p.meta, p.venta], ['suma', 67000, 50000]);
+    assert.deepEqual(p.zonas[0].marcas.map((m) => [m.id, m.meta]), [['equilibrio', null], ['minimo', null], ['etapa1', 67000], ['etapa2', 94000], ['etapa3', 121000]], 'mismas marcas, sin los montos del salario');
     assert.equal(p.zonas[0].zona.provincias[0].lugares[0].minimo, null);
     assert.equal(p.equilibrio, undefined); assert.equal(p.minimo, undefined);
     const s = (await call('GET', '/api/metas-etapas/vista', null, ven.t)).body;
-    assert.deepEqual([s.meta, s.etapas, s.venta], [135000, [135000, 165000, 195000], 95000]);
+    assert.deepEqual([s.meta, s.etapas, s.venta], [132000, [132000, 159000, 186000], 95000]);
     assert.deepEqual(s.zonas.map((z) => z.nombre), ['vis Ejemplo', 'pvc Ejemplo']);
     assert.doesNotMatch(JSON.stringify(s), /paquete|medicosAporte|"base":\d|111111|400000|180555|650000/);
     // Configuración de metas: la meta base de cada territorio sale de Metas por etapas; solo el reajuste es manual.
     const cm = (await call('GET', '/api/desempeno/metas?periodo=2026-12', null, ger.t)).body;
     assert.equal(cm.automatica, true);
-    assert.deepEqual(cm.items.map((i) => [i.codigo, i.metaBase]), [['T1', 70000], ['T2', 65000]]);
-    assert.equal(cm.general, 135000);
-    assert.deepEqual(cm.items[0].reps.map((r) => [r.nombre, r.monto]), [['vis Ejemplo', 70000]]);
+    assert.deepEqual(cm.items.map((i) => [i.codigo, i.metaBase]), [['T1', 67000], ['T2', 65000]]);
+    assert.equal(cm.general, 132000);
+    assert.deepEqual(cm.items[0].reps.map((r) => [r.nombre, r.monto]), [['vis Ejemplo', 67000]]);
     const gm = await call('POST', '/api/desempeno/metas', { periodo: '2026-12', motivo: 'Reajuste de prueba', metas: [{ territorioId: t1.id, metaBase: 1, reajuste: 5000 }, { territorioId: t2.id, metaBase: 1, reajuste: 0 }] }, ger.t);
     assert.equal(gm.status, 200);
-    assert.deepEqual(gm.body.items.map((i) => [i.codigo, i.metaBase, i.meta]), [['T1', 70000, 75000], ['T2', 65000, 65000]], 'la base escrita se ignora: manda Metas por etapas');
+    assert.deepEqual(gm.body.items.map((i) => [i.codigo, i.metaBase, i.meta]), [['T1', 67000, 72000], ['T2', 65000, 65000]], 'la base escrita se ignora: manda Metas por etapas');
     // La gestión ve "como lo ve" cada uno.
-    assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 135000);
+    assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 132000);
   } finally { server.close(); }
 });

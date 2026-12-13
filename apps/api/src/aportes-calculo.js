@@ -24,18 +24,15 @@ export function pctDeActividad(cajas, requeridas) {
 }
 
 /**
- * Monto de un medicamento según su categoría y su % de prescripción, en rangos (4 por defecto):
- * 1–25 % → 25 % del monto; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo % (80 % → 80 %; solo el 100 % da
- * todo el monto). Debajo del % mínimo de la categoría no paga. Vale igual para el aporte anual, el mensual y las metas.
+ * Monto de un medicamento según su categoría y su % de prescripción: el mismo % del monto máximo de la categoría
+ * (25 % → 25 % del máximo; 80 % → 80 %; solo el 100 % paga todo). Debajo del % mínimo de la categoría no paga.
+ * Vale igual para el aporte anual, el mensual y las metas de los representantes.
  */
 export function montoCategoria(cat, pct) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0));
   const monto = Math.max(0, Number(cat?.monto) || 0);
   if (p <= 0 || p < (Number(cat?.pctMinimo) || 0)) return 0;
-  const n = cat?.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4;
-  // Tolerancia: los porcentajes vienen redondeados a 2 decimales (20 de 30 = 66.67 %, que es el 2.º tramo de 3).
-  const nivel = Math.max(1, Math.min(n, Math.ceil(p / (100 / n) - 1e-3)));
-  return r2(nivel === n ? (monto * p) / 100 : (monto * nivel) / n);
+  return r2((monto * p) / 100);
 }
 
 const categoriaDe = (config, id) => (config?.categorias ?? []).find((c) => c.id === id) ?? null;
