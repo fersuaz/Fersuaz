@@ -8814,7 +8814,7 @@ V.finReporte = async () => {
     { t: 'Período', v: (x) => x.periodo },
     { t: 'Cargado', v: (x) => (x.fechaCarga ? fecha(x.fechaCarga) : '—') },
     { t: 'Aprobado', v: (x) => (x.fechaAprobacion ? fecha(x.fechaAprobacion) : '—') },
-    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : x.estado === 'por_venir' ? [h('span', { class: 'chip' }, 'Por venir'), sub(x.cuando)] : h('span', { class: 'chip pendiente' }, 'Listo para pagar')) },
+    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : x.estado === 'por_venir' ? [h('span', { class: 'chip' }, 'Por venir'), sub(x.cuando)] : [h('span', { class: 'chip pendiente' }, 'Listo para pagar'), h('a', { class: 'btn btn-peq fr-pagar', href: `#finPorPagar?sec=${x.tipo === 'medico' ? 'medicos' : x.tipo === 'farmacia' ? 'farmacias' : 'dependientes'}` }, 'Pagar')]) },
     { t: 'Volumen aprobado', num: true, v: (x) => (x.ventas != null ? RD(x.ventas) : '—') },
     { t: '%', num: true, v: (x) => (x.pct != null ? `${fmtN.format(x.pct)} %` : '—') },
     { t: 'Banco', v: (x) => x.banco ?? h('button', { type: 'button', class: 'chip pendiente fr-sin', title: 'Agregar la cuenta', onclick: () => perfilBeneficiario(x) }, 'Sin cuenta: agregar') },
@@ -8834,7 +8834,7 @@ V.finReporte = async () => {
       segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
     cifras, porBanco,
     tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 }),
-    estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Las comisiones en curso se pagan al cerrar el período en ', h('a', { href: '#comisiones' }, 'Comisiones'), '.') : null);
+    estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
     filtros, comisiones, transferir);
 };
