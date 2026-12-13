@@ -97,6 +97,6 @@ test('API: cargar, asignar, publicar; el avance por medicamento llega a la meta 
     await call('POST', `/api/metas-etapas/representante/${vis.u.id}`, { medicosAporte: 2, paqueteSalarial: 40000, etapa: 1 }, ger.t);
     const v = (await call('GET', '/api/metas-etapas/vista?periodo=2026-11', null, vis.t)).body;
     assert.equal(v.unidadesPublicado, true);
-    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades, m.vendidas]), [['Ciprosay', 51, 13]], 'Bonao 10 + La Vega 3, ubicada en Bonao en esta prueba');
+    assert.deepEqual(v.medicamentos.map((m) => [m.nombre, m.unidades, m.vendidas]), [['Ciprosay', 17, 13]], 'meta 40,000 sin médicos activos (17 unidades); Bonao 10 + La Vega 3, ubicada en Bonao en esta prueba');
   } finally { server.close(); }
 });

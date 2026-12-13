@@ -6433,47 +6433,55 @@ V.metasEtapas = async () => {
     sumaP.className = `me-suma ${ok ? 'ok' : 'mal'}`; sumaP.textContent = ok ? 'Los porcentajes suman 100 %.' : `Los porcentajes suman ${fmtN.format(t)} %: deben sumar 100 % para guardar.`; };
   pintarMeds();
   const fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Reglas para todos'),
-    h('div', { class: 'me-reglas' }, inp('me-m1', cfg.porMedico[0], '1ra etapa: RD$ por médico'), inp('me-m2', cfg.porMedico[1], '2da etapa: RD$ por médico'), inp('me-m3', cfg.porMedico[2], '3ra etapa: RD$ por médico'),
-      inp('me-pe', cfg.factorEquilibrio, 'Factor punto de equilibrio (%)'), inp('me-nom', cfg.nomina, 'Nómina máxima sobre ventas (%)')),
-    h('p', { class: 'hint' }, 'Etapa = médicos de aporte × RD$ por médico + paquete salarial. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de nómina.'),
+    h('div', { class: 'me-reglas' }, inp('me-pe', cfg.factorEquilibrio, 'Factor punto de equilibrio (%)'), inp('me-nom', cfg.nomina, 'Retorno: nómina máxima sobre ventas (%)')),
+    h('h3', { style: 'margin:1rem 0 .3rem' }, 'Monto por categoría en cada etapa'),
+    h('div', { class: 'me-matriz', role: 'group', 'aria-label': 'Monto por categoría y etapa' },
+      h('span', {}, 'Categoría'), ...r.etapas.map((y) => h('span', {}, y.nombre)),
+      ...r.categorias.flatMap((c) => [h('strong', {}, c), ...[0, 1, 2].map((i) => h('input', { id: `me-${c}-${i}`, type: 'text', inputmode: 'decimal', value: fmtN.format(cfg.porCategoria[c][i]), 'aria-label': `${c}, ${r.etapas[i].nombre}`, autocomplete: 'off' }))])),
+    h('p', { class: 'hint' }, 'Cada etapa = paquete salarial + Σ (monto de la categoría × % de prescripción de cada medicamento de cada médico de aporte activo, según su último Close Up). Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno. Los médicos se cuentan solos: los de la zona del representante con aporte vigente y medicamentos en C1 a C3.'),
     h('h3', { style: 'margin:1rem 0 .3rem' }, 'Medicamentos priorizados'),
     h('p', { class: 'hint' }, 'Del catálogo cargado, con su precio. Meta en unidades = % del medicamento × meta ÷ precio. Unidades por médico = esas unidades ÷ médicos de aporte.'),
     listaMeds, sumaP, r.guardada ? null : h('p', { class: 'hint' }, 'Estas reglas son las del Excel y todavía no se han guardado.'),
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'submit' }, 'Guardar reglas')));
   fr.addEventListener('submit', async (e) => { e.preventDefault();
-    const body = { porMedico: ['me-m1', 'me-m2', 'me-m3'].map((id) => fr.querySelector(`#${id}`).value), factorEquilibrio: fr.querySelector('#me-pe').value, nomina: fr.querySelector('#me-nom').value, medicamentos: meds.map((m) => ({ medicamentoId: m.medicamentoId, pct: m.pct })) };
+    const porCategoria = Object.fromEntries(r.categorias.map((c) => [c, [0, 1, 2].map((i) => fr.querySelector(`#me-${c}-${i}`).value)]));
+    const body = { porMedico: porCategoria.C1, porCategoria, factorEquilibrio: fr.querySelector('#me-pe').value, nomina: fr.querySelector('#me-nom').value, medicamentos: meds.map((m) => ({ medicamentoId: m.medicamentoId, pct: m.pct })) };
     const b = fr.querySelector('button[type=submit]'); b.disabled = true;
     try { await api('POST', '/api/metas-etapas/reglas', body); aviso('Listo: reglas guardadas. Las metas se recalcularon.', 'ok'); router(); }
     catch (x) { aviso(x.fields ? Object.values(x.fields).join(' ') : x.message, 'error'); b.disabled = false; } });
   // Tabla de representantes (cálculo al momento con las reglas guardadas)
-  const calc = (ma, paq, et) => { const e3 = cfg.porMedico.map((m) => ma * m + paq); const min = paq / (cfg.nomina / 100);
+  // Al cambiar el paquete, las etapas se mueven lo mismo (paquete + médicos activos, que calcula el servidor).
+  const calc = (x, paq, et) => { const d = paq - x.paqueteSalarial; const e3 = x.etapas.map((v) => v + d); const min = paq / (cfg.nomina / 100);
     return { etapas: e3, equilibrio: paq / (cfg.factorEquilibrio / 100), minimo: min, meta: e3[et - 1], revisar: min > e3[0] }; };
   const filas = r.items.map((x) => {
-    const ma = h('input', { type: 'text', inputmode: 'numeric', value: String(x.medicosAporte), 'aria-label': `Médicos de aporte de ${x.nombre}`, class: 'me-num' });
     const paq = h('input', { type: 'text', inputmode: 'decimal', value: fmtN.format(x.paqueteSalarial), 'aria-label': `Paquete salarial de ${x.nombre}`, class: 'me-num' });
     const et = h('select', { 'aria-label': `Etapa de ${x.nombre}` }, ...r.etapas.map((y) => h('option', { value: y.n, selected: y.n === x.etapa }, y.nombre)));
     const tiles = { pe: h('strong', {}), min: h('strong', {}), e1: h('strong', {}), e2: h('strong', {}), e3: h('strong', {}) };
-    const caja = (k, t) => h('div', { class: 'me-tile', 'data-k': k }, h('span', {}, t), tiles[k]);
+    const caja = (k, t) => h('div', { class: 'me-tile', 'data-k': k }, h('span', {}, t), tiles[k], h('small', {}));
     const tiras = h('div', { class: 'me-tiles' }, caja('pe', 'Punto de equilibrio'), caja('min', 'Mínimo recomendado'), caja('e1', '1ra etapa'), caja('e2', '2da etapa'), caja('e3', '3ra etapa'));
     const chip = h('span', {}); const nota = h('small', { class: 'hint' });
     const btn = h('button', { class: 'btn btn-peq', type: 'button', disabled: true }, 'Guardar');
-    const pintar = () => { const c = calc(n(ma.value), n(paq.value), Number(et.value));
+    const pintar = () => { const c = calc(x, n(paq.value), Number(et.value));
+      const ok = (v) => (x.venta == null ? null : x.venta >= v);
       tiles.pe.textContent = R(c.equilibrio); tiles.min.textContent = R(c.minimo);
       ['e1', 'e2', 'e3'].forEach((k, i) => { tiles[k].textContent = R(c.etapas[i]); tiras.querySelector(`[data-k=${k}]`).classList.toggle('actual', i === Number(et.value) - 1); });
+      [['pe', c.equilibrio], ['min', c.minimo], ['e1', c.etapas[0]], ['e2', c.etapas[1]], ['e3', c.etapas[2]]].forEach(([k, v]) => { const t = tiras.querySelector(`[data-k=${k}]`); const o = ok(v);
+        t.classList.toggle('ok', o === true); t.classList.toggle('no', o === false); t.querySelector('small').textContent = o == null ? '' : o ? '✓ Logrado' : `✗ Faltan ${R(v - x.venta)}`; });
       chip.replaceWith(chip); chip.className = `chip ${c.revisar ? 'revisar' : 'validado'}`; chip.textContent = c.revisar ? 'Revisar' : 'Compatible'; chip.title = c.revisar ? 'El mínimo recomendado supera la meta de la 1ra etapa' : '';
-      const cambio = !(n(ma.value) === x.medicosAporte && n(paq.value) === x.paqueteSalarial && Number(et.value) === x.etapa);
+      const cambio = !(n(paq.value) === x.paqueteSalarial && Number(et.value) === x.etapa);
       btn.disabled = !cambio; nota.textContent = cambio ? 'Cambios sin guardar' : x.configurado ? '' : 'Sin configurar'; };
-    [ma, paq].forEach((i) => i.addEventListener('input', pintar)); et.addEventListener('change', pintar);
+    paq.addEventListener('input', pintar); et.addEventListener('change', pintar);
     btn.addEventListener('click', async () => {
       btn.disabled = true;
-      try { await api('POST', `/api/metas-etapas/representante/${x.representanteId}`, { medicosAporte: ma.value, paqueteSalarial: paq.value, etapa: et.value }); aviso(`Listo: meta de ${x.nombre} guardada.`, 'ok'); router(); }
+      try { await api('POST', `/api/metas-etapas/representante/${x.representanteId}`, { paqueteSalarial: paq.value, etapa: et.value }); aviso(`Listo: meta de ${x.nombre} guardada.`, 'ok'); router(); }
       catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); btn.disabled = false; }
     });
     pintar();
     return h('li', { class: 'me-rep' },
       h('div', { class: 'me-rep-cab' }, h('div', { class: 'me-rep-nom' }, h('span', { class: 'me-ini', 'aria-hidden': 'true' }, x.nombre.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()), h('div', {}, h('strong', {}, x.nombre), h('small', {}, x.posicion))), h('div', { class: 'me-rep-est' }, chip, nota)),
       h('div', { class: 'me-rep-cuerpo' },
-        h('div', { class: 'me-rep-datos' }, h('label', { class: 'field' }, h('span', {}, 'Médicos de aporte'), ma), h('label', { class: 'field' }, h('span', {}, 'Paquete salarial (RD$)'), paq), h('label', { class: 'field' }, h('span', {}, 'Etapa'), et)),
+        h('div', { class: 'me-rep-datos' }, h('div', { class: 'me-med-box' }, h('span', {}, 'Médicos de aporte'), h('strong', {}, `${fmtN.format(x.medicos.activos)} activos de ${fmtN.format(x.medicos.total)}`), h('small', {}, `C1: ${fmtN.format(x.medicos.porCategoria.C1)} · C2: ${fmtN.format(x.medicos.porCategoria.C2)} · C3: ${fmtN.format(x.medicos.porCategoria.C3)}`)), h('label', { class: 'field' }, h('span', {}, 'Paquete salarial (RD$)'), paq), h('label', { class: 'field' }, h('span', {}, 'Etapa'), et)),
+        h('p', { class: 'hint', style: 'margin:0' }, [x.venta != null ? `Venta del mes: ${R(x.venta)}` : 'Sin reporte de ventas publicado este mes', x.provincias.length ? `Zona: ${x.provincias.join(', ')}` : 'Sin zona asignada', x.plan ? `plan de ruta de ${nombreMesRep(x.plan)}` : 'sin plan de ruta aprobado', x.medicos.closeupMes ? `Close Up de ${nombreMesRep(x.medicos.closeupMes)}` : 'sin Close Up'].join(' · ')),
         tiras),
       h('div', { class: 'me-rep-acc' }, h('a', { class: 'btn-enlace', href: `#miMetaEtapa?representante=${x.representanteId}` }, 'Ver como lo ve'), btn));
   });
@@ -6524,14 +6532,14 @@ V.miMetaEtapa = async () => {
   const etapaN = r.tipo === 'propia' ? r.etapa : null;
   const meta = r.meta; const venta = r.venta ?? 0; const avance = meta ? venta / meta : 0;
   // Barra con marcas
-  const marcas = [...(r.tipo === 'propia' ? [['Punto de equilibrio', r.equilibrio, 'guia'], ['Mínimo', r.minimo, 'guia']] : []), ...r.etapas.map((v, i) => [`${i + 1}${['ra', 'da', 'ra'][i]} etapa`, v, 'etapa'])]
+  const marcas = [...(r.tipo === 'propia' ? [['Punto de equilibrio', r.equilibrio, 'guia'], ['Mínimo', r.minimo, 'guia']] : []), ...r.etapas.map((v, i) => [`${i + 1}${['ra', 'da', 'ra'][i]} etapa`, v, 'etapa'])].map((m) => [...m, r.publicado ? venta >= m[1] : null])
     .sort((a, b) => a[1] - b[1]);
   const tope = Math.max(...marcas.map((m) => m[1]), venta) * 1.06 || 1;
   const pct = (v) => `${Math.min(100, (v / tope) * 100).toFixed(2)}%`;
   const barra = h('div', { class: 'me-barra', role: 'img', 'aria-label': `Vendido ${R(venta)} de una meta de ${R(meta)}` },
     h('div', { class: 'me-pista' }, h('div', { class: 'me-lleno', style: `width:${pct(venta)}` })),
-    ...marcas.map(([txt, v, tipo], k) => { const actual = etapaN && txt.startsWith(String(etapaN));
-      return h('div', { class: `me-marca ${tipo}${k % 2 ? ' arriba' : ''}${actual ? ' actual' : ''}`, style: `left:${pct(v)}` }, h('span', {}, h('b', {}, actual ? `Tu meta: ${txt}` : txt), h('br'), R(v))); }));
+    ...marcas.map(([txt, v, tipo, ok], k) => { const actual = etapaN && txt.startsWith(String(etapaN));
+      return h('div', { class: `me-marca ${tipo}${k % 2 ? ' arriba' : ''}${actual ? ' actual' : ''}${ok == null ? '' : ok ? ' logrado' : ' pendiente'}`, style: `left:${pct(v)}` }, h('span', {}, h('b', {}, `${ok == null ? '' : ok ? '✓ ' : '✗ '}${actual ? `Tu meta: ${txt}` : txt}`), h('br'), R(v))); }));
   let txtAviso; let clase = 'info';
   if (!r.publicado) txtAviso = `Todavía no hay reporte de ventas publicado de ${nombreMesRep(r.periodo)}: el avance sale cuando se publique.`;
   else if (venta >= meta) txtAviso = 'Llegaste a la meta de este mes. Lo que vendas de más te acerca a la siguiente etapa.';
@@ -6564,9 +6572,41 @@ V.miMetaEtapa = async () => {
   const medsSec = h('section', { class: 'tarjeta' }, h('h2', {}, 'Tus medicamentos este mes'),
     h('p', { class: 'hint' }, `${r.tipo === 'propia' ? 'Cada uno lleva el % que fija la gerencia. Lo que se espera de cada médico de aporte, en unidades.' : 'Cada uno lleva el % que fija la gerencia.'} ${r.unidadesPublicado ? `Vendidas: reporte de ventas por artículo${r.unidadesAlDia ? ` al ${fecha(r.unidadesAlDia)}` : ''}, en los pueblos de tus territorios.` : 'Las unidades vendidas aparecen cuando se publique el reporte de ventas por artículo del mes.'}`),
     tabla(colsMed, r.medicamentos, ['Sin medicamentos priorizados', 'La gerencia los elige en Metas por etapas.']));
-  return vista(titulo, sub, h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'mme-mes' }, 'Mes'), mes)),
-    yoMismo ? null : h('p', {}, h('a', { href: '#metasEtapas' }, '← Volver a Metas por etapas')), principal, zonas, medsSec,
-    r.tipo === 'propia' && yoMismo ? h('p', { class: 'hint' }, 'Tus marcas: punto de equilibrio, mínimo recomendado y las tres etapas. La etapa en la que estás la fija la gerencia.') : null);
+  // Marcas: logradas (✓) o no (✗) con la venta del mes. La promotora y el vendedor no ven los montos que salen del salario.
+  const marcasDe = (ms) => h('div', { class: 'mz-marcas' }, ...ms.map((m) => h('div', { class: `mz-marca ${m.logrado == null ? '' : m.logrado ? 'ok' : 'no'}` },
+    h('span', {}, h('b', { 'aria-hidden': 'true' }, m.logrado == null ? '·' : m.logrado ? '✓' : '✗'), ' ', m.nombre),
+    h('strong', {}, m.meta == null ? 'Marca de la zona' : R(m.meta)),
+    h('small', {}, m.logrado == null ? 'Sin reporte de ventas' : m.logrado ? 'Logrado' : m.falta != null ? `Faltan ${R(m.falta)}` : 'Todavía no'))));
+  const MARCA = { minimo: 'el mínimo', etapa1: 'la 1ra etapa', etapa2: 'la 2da etapa', etapa3: 'la 3ra etapa' };
+  const lugaresDe = (zona) => {
+    if (!zona?.provincias?.length) return h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay zona asignada'), 'La meta por provincia sale cuando la gerencia asigna la zona del visitador o PVC.');
+    const filaL = (x, cls) => {
+      const sg = x.siguiente; const pctL = x.venta != null && sg?.meta ? Math.min(100, (x.venta / sg.meta) * 100) : null;
+      const color = x.logroMinimo == null ? 'neutro' : x.logroMinimo ? 'ok' : 'no';
+      const meta = sg ? (sg.meta == null ? `Hacia ${MARCA[sg.marca]}` : `${x.logroMinimo ? 'Mínimo ✓ · ' : ''}${MARCA[sg.marca][0].toUpperCase()}${MARCA[sg.marca].slice(1)}: ${R(sg.meta)}`) : x.venta != null ? '3ra etapa lograda' : `1ra etapa: ${R(x.etapas[0])}`;
+      return h('div', { class: `mz-fila ${cls}` },
+        h('div', { class: 'mz-nom' }, h('strong', {}, x.nombre), h('small', {}, [x.lugar ? 'Distrito o sector' : cls === 'prov' ? null : 'Municipio', `${fmtN.format(x.tandas)} tanda(s)`, x.medicos ? `${fmtN.format(x.medicos)} médico(s) activo(s)` : 'sin médicos de aporte', x.base != null ? `base ${R(x.base)}` : null].filter(Boolean).join(' · '))),
+        h('div', { class: 'mz-av' }, h('div', { class: 'mz-av-t' }, h('span', {}, meta), pctL != null ? h('b', { class: color }, `${Math.round(pctL)} %`) : null),
+          h('div', { class: 'mz-pista' }, h('span', { class: color, style: `width:${pctL ?? 0}%` }))),
+        h('div', { class: 'mz-venta' }, h('strong', {}, x.venta != null ? R(x.venta) : '—'), h('small', { class: color }, x.venta == null ? 'Sin reporte por pueblo' : sg ? (sg.falta != null ? `Faltan ${R(sg.falta)} para ${MARCA[sg.marca]}` : `Todavía no llega a ${MARCA[sg.marca]}`) : 'Todas las marcas logradas')));
+    };
+    return h('div', { class: 'mz-provs' }, ...zona.provincias.map((pv, i) => h('details', { class: 'mz-prov', open: i === 0 },
+      h('summary', {}, filaL(pv, 'prov')), ...pv.lugares.map((l) => filaL(l, 'lugar')))),
+      h('p', { class: 'hint' }, `${zona.plan ? `Base repartida según las tandas del plan de ruta aprobado (${nombreMesRep(zona.plan)}).` : 'Sin plan de ruta aprobado: la base queda en la provincia.'} Los médicos activos suman en el municipio donde trabajan; un lugar sin médicos de aporte solo lleva su parte de la base. El mínimo se reparte en la proporción de la 1ra etapa. ${zona.porLugarPublicado ? 'Venta por lugar: la venta neta del mes repartida según el reporte de ventas por artículo por pueblo.' : 'La venta por lugar sale cuando se publique el reporte de ventas por artículo por pueblo del mes.'}`));
+  };
+  const medTxt = (md) => md ? `${fmtN.format(md.activos)} médico(s) de aporte activo(s) de ${fmtN.format(md.total)} · C1: ${fmtN.format(md.porCategoria.C1)} · C2: ${fmtN.format(md.porCategoria.C2)} · C3: ${fmtN.format(md.porCategoria.C3)}${md.closeupMes ? ` (Close Up de ${nombreMesRep(md.closeupMes)})` : ''}` : '';
+  // Promotora o vendedor: elige la zona de cada visitador o PVC.
+  const zSel = r.tipo === 'suma' ? (r.zonas.find((z) => z.representanteId === q.zona) ?? r.zonas[0]) : null;
+  const selZona = r.tipo === 'suma' && r.zonas.length > 1 ? segmentos('Zona', r.zonas.map((z) => [z.representanteId, z.nombre]), zSel.representanteId, (id) => irA('miMetaEtapa', { ...q, zona: id })) : null;
+  const marcasSec = h('section', { class: 'tarjeta' }, h('h2', {}, r.tipo === 'suma' ? `Marcas de la zona de ${zSel.nombre}` : 'Tus marcas del mes'),
+    h('p', { class: 'hint' }, medTxt(r.tipo === 'suma' ? zSel.medicos : r.medicos)), marcasDe(r.tipo === 'suma' ? zSel.marcas : r.marcas));
+  return vistaS('miMetaEtapa', ['resumen', 'lugares', 'medicamentos', 'zonas'], titulo, sub, h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'mme-mes' }, 'Mes'), mes)),
+    yoMismo ? null : h('p', {}, h('a', { href: '#metasEtapas' }, '← Volver a Metas por etapas')),
+    S('resumen', 'Resumen', principal, marcasSec),
+    S('lugares', 'Por provincia y municipio', selZona, lugaresDe(r.tipo === 'suma' ? zSel.zona : r.zona)),
+    S('medicamentos', 'Medicamentos', medsSec),
+    zonas ? S('zonas', 'De dónde sale tu meta', zonas) : null,
+    r.tipo === 'propia' && yoMismo ? h('p', { class: 'hint' }, 'Tus marcas: punto de equilibrio, mínimo recomendado y las tres etapas. Las etapas suben o bajan cada mes con tus médicos de aporte activos y su Close Up.') : null);
 };
 
 /** Cronogramas de trabajo (prototipo aprobado 10-12-2026): semanales, mensuales y anual; flyer, PDF y notificación. */

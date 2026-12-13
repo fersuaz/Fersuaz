@@ -15,6 +15,7 @@
  */
 import { AuthError as HttpError } from './auth.js';
 import { vigente } from './desempeno-territorios.js';
+import { zonaEfectiva, dentroDeZona } from './territorio.js';
 
 export const CLAVE = 'metas_etapas';
 export const POSICIONES_META = Object.freeze(['Visitador', 'PVC']);
@@ -26,6 +27,80 @@ export const ETAPAS = Object.freeze([
 /** Nombres del Excel: si están en el catálogo, son los priorizados iniciales (20 % cada uno). */
 export const MEDICAMENTOS_EXCEL = Object.freeze(['Ciprosay', 'Zitrosay', 'Lisin Prenatal', 'Ketoflax Clin', 'Acetafer 750']);
 export const CONFIG_INICIAL = Object.freeze({ porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [] });
+/** Categorías de Close Up que suben las etapas. */
+export const CATEGORIAS_META = Object.freeze(['C1', 'C2', 'C3']);
+/** Monto de cada categoría por etapa. Sin configurar: el mismo RD$ por médico de cada etapa. */
+export const porCategoriaDe = (cfg) => Object.fromEntries(CATEGORIAS_META.map((c) => [c, (cfg?.porCategoria?.[c] ?? cfg?.porMedico ?? CONFIG_INICIAL.porMedico).map(Number)]));
+
+/** Lo que un médico activo suma a cada etapa: Σ monto de la categoría × % de prescripción de cada medicamento. */
+export function aporteMedico(items, montos) {
+  return [0, 1, 2].map((e) => r2((items ?? []).reduce((a, i) => a + (montos[i.categoria] ? montos[i.categoria][e] * (Number(i.pct) || 0) / 100 : 0), 0)));
+}
+
+/**
+ * Meta de la zona de un visitador o PVC, por provincia y lugar.
+ * - Equilibrio (paquete ÷ factor) y mínimo (paquete ÷ % de nómina): fijos mientras no cambie el paquete.
+ * - Base sin médicos: paquete ÷ provincias de la zona; dentro de la provincia, según las tandas del plan de ruta.
+ * - Cada etapa = paquete + lo que suman los médicos activos (en el municipio donde trabajan).
+ * - Equilibrio y mínimo de cada lugar: en la proporción de su 1ra etapa (un lugar sin médicos lleva poco).
+ * - Venta de cada lugar: la venta neta oficial repartida según el reporte por pueblo (unidades × precio).
+ * `tandas`: [{ provincia, municipio, lugar }]; `medicos`: [{ provincia, municipio, items }] (solo activos);
+ * `estimado`: Map "provincia|municipio" → RD$ (o null si no hay reporte por pueblo).
+ */
+export function metaZona({ paquete = 0, cfg = CONFIG_INICIAL, provincias = [], tandas = [], medicos = [], venta = 0, estimado = null }) {
+  const paq = Number(paquete) || 0; const montos = porCategoriaDe(cfg);
+  const equilibrio = cfg.factorEquilibrio ? r2(paq / (cfg.factorEquilibrio / 100)) : 0;
+  const minimo = cfg.nomina ? r2(paq / (cfg.nomina / 100)) : 0;
+  const provs = [...new Set(provincias)];
+  const filas = new Map();
+  const fila = (provincia, municipio, lugar = null) => {
+    const k = `${provincia}|${municipio ?? ''}|${lugar ?? ''}`;
+    if (!filas.has(k)) filas.set(k, { provincia, municipio: municipio ?? null, lugar: lugar ?? null, tandas: 0, medicos: 0, aporte: [0, 0, 0], est: 0, base: 0 });
+    return filas.get(k);
+  };
+  for (const t of tandas) if (provs.includes(t.provincia) && t.municipio) fila(t.provincia, t.municipio, t.lugar).tandas += 1;
+  for (const m of medicos) {
+    if (!provs.includes(m.provincia)) continue;
+    const f = fila(m.provincia, m.municipio); const a = aporteMedico(m.items, montos);
+    f.medicos += 1; f.aporte = f.aporte.map((x, i) => r2(x + a[i]));
+  }
+  if (estimado) for (const [k, monto] of estimado) {
+    const [p, mun] = k.split('|'); if (!provs.includes(p) || !monto) continue;
+    const delMun = [...filas.values()].filter((f) => f.provincia === p && (!mun || f.municipio === mun));
+    if (!delMun.length) { fila(p, mun || null).est += monto; continue; }
+    const t = delMun.reduce((a, f) => a + f.tandas, 0);
+    for (const f of delMun) f.est += t ? monto * f.tandas / t : monto / delMun.length;
+  }
+  const basePorProv = provs.length ? paq / provs.length : 0;
+  for (const p of provs) {
+    const fs = [...filas.values()].filter((f) => f.provincia === p);
+    const t = fs.reduce((a, f) => a + f.tandas, 0);
+    if (!fs.length) { fila(p, null).base = basePorProv; continue; }
+    if (t) for (const f of fs) f.base = basePorProv * f.tandas / t;
+    else { const sin = fs.find((f) => !f.municipio) ?? fila(p, null); sin.base = basePorProv; }
+  }
+  const aporteTot = [0, 1, 2].map((i) => r2([...filas.values()].reduce((a, f) => a + f.aporte[i], 0)));
+  const etapas = aporteTot.map((x) => r2(paq + x));
+  const estTot = [...filas.values()].reduce((a, f) => a + f.est, 0);
+  const marcas = (base, aporte, peso, v) => {
+    const m = { equilibrio: r2(equilibrio * peso), minimo: r2(minimo * peso), etapas: aporte.map((x) => r2(base + x)) };
+    const lista = [['minimo', m.minimo], ['etapa1', m.etapas[0]], ['etapa2', m.etapas[1]], ['etapa3', m.etapas[2]]];
+    const sig = v == null ? null : lista.find(([, x]) => v < x) ?? null;
+    return { ...m, venta: v == null ? null : r2(v), siguiente: sig ? { marca: sig[0], meta: sig[1], falta: r2(sig[1] - v) } : null, logroMinimo: v == null ? null : v >= m.minimo };
+  };
+  const peso = (base, aporte0) => (etapas[0] ? (base + aporte0) / etapas[0] : 0);
+  const ventaDe = (est) => (estimado && estTot > 0 ? venta * est / estTot : null);
+  const out = provs.map((p) => {
+    const fs = [...filas.values()].filter((f) => f.provincia === p && (f.tandas || f.medicos || f.base || f.est));
+    const base = fs.reduce((a, f) => a + f.base, 0); const aporte = [0, 1, 2].map((i) => fs.reduce((a, f) => a + f.aporte[i], 0));
+    const est = fs.reduce((a, f) => a + f.est, 0);
+    const lugares = fs.sort((a, b) => (b.base + b.aporte[0]) - (a.base + a.aporte[0])).map((f) => ({
+      provincia: f.provincia, municipio: f.municipio, lugar: f.lugar, nombre: f.lugar ?? f.municipio ?? 'Sin visitas en el plan de ruta',
+      tandas: f.tandas, medicos: f.medicos, base: r2(f.base), aporte: f.aporte.map(r2), ...marcas(f.base, f.aporte, peso(f.base, f.aporte[0]), ventaDe(f.est)) }));
+    return { nombre: p, tandas: fs.reduce((a, f) => a + f.tandas, 0), medicos: fs.reduce((a, f) => a + f.medicos, 0), base: r2(base), aporte: aporte.map(r2), ...marcas(base, aporte, peso(base, aporte[0]), ventaDe(est)), lugares };
+  });
+  return { paquete: r2(paq), equilibrio, minimo, etapas, basePorProvincia: r2(basePorProv), aporte: aporteTot, porLugarPublicado: Boolean(estimado), provincias: out };
+}
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const num = (v) => { const n = Number(String(v ?? '').replace(/[,\s]|RD\$?|%/gi, '')); return Number.isFinite(n) ? n : NaN; };
@@ -82,6 +157,15 @@ export function validarConfig(body, catalogo) {
   if (pm.length !== 3 || pm.some((x) => !Number.isFinite(x) || x < 0 || x > 10_000_000)) e.porMedico = 'Escribe el monto por médico de las tres etapas.';
   else if (!(pm[0] <= pm[1] && pm[1] <= pm[2])) e.porMedico = 'Cada etapa debe ser igual o mayor que la anterior.';
   out.porMedico = pm.map(r2);
+  if (body?.porCategoria) {
+    out.porCategoria = {};
+    for (const c of CATEGORIAS_META) {
+      const xs = Array.isArray(body.porCategoria[c]) ? body.porCategoria[c].map(num) : [];
+      if (xs.length !== 3 || xs.some((x) => !Number.isFinite(x) || x < 0 || x > 10_000_000)) { e.porCategoria = `Escribe los tres montos de ${c}.`; continue; }
+      if (!(xs[0] <= xs[1] && xs[1] <= xs[2])) { e.porCategoria = `En ${c}, cada etapa debe ser igual o mayor que la anterior.`; continue; }
+      out.porCategoria[c] = xs.map(r2);
+    }
+  }
   for (const [k, txt] of [['factorEquilibrio', 'El factor del punto de equilibrio'], ['nomina', 'El % de nómina sobre ventas']]) {
     const v = num(body?.[k]);
     if (!Number.isFinite(v) || v <= 0 || v > 100) e[k] = `${txt} va de 0.1 a 100 %.`; else out[k] = r2(v);
@@ -130,18 +214,84 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
   const filaDe = async (id) => (await data.list('metasRepresentante', { representanteId: id }))[0] ?? null;
   const datosDe = (f) => ({ medicosAporte: Number(f?.medicosAporte) || 0, paqueteSalarial: Number(f?.paqueteSalarial) || 0, etapa: Number(f?.etapa) || 1 });
 
+  /** Lo que el cálculo por zona necesita, leído una vez por pedido. */
+  async function contexto(periodo) {
+    const [zonas, planes, parts, medicos, closeups, todos] = await Promise.all([data.list('zonas'), data.list('planesRuta'), data.list('aporteParticipaciones'),
+      data.list('medicos'), data.list('closeupReportes'), users.listUsers()]);
+    const lugar = articulos?.montoPorLugar ? await articulos.montoPorLugar(periodo) : { publicado: false, porLugar: new Map() };
+    return { periodo, dia: hoy(), zonas, planes, parts, medicos, closeups, todos, lugar };
+  }
+  /** Zona real (sin los municipios que cubre otro representante de su misma posición). */
+  function zonaReal(u, ctx) {
+    const z = ctx.zonas.find((x) => x.representanteId === u.id);
+    if (!z?.provincias?.length) return { provincias: [], municipios: {} };
+    const misma = new Set(ctx.todos.filter((x) => x.id !== u.id && x.position === u.position && activo(x)).map((x) => x.id));
+    return zonaEfectiva({ provincias: z.provincias, municipios: z.municipios ?? {} }, ctx.zonas.filter((x) => misma.has(x.representanteId)).map((x) => ({ provincias: x.provincias ?? [], municipios: x.municipios ?? {} })));
+  }
+  /** Médicos de aporte de la zona: activos (aporte vigente y con medicamentos C1 a C3 en su último Close Up) e inactivos. */
+  function medicosDeZona(zona, ctx) {
+    const vivos = new Map(); const vigentes = new Set();
+    for (const x of ctx.parts) {
+      if (['cerrado'].includes(x.estadoManual)) continue;
+      vivos.set(x.medicoId, true);
+      if (x.estadoManual !== 'suspendido' && x.fechaAceptacion && x.fechaInicio && String(x.fechaInicio).slice(0, 10) <= ctx.dia) vigentes.add(x.medicoId);
+    }
+    const ultimo = new Map();
+    for (const c of ctx.closeups) { if (c.mes > ctx.periodo) continue; const u = ultimo.get(c.medicoId); if (!u || c.mes > u.mes) ultimo.set(c.medicoId, c); }
+    const enZona = ctx.medicos.filter((m) => vivos.has(m.id) && !m.fusionadoCon && dentroDeZona(zona, m.provincia, m.municipio));
+    const activos = []; const porCategoria = Object.fromEntries(CATEGORIAS_META.map((c) => [c, 0])); let closeupMes = null;
+    for (const m of enZona) {
+      if (!vigentes.has(m.id)) continue;
+      const cu = ultimo.get(m.id);
+      const items = (cu?.items ?? []).filter((i) => CATEGORIAS_META.includes(i.categoria) && Number(i.pct) > 0);
+      if (!items.length) continue;
+      if (!closeupMes || cu.mes > closeupMes) closeupMes = cu.mes;
+      for (const c of new Set(items.map((i) => i.categoria))) porCategoria[c] += 1;
+      activos.push({ id: m.id, nombre: m.nombre, provincia: m.provincia, municipio: m.municipio, items: items.map((i) => ({ categoria: i.categoria, pct: Number(i.pct), medicamento: i.medicamento ?? null })) });
+    }
+    return { total: enZona.length, activos, inactivos: enZona.length - activos.length, porCategoria, closeupMes };
+  }
+  function tandasDe(u, ctx) {
+    const plan = ctx.planes.filter((x) => x.representanteId === u.id && x.estado === 'aprobado' && x.mes <= ctx.periodo).sort((a, b) => b.mes.localeCompare(a.mes))[0];
+    if (!plan) return { plan: null, tandas: [] };
+    const tandas = (plan.dias ?? []).flatMap((d) => [d.am, d.pm, ...(d.extra ?? [])]).filter((t) => t?.provincia && t?.municipio).map((t) => ({ provincia: t.provincia, municipio: t.municipio, lugar: t.lugar ?? null }));
+    return { plan: plan.mes, tandas };
+  }
+  /** Meta completa de un visitador o PVC con sus médicos, su plan de ruta y su venta del mes. */
+  async function calcularRep(u, f, cfg, ctx) {
+    const zona = zonaReal(u, ctx); const med = medicosDeZona(zona, ctx); const { plan, tandas } = tandasDe(u, ctx);
+    const ids = (await territorios.visiblesPara(u)) ?? new Set();
+    const v = await ventaDe(ids, ctx.periodo, 'etica');
+    const d = datosDe(f);
+    const z = metaZona({ paquete: d.paqueteSalarial, cfg, provincias: zona.provincias, tandas, medicos: med.activos, venta: v.venta, estimado: ctx.lugar.publicado ? ctx.lugar.porLugar : null });
+    const marcas = [['equilibrio', 'Punto de equilibrio', z.equilibrio], ['minimo', 'Mínimo recomendado', z.minimo], ['etapa1', '1ra etapa', z.etapas[0]], ['etapa2', '2da etapa', z.etapas[1]], ['etapa3', '3ra etapa', z.etapas[2]]]
+      .map(([id, nombre, meta]) => ({ id, nombre, meta, logrado: v.publicado ? v.venta >= meta : null, falta: v.publicado ? r2(Math.max(0, meta - v.venta)) : null }));
+    return { ids, d, zona, med: { total: med.total, activos: med.activos.length, inactivos: med.inactivos, porCategoria: med.porCategoria, closeupMes: med.closeupMes }, plan, z, v, marcas,
+      etapa: d.etapa, meta: z.etapas[d.etapa - 1], revisar: z.minimo > z.etapas[0] };
+  }
+
+  /** Lo que se muestra de la zona. `privado`: sin equilibrio ni mínimo en RD$ (salen del salario de otra persona). */
+  function detalleZona(c, { privado = false, conBase = false } = {}) {
+    const limpiar = (x) => (privado ? { ...x, equilibrio: null, minimo: null, siguiente: x.siguiente?.marca === 'minimo' ? { marca: 'minimo', meta: null, falta: null } : x.siguiente } : x);
+    return { provincias: c.z.provincias.map((pv) => ({ ...limpiar(pv), base: conBase ? pv.base : null, lugares: pv.lugares.map((l) => ({ ...limpiar(l), base: conBase ? l.base : null })) })),
+      basePorProvincia: conBase ? c.z.basePorProvincia : null, plan: c.plan, porLugarPublicado: c.z.porLugarPublicado, medicos: c.med };
+  }
+
   /** Gestión: reglas, catálogo y cada visitador o PVC activo con su cálculo. */
   async function listar(actor) {
     permitir(gestion(actor), 'Solo la administración o la gerencia configuran las metas.');
     const cat = await catalogo(); const { cfg, guardada, actualizado } = await leerConfig(cat);
     const filas = await data.list('metasRepresentante');
     const reps = (await users.listUsers()).filter(conMeta).sort((a, b) => POSICIONES_META.indexOf(b.position) - POSICIONES_META.indexOf(a.position) || a.fullName.localeCompare(b.fullName, 'es'));
-    const items = reps.map((u) => { const f = filas.find((x) => x.representanteId === u.id); const d = datosDe(f);
-      return { representanteId: u.id, nombre: u.fullName, posicion: u.position, configurado: Boolean(f), ...d, ...calcularMeta(d, cfg) }; });
+    const ctx = await contexto(hoy().slice(0, 7));
+    const items = await Promise.all(reps.map(async (u) => { const f = filas.find((x) => x.representanteId === u.id); const c = await calcularRep(u, f, cfg, ctx);
+      return { representanteId: u.id, nombre: u.fullName, posicion: u.position, configurado: Boolean(f), ...c.d, medicosAporte: c.med.activos, medicos: c.med,
+        etapas: c.z.etapas, equilibrio: c.z.equilibrio, minimo: c.z.minimo, etapa: c.etapa, meta: c.meta, revisar: c.revisar,
+        provincias: c.zona.provincias, plan: c.plan, venta: c.v.publicado ? c.v.venta : null, ventaAlDia: c.v.alDia ?? null, marcas: c.marcas }; }));
     const sum = (k) => r2(items.reduce((s, x) => s + (Number(x[k]) || 0), 0));
     const totales = { medicosAporte: sum('medicosAporte'), paqueteSalarial: sum('paqueteSalarial'), equilibrio: sum('equilibrio'), minimo: sum('minimo'), meta: sum('meta'),
       etapas: [0, 1, 2].map((i) => r2(items.reduce((s, x) => s + x.etapas[i], 0))) };
-    return { config: { ...cfg, medicamentos: medsDe(cfg, cat) }, guardada, actualizado, catalogo: cat, etapas: ETAPAS, items, totales };
+    return { config: { ...cfg, porCategoria: porCategoriaDe(cfg), medicamentos: medsDe(cfg, cat) }, categorias: CATEGORIAS_META, periodo: ctx.periodo, guardada, actualizado, catalogo: cat, etapas: ETAPAS, items, totales };
   }
 
   async function guardarConfig(actor, body) {
@@ -158,7 +308,9 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     permitir(gestion(actor), 'Solo la administración o la gerencia configuran las metas.');
     const u = await users.findUserById(String(representanteId));
     if (!conMeta(u)) throw new HttpError(404, 'Esa persona no es un visitador ni un PVC activo.');
-    const e = {}; const ma = num(body.medicosAporte); const paq = num(body.paqueteSalarial); const et = num(body.etapa);
+    const prev0 = await filaDe(u.id);
+    // Los médicos de aporte ahora se cuentan solos (activos de su zona); el número escrito queda solo como referencia.
+    const e = {}; const ma = body.medicosAporte == null || body.medicosAporte === '' ? Number(prev0?.medicosAporte) || 0 : num(body.medicosAporte); const paq = num(body.paqueteSalarial); const et = num(body.etapa);
     if (!Number.isInteger(ma) || ma < 0 || ma > 2000) e.medicosAporte = 'Escribe cuántos médicos de aporte tiene (número entero).';
     if (!Number.isFinite(paq) || paq < 0 || paq > 10_000_000) e.paqueteSalarial = 'Escribe el paquete salarial en RD$.';
     if (![1, 2, 3].includes(et)) e.etapa = 'Elige la etapa.';
@@ -198,10 +350,10 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const unidadesInfo = { unidadesPublicado: u_.publicado, unidadesAlDia: u_.alDia ?? null };
     const base = { periodo: p, representante: { id: u.id, nombre: u.fullName, posicion: u.position ?? null }, etapasInfo: ETAPAS, territorios: [...ids].map(nombreT).filter(Boolean) };
     if (POSICIONES_META.includes(u.position)) {
-      const f = await filaDe(u.id); const d = datosDe(f); const c = calcularMeta(d, cfg);
-      const v = await ventaDe(ids, p, 'etica');
-      return { ...base, tipo: 'propia', configurado: Boolean(f), medicosAporte: d.medicosAporte, etapa: c.etapa, meta: c.meta, etapas: c.etapas, equilibrio: c.equilibrio, minimo: c.minimo,
-        ...v, ritmo: ritmo(c.meta, v.venta, quedan), ...unidadesInfo, medicamentos: f ? conAvance(unidadesPorMedicamento(c.meta, d.medicosAporte, meds)) : [] };
+      const f = await filaDe(u.id); const ctx = await contexto(p); const c = await calcularRep(u, f, cfg, ctx);
+      return { ...base, tipo: 'propia', configurado: Boolean(f), medicosAporte: c.med.activos, medicos: c.med, etapa: c.etapa, meta: c.meta, etapas: c.z.etapas, equilibrio: c.z.equilibrio, minimo: c.z.minimo,
+        ...c.v, ritmo: ritmo(c.meta, c.v.venta, quedan), ...unidadesInfo, marcas: c.marcas, zona: detalleZona(c, { conBase: gestion(actor) }),
+        medicamentos: f ? conAvance(unidadesPorMedicamento(c.meta, c.med.activos, meds)) : [] };
     }
     // Promotora o vendedor: la meta de cada visitador o PVC de sus territorios (cada uno una vez).
     const equipo = (await data.list('territorioEquipo')).filter((m) => ids.has(m.territorioId) && vigente(m, dia));
@@ -213,8 +365,13 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
       const z = porVis.get(x.id) ?? { representanteId: x.id, nombre: x.fullName, posicion: x.position, territorios: [] };
       z.territorios.push(nombreT(m.territorioId)); porVis.set(x.id, z);
     }
-    const zonas = [...porVis.values()].map((z) => { const f = filas.find((y) => y.representanteId === z.representanteId); const c = calcularMeta(datosDe(f), cfg);
-      return { ...z, configurado: Boolean(f), etapa: c.etapa, meta: c.meta, etapas: c.etapas }; }).sort((a, b) => b.meta - a.meta);
+    const ctx = await contexto(p);
+    const zonas = (await Promise.all([...porVis.values()].map(async (z) => { const f = filas.find((y) => y.representanteId === z.representanteId); const x = todos.find((y) => y.id === z.representanteId);
+      const c = await calcularRep(x, f, cfg, ctx);
+      // Promotora y vendedor: mismas marcas y avance, pero sin los montos que salen del salario del visitador.
+      const marcas = c.marcas.map((m) => (['equilibrio', 'minimo'].includes(m.id) ? { ...m, meta: null, falta: null } : m));
+      return { ...z, configurado: Boolean(f), etapa: c.etapa, meta: c.meta, etapas: c.z.etapas, venta: c.v.publicado ? c.v.venta : null, marcas, medicos: c.med, zona: detalleZona(c, { privado: true }) }; })))
+      .sort((a, b) => b.meta - a.meta);
     const etapas = [0, 1, 2].map((i) => r2(zonas.reduce((s, z) => s + z.etapas[i], 0)));
     const meta = r2(zonas.reduce((s, z) => s + z.meta, 0));
     const v = await ventaDe(ids, p, u.position === 'Vendedor' ? 'vendedor' : 'etica');
