@@ -6436,18 +6436,19 @@ V.metasEtapas = async () => {
   pintarMeds();
   const fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Reglas para todos'),
     h('div', { class: 'me-reglas' }, inp('me-pe', cfg.factorEquilibrio, 'Factor punto de equilibrio (%)'), inp('me-nom', cfg.nomina, 'Retorno: nómina máxima sobre ventas (%)')),
-    h('h3', { style: 'margin:1rem 0 .3rem' }, 'Monto por categoría en cada etapa'),
-    h('div', { class: 'me-matriz', role: 'group', 'aria-label': 'Monto por categoría y etapa' },
-      h('span', {}, 'Categoría'), ...r.etapas.map((y) => h('span', {}, y.nombre)),
-      ...r.categorias.flatMap((c) => [h('strong', {}, c), ...[0, 1, 2].map((i) => h('input', { id: `me-${c}-${i}`, type: 'text', inputmode: 'decimal', value: fmtN.format(cfg.porCategoria[c][i]), 'aria-label': `${c}, ${r.etapas[i].nombre}`, autocomplete: 'off' }))])),
-    h('p', { class: 'hint' }, 'Cada etapa = paquete salarial + Σ (monto de la categoría × % de prescripción de cada medicamento de cada médico de aporte activo, según su último Close Up). Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno. Los médicos se cuentan solos: los de la zona del representante con aporte vigente y medicamentos en C1 a C3.'),
+    h('h3', { style: 'margin:1rem 0 .3rem' }, 'Categorías de Close Up y rangos de % de prescripción'),
+    r.categorias.length ? h('div', { class: 'me-cats' }, ...r.categorias.map((c) => h('div', { class: 'me-cat' },
+      h('div', { class: 'me-cat-cab' }, h('strong', {}, c.etiqueta && c.etiqueta !== c.id ? `${c.id} · ${c.etiqueta}` : c.id), h('span', {}, `Máximo por medicamento: ${R(c.monto)}`)),
+      h('ol', { class: 'me-rangos' }, ...c.rangos.map((x) => h('li', {}, h('span', {}, `${x.desde} % a ${x.hasta} %`), h('strong', {}, x.monto == null ? 'Según su %' : R(x.monto)), h('small', {}, x.pct == null ? `80 % → ${R(c.monto * 0.8)}` : `${fmtN.format(x.pct)} %`)))),
+      c.pctMinimo ? h('small', { class: 'hint' }, `Debajo de ${fmtN.format(c.pctMinimo)} % no suma.`) : null)))
+      : h('div', { class: 'aviso' }, 'Todavía no hay categorías en la configuración de Aportes a médicos.'),
+    h('p', { class: 'hint' }, 'Las categorías y su monto máximo son las mismas de Close Up y Aportes a médicos: se cambian en ', h('a', { href: '#aportes?tipo=anual&sec=config' }, 'Aportes a médicos › Configuración'), '. 1ra etapa = paquete salarial + lo que vale cada medicamento de cada médico de aporte activo según su categoría y su % de prescripción (último Close Up); 2da y 3ra etapa: ese aporte × 2 y × 3. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno.'),
     h('h3', { style: 'margin:1rem 0 .3rem' }, 'Medicamentos priorizados'),
     h('p', { class: 'hint' }, 'Del catálogo cargado, con su precio. Meta en unidades = % del medicamento × meta ÷ precio. Unidades por médico = esas unidades ÷ médicos de aporte.'),
     listaMeds, sumaP, r.guardada ? null : h('p', { class: 'hint' }, 'Estas reglas son las del Excel y todavía no se han guardado.'),
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'submit' }, 'Guardar reglas')));
   fr.addEventListener('submit', async (e) => { e.preventDefault();
-    const porCategoria = Object.fromEntries(r.categorias.map((c) => [c, [0, 1, 2].map((i) => fr.querySelector(`#me-${c}-${i}`).value)]));
-    const body = { porMedico: porCategoria.C1, porCategoria, factorEquilibrio: fr.querySelector('#me-pe').value, nomina: fr.querySelector('#me-nom').value, medicamentos: meds.map((m) => ({ medicamentoId: m.medicamentoId, pct: m.pct })) };
+    const body = { porMedico: cfg.porMedico, factorEquilibrio: fr.querySelector('#me-pe').value, nomina: fr.querySelector('#me-nom').value, medicamentos: meds.map((m) => ({ medicamentoId: m.medicamentoId, pct: m.pct })) };
     const b = fr.querySelector('button[type=submit]'); b.disabled = true;
     try { await api('POST', '/api/metas-etapas/reglas', body); aviso('Listo: reglas guardadas. Las metas se recalcularon.', 'ok'); router(); }
     catch (x) { aviso(x.fields ? Object.values(x.fields).join(' ') : x.message, 'error'); b.disabled = false; } });
@@ -6482,7 +6483,7 @@ V.metasEtapas = async () => {
     return h('li', { class: 'me-rep' },
       h('div', { class: 'me-rep-cab' }, h('div', { class: 'me-rep-nom' }, h('span', { class: 'me-ini', 'aria-hidden': 'true' }, x.nombre.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()), h('div', {}, h('strong', {}, x.nombre), h('small', {}, x.posicion))), h('div', { class: 'me-rep-est' }, chip, nota)),
       h('div', { class: 'me-rep-cuerpo' },
-        h('div', { class: 'me-rep-datos' }, h('div', { class: 'me-med-box' }, h('span', {}, 'Médicos de aporte'), h('strong', {}, `${fmtN.format(x.medicos.activos)} activos de ${fmtN.format(x.medicos.total)}`), h('small', {}, `C1: ${fmtN.format(x.medicos.porCategoria.C1)} · C2: ${fmtN.format(x.medicos.porCategoria.C2)} · C3: ${fmtN.format(x.medicos.porCategoria.C3)}`)), h('label', { class: 'field' }, h('span', {}, 'Paquete salarial (RD$)'), paq), h('label', { class: 'field' }, h('span', {}, 'Etapa'), et)),
+        h('div', { class: 'me-rep-datos' }, h('div', { class: 'me-med-box' }, h('span', {}, 'Médicos de aporte'), h('strong', {}, `${fmtN.format(x.medicos.activos)} activos de ${fmtN.format(x.medicos.total)}`), h('small', {}, Object.entries(x.medicos.porCategoria).map(([k, n]) => `${k}: ${fmtN.format(n)}`).join(' · ') || 'Sin categorías')), h('label', { class: 'field' }, h('span', {}, 'Paquete salarial (RD$)'), paq), h('label', { class: 'field' }, h('span', {}, 'Etapa'), et)),
         h('p', { class: 'hint', style: 'margin:0' }, [x.venta != null ? `Venta del mes: ${R(x.venta)}` : 'Sin reporte de ventas publicado este mes', x.provincias.length ? `Zona: ${x.provincias.join(', ')}` : 'Sin zona asignada', x.plan ? `plan de ruta de ${nombreMesRep(x.plan)}` : 'sin plan de ruta aprobado', x.medicos.closeupMes ? `Close Up de ${nombreMesRep(x.medicos.closeupMes)}` : 'sin Close Up'].join(' · ')),
         tiras),
       h('div', { class: 'me-rep-acc' }, h('a', { class: 'btn-enlace', href: `#miMetaEtapa?representante=${x.representanteId}` }, 'Ver como lo ve'), btn));
@@ -6596,7 +6597,7 @@ V.miMetaEtapa = async () => {
       h('summary', {}, filaL(pv, 'prov')), ...pv.lugares.map((l) => filaL(l, 'lugar')))),
       h('p', { class: 'hint' }, `${zona.plan ? `Base repartida según las tandas del plan de ruta aprobado (${nombreMesRep(zona.plan)}).` : 'Sin plan de ruta aprobado: la base queda en la provincia.'} Los médicos activos suman en el municipio donde trabajan; un lugar sin médicos de aporte solo lleva su parte de la base. El mínimo se reparte en la proporción de la 1ra etapa. ${zona.porLugarPublicado ? 'Venta por lugar: la venta neta del mes repartida según el reporte de ventas por artículo por pueblo.' : 'La venta por lugar sale cuando se publique el reporte de ventas por artículo por pueblo del mes.'}`));
   };
-  const medTxt = (md) => md ? `${fmtN.format(md.activos)} médico(s) de aporte activo(s) de ${fmtN.format(md.total)} · C1: ${fmtN.format(md.porCategoria.C1)} · C2: ${fmtN.format(md.porCategoria.C2)} · C3: ${fmtN.format(md.porCategoria.C3)}${md.closeupMes ? ` (Close Up de ${nombreMesRep(md.closeupMes)})` : ''}` : '';
+  const medTxt = (md) => md ? `${fmtN.format(md.activos)} médico(s) de aporte activo(s) de ${fmtN.format(md.total)}${Object.entries(md.porCategoria).map(([k, n]) => ` · ${k}: ${fmtN.format(n)}`).join('')}${md.closeupMes ? ` (Close Up de ${nombreMesRep(md.closeupMes)})` : ''}` : '';
   // Promotora o vendedor: elige la zona de cada visitador o PVC.
   const zSel = r.tipo === 'suma' ? (r.zonas.find((z) => z.representanteId === q.zona) ?? r.zonas[0]) : null;
   const selZona = r.tipo === 'suma' && r.zonas.length > 1 ? segmentos('Zona', r.zonas.map((z) => [z.representanteId, z.nombre]), zSel.representanteId, (id) => irA('miMetaEtapa', { ...q, zona: id })) : null;

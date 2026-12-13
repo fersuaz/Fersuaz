@@ -762,7 +762,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/desempeno\/articulos\/([\w-]+)\/publicar$/, async ({ me, p }) => ({ item: await desArt.publicar(me, p[1]) }));
   ruta('POST', /^\/api\/desempeno\/articulos\/([\w-]+)\/descartar$/, async ({ me, p }) => ({ item: await desArt.descartar(me, p[1]) }));
   ruta('GET', /^\/api\/desempeno\/articulos\/([\w-]+)\/original$/, async ({ me, p }) => ({ raw: await desArt.original(me, p[1]) }));
-  const metasEtapas = createMetasEtapas({ articulos: desArt, data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()) });
+  const metasEtapas = createMetasEtapas({ articulos: desArt, data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()),
+    categoriasAporte: async () => ((await data.list('aporteConfigs', { tipo: 'anual' })).sort((x, y) => Number(y.version) - Number(x.version))[0]?.config?.categorias ?? []) });
   ruta('GET', '/api/metas-etapas', async ({ me }) => metasEtapas.listar(me));
   ruta('POST', '/api/metas-etapas/reglas', async ({ me, body }) => metasEtapas.guardarConfig(me, body ?? {}));
   ruta('POST', /^\/api\/metas-etapas\/representante\/([\w-]+)$/, async ({ me, p, body }) => metasEtapas.guardarRepresentante(me, p[1], body ?? {}));
