@@ -27,28 +27,47 @@ export const ETAPAS = Object.freeze([
 /** Nombres del Excel: si están en el catálogo, son los priorizados iniciales (20 % cada uno). */
 export const MEDICAMENTOS_EXCEL = Object.freeze(['Ciprosay', 'Zitrosay', 'Lisin Prenatal', 'Ketoflax Clin', 'Acetafer 750']);
 export const CONFIG_INICIAL = Object.freeze({ porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos: [] });
-/** Categorías de Close Up que suben las etapas. */
-export const CATEGORIAS_META = Object.freeze(['C1', 'C2', 'C3']);
-/** Monto de cada categoría por etapa. Sin configurar: el mismo RD$ por médico de cada etapa. */
-export const porCategoriaDe = (cfg) => Object.fromEntries(CATEGORIAS_META.map((c) => [c, (cfg?.porCategoria?.[c] ?? cfg?.porMedico ?? CONFIG_INICIAL.porMedico).map(Number)]));
+/**
+ * Lo que vale un medicamento de un médico activo en la meta, según su categoría (las de Close Up y Aportes, con su
+ * monto máximo) y su % de prescripción, en 4 rangos: 1–25 % → 25 % del máximo; 26–50 % → 50 %; 51–75 % → 75 %;
+ * 76–100 % → su mismo % (80 % → 80 % del máximo; solo el 100 % da el máximo). Una categoría con otro número de
+ * rangos en Aportes se parte igual (el último, proporcional). Por debajo del % mínimo de la categoría no suma.
+ */
+export function valorMedicamento(cat, pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0)); const max = Math.max(0, Number(cat?.monto) || 0);
+  if (!cat || cat.elegible === false || p <= 0 || p < (Number(cat.pctMinimo) || 0)) return 0;
+  const n = cat.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4;
+  const nivel = Math.max(1, Math.min(n, Math.ceil(p / (100 / n) - 1e-3)));
+  return r2(nivel === n ? (max * p) / 100 : (max * nivel) / n);
+}
+/** Rangos de una categoría para mostrarlos: [{ desde, hasta, pct (null = su mismo %), monto }]. */
+export function rangosDe(cat) {
+  const n = cat?.modo === 'rangos' ? Math.max(2, Math.min(7, Number(cat.rangos) || 4)) : 4; const max = Number(cat?.monto) || 0; const t = 100 / n;
+  return Array.from({ length: n }, (_, i) => ({ desde: i ? Math.floor(t * i) + 1 : 1, hasta: Math.round(t * (i + 1)), pct: i === n - 1 ? null : r2((100 * (i + 1)) / n), monto: i === n - 1 ? null : r2((max * (i + 1)) / n) }));
+}
+/** Multiplicadores de la 2da y 3ra etapa sobre la 1ra (RD$ por médico de cada etapa ÷ el de la 1ra: 1, 2 y 3). */
+const multiplicadores = (cfg) => { const pm = (cfg?.porMedico ?? CONFIG_INICIAL.porMedico).map(Number); return pm.map((x) => (pm[0] ? x / pm[0] : 1)); };
 
-/** Lo que un médico activo suma a cada etapa: Σ monto de la categoría × % de prescripción de cada medicamento. */
-export function aporteMedico(items, montos) {
-  return [0, 1, 2].map((e) => r2((items ?? []).reduce((a, i) => a + (montos[i.categoria] ? montos[i.categoria][e] * (Number(i.pct) || 0) / 100 : 0), 0)));
+/** Lo que un médico activo suma a cada etapa: Σ valor de cada medicamento × el multiplicador de la etapa. */
+export function aporteMedico(items, categorias, cfg = CONFIG_INICIAL) {
+  const cats = new Map((categorias ?? []).map((c) => [c.id, c]));
+  const uno = (items ?? []).reduce((a, i) => a + valorMedicamento(cats.get(i.categoria), i.pct), 0);
+  return multiplicadores(cfg).map((m) => r2(uno * m));
 }
 
 /**
  * Meta de la zona de un visitador o PVC, por provincia y lugar.
  * - Equilibrio (paquete ÷ factor) y mínimo (paquete ÷ % de nómina): fijos mientras no cambie el paquete.
  * - Base sin médicos: paquete ÷ provincias de la zona; dentro de la provincia, según las tandas del plan de ruta.
- * - Cada etapa = paquete + lo que suman los médicos activos (en el municipio donde trabajan).
+ * - 1ra etapa = paquete + lo que valen los medicamentos de los médicos activos (categoría y rango de % de Close Up);
+ *   2da y 3ra: ese aporte × 2 y × 3. Los médicos suman en el municipio donde trabajan.
  * - Equilibrio y mínimo de cada lugar: en la proporción de su 1ra etapa (un lugar sin médicos lleva poco).
  * - Venta de cada lugar: la venta neta oficial repartida según el reporte por pueblo (unidades × precio).
  * `tandas`: [{ provincia, municipio, lugar }]; `medicos`: [{ provincia, municipio, items }] (solo activos);
  * `estimado`: Map "provincia|municipio" → RD$ (o null si no hay reporte por pueblo).
  */
-export function metaZona({ paquete = 0, cfg = CONFIG_INICIAL, provincias = [], tandas = [], medicos = [], venta = 0, estimado = null }) {
-  const paq = Number(paquete) || 0; const montos = porCategoriaDe(cfg);
+export function metaZona({ paquete = 0, cfg = CONFIG_INICIAL, categorias = [], provincias = [], tandas = [], medicos = [], venta = 0, estimado = null }) {
+  const paq = Number(paquete) || 0;
   const equilibrio = cfg.factorEquilibrio ? r2(paq / (cfg.factorEquilibrio / 100)) : 0;
   const minimo = cfg.nomina ? r2(paq / (cfg.nomina / 100)) : 0;
   const provs = [...new Set(provincias)];
@@ -61,7 +80,7 @@ export function metaZona({ paquete = 0, cfg = CONFIG_INICIAL, provincias = [], t
   for (const t of tandas) if (provs.includes(t.provincia) && t.municipio) fila(t.provincia, t.municipio, t.lugar).tandas += 1;
   for (const m of medicos) {
     if (!provs.includes(m.provincia)) continue;
-    const f = fila(m.provincia, m.municipio); const a = aporteMedico(m.items, montos);
+    const f = fila(m.provincia, m.municipio); const a = aporteMedico(m.items, categorias, cfg);
     f.medicos += 1; f.aporte = f.aporte.map((x, i) => r2(x + a[i]));
   }
   if (estimado) for (const [k, monto] of estimado) {
@@ -157,15 +176,6 @@ export function validarConfig(body, catalogo) {
   if (pm.length !== 3 || pm.some((x) => !Number.isFinite(x) || x < 0 || x > 10_000_000)) e.porMedico = 'Escribe el monto por médico de las tres etapas.';
   else if (!(pm[0] <= pm[1] && pm[1] <= pm[2])) e.porMedico = 'Cada etapa debe ser igual o mayor que la anterior.';
   out.porMedico = pm.map(r2);
-  if (body?.porCategoria) {
-    out.porCategoria = {};
-    for (const c of CATEGORIAS_META) {
-      const xs = Array.isArray(body.porCategoria[c]) ? body.porCategoria[c].map(num) : [];
-      if (xs.length !== 3 || xs.some((x) => !Number.isFinite(x) || x < 0 || x > 10_000_000)) { e.porCategoria = `Escribe los tres montos de ${c}.`; continue; }
-      if (!(xs[0] <= xs[1] && xs[1] <= xs[2])) { e.porCategoria = `En ${c}, cada etapa debe ser igual o mayor que la anterior.`; continue; }
-      out.porCategoria[c] = xs.map(r2);
-    }
-  }
   for (const [k, txt] of [['factorEquilibrio', 'El factor del punto de equilibrio'], ['nomina', 'El % de nómina sobre ventas']]) {
     const v = num(body?.[k]);
     if (!Number.isFinite(v) || v <= 0 || v > 100) e[k] = `${txt} va de 0.1 a 100 %.`; else out[k] = r2(v);
@@ -189,7 +199,7 @@ export function validarConfig(body, catalogo) {
   return out;
 }
 
-export function createMetasEtapas({ data, users, audit = async () => {}, territorios, articulos = null, hoy }) {
+export function createMetasEtapas({ data, users, audit = async () => {}, territorios, articulos = null, hoy, categoriasAporte = async () => [] }) {
   const activo = (u) => u?.status === 'activo';
   const gestion = (u) => activo(u) && ['administrador', 'gerencia'].includes(u.role);
   const permitir = (ok, msg = 'No tienes permiso para esto.') => { if (!ok) throw new HttpError(403, msg); };
@@ -219,7 +229,8 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const [zonas, planes, parts, medicos, closeups, todos] = await Promise.all([data.list('zonas'), data.list('planesRuta'), data.list('aporteParticipaciones'),
       data.list('medicos'), data.list('closeupReportes'), users.listUsers()]);
     const lugar = articulos?.montoPorLugar ? await articulos.montoPorLugar(periodo) : { publicado: false, porLugar: new Map() };
-    return { periodo, dia: hoy(), zonas, planes, parts, medicos, closeups, todos, lugar };
+    const categorias = (await categoriasAporte()).filter((c) => c.elegible !== false);
+    return { periodo, dia: hoy(), zonas, planes, parts, medicos, closeups, todos, lugar, categorias };
   }
   /** Zona real (sin los municipios que cubre otro representante de su misma posición). */
   function zonaReal(u, ctx) {
@@ -239,11 +250,11 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const ultimo = new Map();
     for (const c of ctx.closeups) { if (c.mes > ctx.periodo) continue; const u = ultimo.get(c.medicoId); if (!u || c.mes > u.mes) ultimo.set(c.medicoId, c); }
     const enZona = ctx.medicos.filter((m) => vivos.has(m.id) && !m.fusionadoCon && dentroDeZona(zona, m.provincia, m.municipio));
-    const activos = []; const porCategoria = Object.fromEntries(CATEGORIAS_META.map((c) => [c, 0])); let closeupMes = null;
+    const ids = ctx.categorias.map((c) => c.id); const activos = []; const porCategoria = Object.fromEntries(ids.map((c) => [c, 0])); let closeupMes = null;
     for (const m of enZona) {
       if (!vigentes.has(m.id)) continue;
       const cu = ultimo.get(m.id);
-      const items = (cu?.items ?? []).filter((i) => CATEGORIAS_META.includes(i.categoria) && Number(i.pct) > 0);
+      const items = (cu?.items ?? []).filter((i) => ids.includes(i.categoria) && Number(i.pct) > 0);
       if (!items.length) continue;
       if (!closeupMes || cu.mes > closeupMes) closeupMes = cu.mes;
       for (const c of new Set(items.map((i) => i.categoria))) porCategoria[c] += 1;
@@ -263,7 +274,7 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const ids = (await territorios.visiblesPara(u)) ?? new Set();
     const v = await ventaDe(ids, ctx.periodo, 'etica');
     const d = datosDe(f);
-    const z = metaZona({ paquete: d.paqueteSalarial, cfg, provincias: zona.provincias, tandas, medicos: med.activos, venta: v.venta, estimado: ctx.lugar.publicado ? ctx.lugar.porLugar : null });
+    const z = metaZona({ paquete: d.paqueteSalarial, cfg, categorias: ctx.categorias, provincias: zona.provincias, tandas, medicos: med.activos, venta: v.venta, estimado: ctx.lugar.publicado ? ctx.lugar.porLugar : null });
     const marcas = [['equilibrio', 'Punto de equilibrio', z.equilibrio], ['minimo', 'Mínimo recomendado', z.minimo], ['etapa1', '1ra etapa', z.etapas[0]], ['etapa2', '2da etapa', z.etapas[1]], ['etapa3', '3ra etapa', z.etapas[2]]]
       .map(([id, nombre, meta]) => ({ id, nombre, meta, logrado: v.publicado ? v.venta >= meta : null, falta: v.publicado ? r2(Math.max(0, meta - v.venta)) : null }));
     return { ids, d, zona, med: { total: med.total, activos: med.activos.length, inactivos: med.inactivos, porCategoria: med.porCategoria, closeupMes: med.closeupMes }, plan, z, v, marcas,
@@ -291,7 +302,7 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
     const sum = (k) => r2(items.reduce((s, x) => s + (Number(x[k]) || 0), 0));
     const totales = { medicosAporte: sum('medicosAporte'), paqueteSalarial: sum('paqueteSalarial'), equilibrio: sum('equilibrio'), minimo: sum('minimo'), meta: sum('meta'),
       etapas: [0, 1, 2].map((i) => r2(items.reduce((s, x) => s + x.etapas[i], 0))) };
-    return { config: { ...cfg, porCategoria: porCategoriaDe(cfg), medicamentos: medsDe(cfg, cat) }, categorias: CATEGORIAS_META, periodo: ctx.periodo, guardada, actualizado, catalogo: cat, etapas: ETAPAS, items, totales };
+    return { config: { ...cfg, medicamentos: medsDe(cfg, cat) }, categorias: ctx.categorias.map((c) => ({ id: c.id, etiqueta: c.etiqueta, monto: Number(c.monto) || 0, pctMinimo: Number(c.pctMinimo) || 0, rangos: rangosDe(c) })), periodo: ctx.periodo, guardada, actualizado, catalogo: cat, etapas: ETAPAS, items, totales };
   }
 
   async function guardarConfig(actor, body) {
