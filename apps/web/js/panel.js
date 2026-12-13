@@ -3819,12 +3819,12 @@ V.desMetas = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const periodo = q.periodo || (() => { const [y, m] = hoy().slice(0, 7).split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; })();
   const r = await api('GET', `/api/desempeno/metas?periodo=${periodo}`);
-  const ed = r.puedeEditar;
+  const ed = r.puedeEditar; const auto = r.automatica;
   const mes = h('input', { type: 'month', id: 'dm-mes', value: periodo }); mes.addEventListener('change', () => mes.value && irA('desMetas', { periodo: mes.value }));
-  const gen = h('input', { id: 'dm-general', inputmode: 'decimal', value: r.general ?? '', placeholder: r.objetivosArchivo ? String(r.objetivosArchivo) : '0.00', disabled: !ed });
+  const gen = h('input', { id: 'dm-general', inputmode: 'decimal', value: r.general ?? '', placeholder: r.objetivosArchivo ? String(r.objetivosArchivo) : '0.00', disabled: !ed || auto, ...(auto ? { readonly: true, title: 'Suma de las metas de Metas por etapas' } : {}) });
   const conRD = (input) => h('div', { class: 'dm-rd' }, h('span', { 'aria-hidden': 'true' }, 'RD$'), input);
   const inputs = r.items.map((x) => ({ x,
-    base: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Meta base de ${x.codigo} ${x.nombre}`, value: x.metaBase ?? '', placeholder: '0.00', disabled: !ed }),
+    base: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Meta base de ${x.codigo} ${x.nombre}`, value: x.metaBase ?? '', placeholder: '0.00', disabled: !ed || auto, ...(auto ? { readonly: true } : {}) }),
     aj: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Reajuste de ${x.codigo} ${x.nombre}`, value: x.reajuste || '', placeholder: '0.00', disabled: !ed }),
     tot: h('strong', { class: 'dm-tot' }), barra: h('span', {}) }));
   const val = (i) => Number(String(i.value).replace(/,/g, '')) || 0;
@@ -3847,11 +3847,11 @@ V.desMetas = async () => {
   const err = h('p', { class: 'error', role: 'alert' });
   const b = h('button', { class: 'btn', type: 'submit' }, `Guardar metas de ${nombreMesRep(periodo)}`);
   const kpis = h('div', { class: 'mv-kpis dm-kpis' },
-    h('div', { class: 'mv-kpi principal' }, h('span', {}, `Meta general de ${nombreMesRep(periodo)}`), k.gen, h('small', {}, r.generalFuente === 'oficial' ? 'Meta oficial de la gerencia' : r.objetivosArchivo ? `Objetivos del archivo: ${RD(r.objetivosArchivo)}` : 'Sin meta todavía')),
+    h('div', { class: 'mv-kpi principal' }, h('span', {}, `Meta general de ${nombreMesRep(periodo)}`), k.gen, h('small', {}, r.generalFuente === 'etapas' ? 'Suma de Metas por etapas' : r.generalFuente === 'oficial' ? 'Meta oficial de la gerencia' : r.objetivosArchivo ? `Objetivos del archivo: ${RD(r.objetivosArchivo)}` : 'Sin meta todavía')),
     h('div', { class: 'mv-kpi' }, h('span', {}, 'Suma de metas base'), k.base, h('small', {}, `${fmtN.format(inputs.length)} territorio(s)`)),
     difCard,
     h('div', { class: 'mv-kpi' }, h('span', {}, 'Meta total con reajustes'), k.tot, h('small', {}, ['Reajustes: ', k.aj])));
-  const repartir = ed && r.items.some((x) => x.propuesta != null) ? h('button', { class: 'btn-sec', type: 'button', onclick: () => { inputs.forEach((i, n) => { i.base.value = r.items[n].propuesta ?? 0; }); recalcular(); } }, 'Repartir según los objetivos del archivo') : null;
+  const repartir = ed && !auto && r.items.some((x) => x.propuesta != null) ? h('button', { class: 'btn-sec', type: 'button', onclick: () => { inputs.forEach((i, n) => { i.base.value = r.items[n].propuesta ?? 0; }); recalcular(); } }, 'Repartir según los objetivos del archivo') : null;
   const cabecera = h('section', { class: 'tarjeta dm-cab' },
     h('div', { class: 'field' }, h('label', { for: 'dm-mes' }, 'Mes'), mes),
     h('div', { class: 'field' }, h('label', { for: 'dm-general' }, 'Meta general del mes'), conRD(gen)),
@@ -3859,16 +3859,18 @@ V.desMetas = async () => {
   const lista = h('section', { class: 'tarjeta dm-lista' },
     h('div', { class: 'dm-fila dm-encabezado', 'aria-hidden': 'true' }, ...['Territorio', 'Objetivo del archivo', 'Meta base', 'Reajuste', 'Meta total'].map((t) => h('span', {}, t))),
     h('ul', { class: 'dm-filas' }, ...inputs.map((i) => h('li', { class: 'dm-fila' },
-      h('div', { class: 'dm-terr' }, h('span', { class: 'dt-cod' }, i.x.codigo), h('span', {}, i.x.nombre)),
+      h('div', { class: 'dm-terr' }, h('span', { class: 'dt-cod' }, i.x.codigo), h('span', {}, i.x.nombre, auto ? h('small', { class: 'dm-reps' }, i.x.reps.length ? i.x.reps.map((y) => `${y.nombre} (${y.posicion}): ${RD(y.monto)}`).join(' · ') : 'Sin visitador ni PVC con meta') : null)),
       h('div', { class: 'dm-obj' }, h('small', {}, 'Objetivo del archivo'), i.x.objetivoArchivo != null ? RD(i.x.objetivoArchivo) : '—'),
       h('label', { class: 'dm-campo' }, h('small', {}, 'Meta base'), conRD(i.base)),
       h('label', { class: 'dm-campo' }, h('small', {}, 'Reajuste'), conRD(i.aj)),
       h('div', { class: 'dm-total' }, h('small', {}, 'Meta total'), i.tot, h('div', { class: 'dm-barra', 'aria-hidden': 'true' }, i.barra))))),
-    h('p', { class: 'hint' }, 'La meta es la misma para el vendedor, el visitador y el promotor del territorio. Los reajustes se suman a la meta base y no entran en el cuadre con la meta general.'));
+    h('p', { class: 'hint' }, auto ? 'La meta base de cada territorio sale sola de Metas por etapas: la meta de cada visitador o PVC de su equipo, según dónde quedan sus provincias y municipios. Cambia sola cada mes con los médicos de aporte activos y el Close Up. Aquí solo se escribe el reajuste, con su motivo.' : 'La meta es la misma para el vendedor, el visitador y el promotor del territorio. Los reajustes se suman a la meta base y no entran en el cuadre con la meta general.'));
   const pie = ed ? h('div', { class: 'tarjeta dm-pie' },
     h('div', { class: 'field' }, h('label', { for: 'dm-motivo' }, 'Motivo del cambio (queda en el historial)'), motivo),
     h('div', { class: 'dm-pie-fin' }, estado, b), err) : h('p', { class: 'vista-sub' }, 'Tu rol solo consulta las metas.');
-  const form = h('form', { class: 'dm-form', novalidate: true }, cabecera, kpis, lista, pie);
+  const avisoAuto = auto ? h('div', { class: 'aviso info' }, 'Calculada desde Metas por etapas. ', h('a', { href: '#metasEtapas' }, 'Ir a Metas por etapas'),
+    r.sinTerritorio.length ? `. Sin territorio en su equipo (no entran): ${r.sinTerritorio.map((y) => y.nombre).join(', ')}.` : '.') : null;
+  const form = h('form', { class: 'dm-form', novalidate: true }, avisoAuto, cabecera, kpis, lista, pie);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
     b.disabled = true;

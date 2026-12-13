@@ -379,5 +379,38 @@ export function createMetasEtapas({ data, users, audit = async () => {}, territo
       medicamentos: conAvance(unidadesPorMedicamento(meta, 0, meds).map(({ porMedico, quincena, semana, dia: dd, ...m }) => m)) };
   }
 
-  return { listar, guardarConfig, guardarRepresentante, vista };
+  /**
+   * Meta base de cada territorio desde Metas por etapas: la meta (etapa actual) de cada visitador o PVC configurado,
+   * puesta en los territorios de su equipo según dónde quedan sus lugares (provincia y municipio). Lo que no cae en
+   * ninguno (o un representante sin zona) se reparte igual entre sus territorios. Sin equipo: queda fuera y se avisa.
+   */
+  async function porTerritorio(periodo) {
+    const cat = await catalogo(); const { cfg } = await leerConfig(cat);
+    const ctx = await contexto(periodo); const dia = hoy();
+    const [filas, equipo, ts] = await Promise.all([data.list('metasRepresentante'), data.list('territorioEquipo'), data.list('territorios')]);
+    const activos = new Map(ts.filter((t) => t.estado !== 'inactivo').map((t) => [t.id, t]));
+    const out = new Map(); const sinTerritorio = [];
+    const sumar = (tid, rep, monto) => { const x = out.get(tid) ?? { base: 0, reps: [] }; x.base = r2(x.base + monto); const y = x.reps.find((z) => z.representanteId === rep.id);
+      if (y) y.monto = r2(y.monto + monto); else x.reps.push({ representanteId: rep.id, nombre: rep.fullName, posicion: rep.position, monto: r2(monto) }); out.set(tid, x); };
+    for (const u of ctx.todos.filter(conMeta)) {
+      const f = filas.find((x) => x.representanteId === u.id); if (!f) continue;
+      const c = await calcularRep(u, f, cfg, ctx); const k = c.etapa - 1;
+      const tids = [...new Set(equipo.filter((m) => m.representanteId === u.id && vigente(m, dia) && activos.has(m.territorioId)).map((m) => m.territorioId))];
+      if (!tids.length) { sinTerritorio.push({ representanteId: u.id, nombre: u.fullName, meta: c.meta }); continue; }
+      const cubre = (t, prov, mun) => (t.lugares ?? []).some((l) => l.provincia === prov && (!(l.municipios ?? []).length || (mun && l.municipios.includes(mun))));
+      let puesto = 0;
+      for (const pv of c.z.provincias) for (const l of pv.lugares) {
+        const tid = tids.find((id) => cubre(activos.get(id), l.provincia, l.municipio));
+        if (!tid) continue;
+        sumar(tid, u, l.etapas[k]); puesto += l.etapas[k];
+      }
+      const resto = r2(c.meta - puesto);
+      // Centavos de redondeo: al territorio donde más quedó; un resto real: parejo entre sus territorios.
+      if (Math.abs(resto) < 1) { if (resto) { const mayor = tids.reduce((a, id) => ((out.get(id)?.reps.find((y) => y.representanteId === u.id)?.monto ?? 0) > (out.get(a)?.reps.find((y) => y.representanteId === u.id)?.monto ?? 0) ? id : a), tids[0]); sumar(mayor, u, resto); } }
+      else for (const tid of tids) sumar(tid, u, resto / tids.length);
+    }
+    return { porTerritorio: out, sinTerritorio };
+  }
+
+  return { listar, guardarConfig, guardarRepresentante, vista, porTerritorio };
 }

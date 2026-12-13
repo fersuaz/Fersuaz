@@ -12,7 +12,7 @@ const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 /** Meta general que el negocio fijó por período (prevalece sobre los objetivos del archivo). */
 export const METAS_GENERALES_INICIALES = Object.freeze({ '2026-11': 5940000 });
 
-export function createDesempenoResultados({ data, users, audit, territorios, hoy }) {
+export function createDesempenoResultados({ data, users, audit, territorios, hoy, metasAuto = null }) {
   const activo = (u) => u?.status === 'activo';
   const permitir = (ok, msg = 'No tienes permiso para esto.') => { if (!ok) throw new HttpError(403, msg); };
   const invalido = (f) => { throw new HttpError(422, 'Revisa los campos marcados.', f); };
@@ -31,26 +31,45 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     const lineas = await data.list('reportesVentasLineas', { reporteId: r.id });
     return { reporte: r, porTerritorio: new Map(lineas.filter((l) => l.territorioId).map((l) => [l.territorioId, l])) };
   }
-  async function metasDe(periodo) { return new Map((await data.list('metasTerritorio', { periodo })).map((m) => [m.territorioId, m])); }
+  /**
+   * Metas por territorio. La meta base sale sola de Metas por etapas: en el mes en curso y los siguientes, al momento;
+   * en los meses pasados, la que quedó guardada al cerrar (o, si no se guardó, la calculada). El reajuste es manual.
+   */
+  /** Metas por etapas del período, solo si ya hay algún visitador o PVC configurado con territorio (si no, modo manual). */
+  async function autoDe(periodo) { if (!metasAuto) return null; const a = await metasAuto(periodo); return a.porTerritorio.size ? a : null; }
+  async function metasDe(periodo) {
+    const guardadas = new Map((await data.list('metasTerritorio', { periodo })).map((m) => [m.territorioId, m]));
+    const a = await autoDe(periodo); if (!a) return guardadas;
+    const auto = a.porTerritorio;
+    const vivo = periodo >= hoy().slice(0, 7);
+    const out = new Map();
+    for (const [tid, m] of guardadas) out.set(tid, vivo && auto ? { ...m, metaBase: auto.get(tid)?.base ?? 0 } : m);
+    for (const [tid, a] of auto ?? []) if (!out.has(tid)) out.set(tid, { territorioId: tid, metaBase: a.base, reajuste: 0, auto: true });
+    return out;
+  }
 
   // ------------------------------------------------------------------ metas
   async function verMetas(actor, { periodo } = {}) {
     permitir(consulta(actor), 'Solo la gestión ve la configuración de metas.');
     periodoValido(periodo);
-    const [ts, ms, g, pub] = await Promise.all([data.list('territorios'), metasDe(periodo), metaGeneral(periodo), publicado(periodo)]);
+    const [ts, ms, g0, pub, auto] = await Promise.all([data.list('territorios'), metasDe(periodo), metaGeneral(periodo), publicado(periodo), autoDe(periodo)]);
     // Objetivos del archivo: del reporte publicado o, si no hay, de la última carga del mes.
     let fuente = pub;
     if (!fuente) { const u = (await data.list('reportesVentas', { periodo })).filter((r) => r.estado !== 'descartado').sort((a, b) => b.version - a.version)[0]; if (u) fuente = { porTerritorio: new Map((await data.list('reportesVentasLineas', { reporteId: u.id })).filter((l) => l.territorioId).map((l) => [l.territorioId, l])) }; }
     const filas = ts.filter((t) => t.estado === 'activo').sort(ordenTerritorio).map((t) => {
       const m = ms.get(t.id); const obj = fuente?.porTerritorio.get(t.id)?.objetivoArchivo ?? null;
-      return { territorioId: t.id, codigo: t.codigo, nombre: t.nombre, objetivoArchivo: obj, metaBase: m?.metaBase ?? null, reajuste: m?.reajuste ?? 0, meta: m ? r2(m.metaBase + (m.reajuste ?? 0)) : null, motivo: m?.motivo ?? null };
+      return { territorioId: t.id, codigo: t.codigo, nombre: t.nombre, objetivoArchivo: obj, metaBase: m?.metaBase ?? (auto ? 0 : null), reajuste: m?.reajuste ?? 0, meta: m ? r2(m.metaBase + (m.reajuste ?? 0)) : auto ? 0 : null, motivo: m?.motivo ?? null,
+        reps: auto?.porTerritorio.get(t.id)?.reps ?? [] };
     });
+    // Con Metas por etapas, la meta general es la suma de las metas base (no se escribe).
+    const g = auto ? { meta: r2(filas.reduce((s, f) => s + (f.metaBase ?? 0), 0)), fuente: 'etapas' } : g0;
     const propuesta = g.meta ? repartir(g.meta, filas.map((f) => f.objetivoArchivo ?? 0)) : null;
     const sumaBase = r2(filas.reduce((s, f) => s + (f.metaBase ?? 0), 0));
     return { periodo, general: g.meta, generalFuente: g.fuente, generalMotivo: g.motivo ?? null, puedeEditar: edita(actor), publicado: Boolean(pub),
       objetivosArchivo: r2(filas.reduce((s, f) => s + (f.objetivoArchivo ?? 0), 0)), sumaBase, sumaReajustes: r2(filas.reduce((s, f) => s + (f.reajuste ?? 0), 0)),
       cuadra: g.meta != null && Math.abs(sumaBase - g.meta) < 0.01,
-      items: filas.map((f, i) => ({ ...f, propuesta: propuesta && filas.some((x) => x.objetivoArchivo) ? propuesta[i] : null })) };
+      automatica: Boolean(auto), sinTerritorio: auto?.sinTerritorio ?? [],
+      items: filas.map((f, i) => ({ ...f, propuesta: !auto && propuesta && filas.some((x) => x.objetivoArchivo) ? propuesta[i] : null })) };
   }
 
   async function guardarMetas(actor, { periodo, general, metas, motivo } = {}) {
@@ -58,10 +77,12 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     periodoValido(periodo);
     const e = {}; const mot = String(motivo ?? '').trim().slice(0, 300);
     if (mot.length < 3) e.motivo = 'Escribe el motivo del cambio (queda en el historial).';
-    const g = Number(String(general ?? '').replace(/,/g, ''));
-    if (!(g > 0 && g < 1e10)) e.general = 'Escribe la meta general del mes en RD$.';
+    const auto = (await autoDe(periodo))?.porTerritorio ?? null;
     const ts = new Map((await data.list('territorios')).map((t) => [t.id, t]));
-    const lista = Array.isArray(metas) ? metas : [];
+    // Con Metas por etapas la meta base no se escribe: se guarda la calculada (queda como foto del mes) y solo cambia el reajuste.
+    const lista = (Array.isArray(metas) ? metas : []).map((m) => (auto && ts.has(m?.territorioId) ? { ...m, metaBase: auto.get(m.territorioId)?.base ?? 0 } : m));
+    const g = auto ? r2(lista.reduce((s, m) => s + (Number(m.metaBase) || 0), 0)) : Number(String(general ?? '').replace(/,/g, ''));
+    if (!auto && !(g > 0 && g < 1e10)) e.general = 'Escribe la meta general del mes en RD$.';
     const limpias = [];
     lista.forEach((m, i) => {
       const base = Number(String(m?.metaBase ?? '').replace(/,/g, '')); const aj = m?.reajuste === '' || m?.reajuste == null ? 0 : Number(String(m.reajuste).replace(/,/g, ''));
@@ -71,7 +92,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
       else limpias.push({ territorioId: m.territorioId, metaBase: r2(base), reajuste: r2(aj) });
     });
     if (!limpias.length && !Object.keys(e).length) e.metas = 'Escribe la meta de los territorios.';
-    if (!Object.keys(e).length) {
+    if (!auto && !Object.keys(e).length) {
       const suma = r2(limpias.reduce((s, m) => s + m.metaBase, 0));
       if (Math.abs(suma - g) >= 0.01) e.metas = `Las metas base suman ${suma.toLocaleString('es-DO', { minimumFractionDigits: 2 })} y la meta general es ${g.toLocaleString('es-DO', { minimumFractionDigits: 2 })}: deben ser iguales. Los reajustes van aparte.`;
     }
@@ -79,7 +100,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     const antesG = (await data.list('metasGenerales', { periodo }))[0];
     if (antesG) await data.update('metasGenerales', antesG.id, { meta: r2(g), motivo: mot, actualizadoPor: actor.id });
     else await data.insert('metasGenerales', { periodo, meta: r2(g), motivo: mot, actualizadoPor: actor.id });
-    const actuales = await metasDe(periodo); const cambios = [];
+    const actuales = new Map((await data.list('metasTerritorio', { periodo })).map((m) => [m.territorioId, m])); const cambios = [];
     for (const m of limpias) {
       const a = actuales.get(m.territorioId);
       if (a && a.metaBase === m.metaBase && (a.reajuste ?? 0) === m.reajuste) continue;

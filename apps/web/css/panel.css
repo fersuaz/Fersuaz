@@ -2826,3 +2826,6 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .me-tile.no { background: #FBEDE9; box-shadow: inset 0 0 0 1.5px #C0462C; } .me-tile.no span, .me-tile.no strong, .me-tile.no small { color: #9E3820; }
 .me-tile.actual { outline: 3px solid #3085AC; outline-offset: 1px; }
 .me-matriz + .hint { margin-top: .8rem; }
+.dm-fila .dm-reps, .dm-fila small.dm-reps { display: block; font-size: .75rem; color: #52677A; margin-top: .15rem; }
+.dm-terr { align-items: flex-start; }
+.dm-num[readonly], .dm-rd input[readonly] { background: #F5F8FB; color: #003463; font-weight: 600; }

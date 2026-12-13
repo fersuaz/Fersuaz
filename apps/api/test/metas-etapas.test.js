@@ -156,6 +156,15 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     assert.deepEqual([s.meta, s.etapas, s.venta], [132000, [132000, 159000, 186000], 95000]);
     assert.deepEqual(s.zonas.map((z) => z.nombre), ['vis Ejemplo', 'pvc Ejemplo']);
     assert.doesNotMatch(JSON.stringify(s), /paquete|medicosAporte|"base":\d|111111|400000|180555|650000/);
+    // Configuración de metas: la meta base de cada territorio sale de Metas por etapas; solo el reajuste es manual.
+    const cm = (await call('GET', '/api/desempeno/metas?periodo=2026-12', null, ger.t)).body;
+    assert.equal(cm.automatica, true);
+    assert.deepEqual(cm.items.map((i) => [i.codigo, i.metaBase]), [['T1', 67000], ['T2', 65000]]);
+    assert.equal(cm.general, 132000);
+    assert.deepEqual(cm.items[0].reps.map((r) => [r.nombre, r.monto]), [['vis Ejemplo', 67000]]);
+    const gm = await call('POST', '/api/desempeno/metas', { periodo: '2026-12', motivo: 'Reajuste de prueba', metas: [{ territorioId: t1.id, metaBase: 1, reajuste: 5000 }, { territorioId: t2.id, metaBase: 1, reajuste: 0 }] }, ger.t);
+    assert.equal(gm.status, 200);
+    assert.deepEqual(gm.body.items.map((i) => [i.codigo, i.metaBase, i.meta]), [['T1', 67000, 72000], ['T2', 65000, 65000]], 'la base escrita se ignora: manda Metas por etapas');
     // La gestión ve "como lo ve" cada uno.
     assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 132000);
   } finally { server.close(); }
