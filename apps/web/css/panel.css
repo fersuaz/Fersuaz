@@ -1818,7 +1818,7 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .dc-dpos { display: flex; height: 16px; } .dc-dpos span { background: var(--marino); border-radius: 0 4px 4px 0; }
 .dc-dt { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dc-dt.sube { color: var(--marino); } .dc-dt.baja { color: #8E2F1C; } .dc-dt.igual { color: var(--texto-2); }
-.dm-num { width: 9rem; min-height: 40px; padding: .4rem .6rem; border: 1.5px solid var(--linea); border-radius: 10px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
+.dm-num { width: 100%; min-width: 0; min-height: 44px; padding: .4rem .7rem .4rem 2.9rem; border: 1.5px solid var(--linea); border-radius: 12px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; box-sizing: border-box; background: #fff; }
 .dm-suma { margin: .8rem 0 .3rem; } .dm-ok { color: var(--marino); font-weight: 600; } .dm-mal { color: #8E2F1C; font-weight: 600; }
 @media (max-width: 640px) { .dc-barra, .dc-dv { grid-template-columns: 1fr; } .dc-dneg, .dc-dpos { display: none; } }
 .dr-mes { margin: .25rem 0 .75rem; }
@@ -2700,3 +2700,44 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .rg-tabla td:nth-child(3) { min-width: 7rem; }
 .rg-tabla .chip { white-space: normal; }
 .rg-tabla td:nth-child(2) { min-width: 12rem; }
+
+/* Configuración de metas */
+.dm-form { display: grid; gap: 1rem; }
+.dm-form .mv-kpis { margin: 0; }
+.dm-cab { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 1rem; align-items: end; }
+.dm-cab .field { margin: 0; min-width: 0; }
+.dm-cab input[type=month] { width: 100%; box-sizing: border-box; }
+.dm-cab-accion { padding-bottom: .1rem; }
+.dm-rd { position: relative; min-width: 0; }
+.dm-rd > span { position: absolute; left: .8rem; top: 50%; transform: translateY(-50%); color: #52677A; font-size: .85rem; pointer-events: none; }
+.dm-rd input { width: 100%; min-width: 0; box-sizing: border-box; padding-left: 2.9rem; text-align: right; font-variant-numeric: tabular-nums; }
+.dm-kpi-ok, .mv-kpi.dm-cuadra strong { color: #246C8E; }
+.dm-lista { padding: .5rem 1.25rem 1rem; }
+.dm-filas { list-style: none; margin: 0; padding: 0; }
+.dm-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) minmax(0, 1.2fr); gap: 1rem; align-items: center; padding: .8rem 0; border-bottom: 1px solid #E9F0F6; }
+.dm-encabezado { font-size: .8rem; color: #52677A; font-weight: 600; padding: .6rem 0; }
+.dm-encabezado span:nth-child(2), .dm-encabezado span:nth-child(5) { text-align: right; }
+.dm-fila small { display: none; font-size: .75rem; color: #52677A; }
+.dm-terr { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.dm-terr span:last-child { overflow-wrap: anywhere; }
+.dm-obj { text-align: right; font-variant-numeric: tabular-nums; color: #0F2A44; }
+.dm-campo { display: block; min-width: 0; margin: 0; }
+.dm-total { text-align: right; min-width: 0; }
+.dm-tot { font: 600 1rem Poppins, sans-serif; color: #003463; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dm-barra { height: 6px; background: #E9F0F6; border-radius: 999px; margin-top: .35rem; overflow: hidden; }
+.dm-barra span { display: block; height: 100%; width: 0; background: #3085AC; border-radius: 999px; }
+.dm-pie { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem 1rem; align-items: end; }
+.dm-pie .error { grid-column: 1 / -1; margin: 0; }
+.dm-aj { font-weight: 600; color: #003463; }
+.dm-pie .field { margin: 0; }
+.dm-pie-fin { display: flex; justify-content: flex-end; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.dm-estado { font-weight: 600; }
+@media (max-width: 1000px) {
+  .dm-cab { grid-template-columns: 1fr; }
+  .dm-encabezado { display: none; }
+  .dm-fila { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dm-terr { grid-column: 1 / -1; }
+  .dm-fila small { display: block; margin-bottom: .2rem; }
+  .dm-obj, .dm-total { text-align: left; }
+  .dm-pie { grid-template-columns: 1fr; }
+}
