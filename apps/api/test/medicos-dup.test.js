@@ -61,3 +61,19 @@ test('unir médicos: el mismo tipo de aporte en los dos no se une solo', async (
   assert.deepEqual([auto.unidos, auto.saltados.length], [0, 1]);
   assert.equal((await data.get('medicos', b.id)).estado, 'validado', 'no se tocó');
 });
+
+test('"No son la misma persona": el grupo deja de salir como repetido y no se borra nada', async () => {
+  const { gruposMedicosRepetidos: g, createMedicosDup } = await import('../src/medicos-dup.js');
+  const { MemoryData } = await import('../src/data.js');
+  const data = new MemoryData();
+  const a = await data.insert('medicos', { nombre: 'Andhy Nathaly Trinidad', especialidad: 'Ginecología', provincia: 'Santiago', municipio: 'Santiago de los Caballeros', estado: 'validado' });
+  const b = await data.insert('medicos', { nombre: 'TRINIDAD ANDHY NATHALY', especialidad: 'Ginecología', provincia: 'Santiago', municipio: 'Santiago de los Caballeros', estado: 'validado' });
+  assert.equal(g(await data.list('medicos')).length, 1);
+  const dup = createMedicosDup({ data });
+  await assert.rejects(dup.separar({ role: 'supervisor' }, { ids: [a.id, b.id] }), /administración o la gerencia/);
+  await assert.rejects(dup.separar({ role: 'administrador', id: 'x' }, { ids: [a.id] }), /grupo/);
+  assert.deepEqual(await dup.separar({ role: 'administrador', id: 'x' }, { ids: [a.id, b.id] }), { separados: 2 });
+  const meds = await data.list('medicos');
+  assert.equal(g(meds).length, 0, 'ya no sale como repetido');
+  assert.deepEqual(meds.map((m) => m.estado), ['validado', 'validado'], 'ninguno se borra ni se inactiva');
+});

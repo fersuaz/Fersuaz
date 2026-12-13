@@ -494,6 +494,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Repetidos antes de la ruta con id, para que "repetidos" no se lea como un id de médico.
   ruta('GET', '/api/catalogo/medicos/repetidos', async ({ me }) => medicosDup.listar(me));
   ruta('POST', '/api/catalogo/medicos/repetidos', async ({ me, body }) => medicosDup.unir(me, body ?? {}));
+  ruta('POST', '/api/catalogo/medicos/repetidos/separar', async ({ me, body }) => medicosDup.separar(me, body ?? {}));
   ruta('POST', /^\/api\/catalogo\/medicos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await medicos.editar(me, p[1], body ?? {}) }));
   ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
   // Aportes a médicos (anual, mensual y rango)
