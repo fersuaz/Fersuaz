@@ -330,9 +330,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
 
   // ------------------------------------------------------------ comisiones
   async function configComision(dependienteId) {
-    const global = await config('comision_global');
+    // Sin configurar, la comisión de las dependientes es 10 % mensual (igual que la de los reportes de farmacia).
+    const global = (await config('comision_global')) ?? { porcentaje: 10, periodo: 'mensual', porDefecto: true };
     const propio = await config(`comision_dep_${dependienteId}`);
-    if (!global) return null;
     return { periodo: global.periodo, porcentaje: propio?.porcentaje ?? global.porcentaje, origen: propio ? 'dependiente' : 'global' };
   }
   async function periodoCerrado(dependienteId, fecha) {

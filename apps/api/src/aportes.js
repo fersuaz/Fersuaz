@@ -3,7 +3,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { saludoMedico } from './recordatorios.js';
 import { esFechaISO } from './periodos.js';
-import { recetaCuenta } from './comercial.js';
+import { recetaAprobada } from './comercial.js';
 import {
   TIPOS, MES, ISR_DEFECTO, mesSerial, sumarMeses, mesDeFecha, cicloDe, evaluarMesAnual, evaluarMesMensual, evaluarMesRango,
   liquidarCicloAnual, fechaPagoMes, fechaPagoHasta, retencion, estadoParticipacion, validarConfig, mapaPagos,
@@ -178,7 +178,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
 
   // ------------------------------------------------------------ actividad del médico (recetas aprobadas)
   async function recetasDe(medicoId, mes) {
-    return (await data.list('recetas', { medicoId })).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
+    // Pago al médico: cuenta toda receta aprobada, tenga o no establecimiento (la regla del establecimiento es para las metas del representante).
+    return (await data.list('recetas', { medicoId })).filter((r) => recetaAprobada(r) && String(r.fecha).startsWith(mes));
   }
   const actividadDe = (recetas) => {
     const a = {};

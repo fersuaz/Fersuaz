@@ -114,7 +114,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const out = [];
     for (const [id, x] of por) {
       const d = U.get(id); const far = F.get(d?.farmaciaId);
-      const propio = Number(CFG.get(`comision_dep_${id}`)?.porcentaje); const pct = Number.isFinite(propio) ? propio : Number.isFinite(general) ? general : null;
+      const propio = Number(CFG.get(`comision_dep_${id}`)?.porcentaje); const pct = Number.isFinite(propio) ? propio : Number.isFinite(general) ? general : 10; // 10 % si no está configurado
       const comision = pct == null ? 0 : r2(x.ventas * pct / 100);
       const propia = cuentaComision(cuentas, d, 'dependiente'); const deFarmacia = cuentaComision(cuentas, d, 'farmacia');
       out.push({ id: `encurso:${id}`, tipo: 'dependiente', enCurso: true, dependienteId: id, farmaciaId: d?.farmaciaId ?? null, beneficiario: d?.fullName ?? 'Dependiente',

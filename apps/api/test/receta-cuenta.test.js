@@ -15,3 +15,10 @@ test('receta de médico: cuenta aprobada como antes (su lugar sale de su ficha)'
   assert.equal(recetaCuenta({ promotoraId: null, estado: 'aprobada', items: item }), true);
   assert.deepEqual(faltaParaContar({ promotoraId: null }), []);
 });
+
+test('aportes a médicos: cuentan todas las aprobadas, aunque falte el establecimiento', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/aportes.js', import.meta.url), 'utf8');
+  assert.match(src, /recetaAprobada\(r\) && String\(r\.fecha\)\.startsWith\(mes\)/);
+  assert.doesNotMatch(src, /recetaCuenta/);
+});
