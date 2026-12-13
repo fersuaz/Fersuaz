@@ -57,6 +57,7 @@ test('API: el vendedor coloca, la promotora cuenta, el vendedor recibe qué repo
     // 3. Un voucher aprobado de 1 Tio-Dex avisa la venta al vendedor, visitador y promotora.
     const v = await data.insert('vouchers', { dependienteId: dep.u.id, fecha: '2026-12-02', estado: 'pendiente', total: 100, items: [{ medicamentoId: tio.id, medicamento: 'Tio-Dex', cantidad: 1, monto: 100 }] });
     assert.equal((await call('POST', `/api/vouchers/${v.id}/aprobar`, {}, adm.t)).status, 200);
+    assert.equal((await data.get('vouchers', v.id)).nota, 'Voucher aprobado por FERSUAZ', 'aprobar sin comentario deja la nota por defecto');
     await new Promise((r) => setTimeout(r, 150));
     for (const r of [vend, promo, vis]) {
       const ns = (await call('GET', '/api/notificaciones', null, r.t)).body.items ?? [];

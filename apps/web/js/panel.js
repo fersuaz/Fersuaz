@@ -3862,9 +3862,10 @@ V.revisarRecetas = async () => {
     { texto: 'La foto no se ve clara. Vuelve a cargarla.' }, { texto: 'Receta repetida.' }, { texto: 'No incluye medicamentos de FERSUAZ.' },
   ];
   const SUG_A = [{ texto: 'Todo coincide con la prescripción.' }, { texto: 'Verificado: medicamentos, unidades y médico correctos.' }];
-  async function decidir(r, aprobar) {
+  // Aprobar va directo con la nota "Prescripción aprobada por FERSUAZ"; el comentario propio es un botón aparte.
+  async function decidir(r, aprobar, { comentar = false } = {}) {
     const quien = `${r.cargadoPorNombre}${r.cargadoPorRol ? ` (${r.cargadoPorRol})` : ''}`;
-    const m = aprobar ? await confirmar('Aprobar receta', `¿Aprobar la receta del ${fecha(r.fecha)} cargada por ${quien}? Contará en metas y reportes.`, { okTexto: 'Sí, aprobar', pedirMotivo: true, etiquetaMotivo: 'Nota (opcional)', sugerencias: SUG_A })
+    const m = aprobar ? (comentar ? await confirmar('Aprobar con comentario', `Aprobar la receta del ${fecha(r.fecha)} cargada por ${quien}. Escribe el comentario que verá.`, { okTexto: 'Aprobar con comentario', pedirMotivo: true, etiquetaMotivo: 'Comentario', sugerencias: [{ texto: 'Prescripción aprobada por FERSUAZ' }, ...SUG_A] }) : 'Prescripción aprobada por FERSUAZ')
       : await confirmar('Rechazar receta', `¿Rechazar la receta del ${fecha(r.fecha)} cargada por ${quien}? Elige o escribe el motivo: lo verá.`, { okTexto: 'Sí, rechazar', pedirMotivo: true, sugerencias: SUG_R });
     if (m == null || m === false) return null;
     try { await api('POST', `/api/recetas/${r.id}/${aprobar ? 'aprobar' : 'rechazar'}`, { motivo: m }); cambios = true; return aprobar ? 'Aprobada' : 'Rechazada'; } catch (e) { alert(e.message); return null; }
@@ -3877,7 +3878,7 @@ V.revisarRecetas = async () => {
     verAdjunto(r.adjunto.clave, vistos.filter((x) => x.adjunto).map((x) => {
       const pr = panelRevision({ tipo: 'recetas', x, meds: ms, catMed: cm, alGuardar: (y) => { cambios = true; y.medico = cm.items.find((m) => m.id === y.medicoId)?.nombre ?? y.medico; } });
       return { clave: x.adjunto.clave, nombre: `${x.cargadoPorNombre} · ${x.lugar ?? x.municipio}`, detalle: `${x.municipio}, ${x.provincia} · ${meds(x)}`, panel: pr.panel,
-        etiquetas: () => etiquetas(x), acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }] };
+        etiquetas: () => etiquetas(x), acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Aprobar con comentario', clase: 'no', accion: async () => ((await pr.listo()) ? decidir(x, true, { comentar: true }) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }] };
     }), { onClose: () => { if (cambios) router(); } });
   };
   const sel = new Set();
@@ -3888,7 +3889,7 @@ V.revisarRecetas = async () => {
   async function todos(aprobar) {
     const rs = elegidos().length ? elegidos() : vistos; if (!rs.length) return;
     const que = elegidos().length ? 'Son las que seleccionaste.' : 'Son todas las que se ven con los filtros de ahora.';
-    const m = aprobar ? await confirmar(`Aprobar ${fmtN.format(rs.length)} receta(s)`, `¿Seguro que quieres aprobar ${fmtN.format(rs.length)} receta(s)? ${que}`, { okTexto: `Sí, aprobar ${fmtN.format(rs.length)}`, pedirMotivo: true, etiquetaMotivo: 'Nota (opcional)', sugerencias: SUG_A })
+    const m = aprobar ? ((await confirmar(`Aprobar ${fmtN.format(rs.length)} receta(s)`, `¿Seguro que quieres aprobar ${fmtN.format(rs.length)} receta(s)? ${que} Quedan con la nota "Prescripción aprobada por FERSUAZ".`, { okTexto: `Sí, aprobar ${fmtN.format(rs.length)}` })) ? 'Prescripción aprobada por FERSUAZ' : null)
       : await confirmar(`Rechazar ${fmtN.format(rs.length)} receta(s)`, `¿Seguro que quieres rechazar ${fmtN.format(rs.length)} receta(s)? ${que} Elige o escribe el motivo.`, { okTexto: `Sí, rechazar ${fmtN.format(rs.length)}`, pedirMotivo: true, sugerencias: SUG_R });
     if (m == null || m === false) return;
     try { const out = await api('POST', '/api/recetas/decidir', { ids: rs.map((r) => r.id), aprobar, motivo: m }); aviso(out.errores.length ? `${fmtN.format(out.hechos)} listas; ${out.errores.length} no se pudieron: ${out.errores[0].error}` : `Listo: ${fmtN.format(out.hechos)} receta(s) ${aprobar ? 'aprobada(s)' : 'rechazada(s)'}.`, out.errores.length ? 'error' : 'ok'); } catch (e) { alert(e.message); }
@@ -4069,10 +4070,11 @@ V.revisar = async () => {
   ];
   const SUG_APROBAR = [{ texto: 'Todo coincide con la prescripción.' }, { texto: 'Verificado: medicamento, cantidad y fecha correctos.' }, { texto: 'Aprobado con observación: ' }];
   const CORREGIR = { texto: 'Dejar que lo corrija (fecha, medicamento, cantidad, precio o médico) hasta fin de mes. Si no lo corrige, se elimina al cerrar el mes.', marcada: true };
-  const pedirAprobar = (v) => confirmar('Aprobar voucher', `¿Aprobar el voucher del ${fecha(v.fecha)} de ${v.dependiente} por ${RD(v.total)}? Contará para su comisión.`, { okTexto: 'Sí, aprobar', pedirMotivo: true, etiquetaMotivo: 'Nota (opcional)', sugerencias: SUG_APROBAR });
+  // Aprobar va directo con la nota "Voucher aprobado por FERSUAZ"; el comentario propio es un botón aparte.
+  const pedirAprobar = (v, comentar) => (comentar ? confirmar('Aprobar con comentario', `Aprobar el voucher del ${fecha(v.fecha)} de ${v.dependiente} por ${RD(v.total)}. Escribe el comentario que verá.`, { okTexto: 'Aprobar con comentario', pedirMotivo: true, etiquetaMotivo: 'Comentario', sugerencias: [{ texto: 'Voucher aprobado por FERSUAZ' }, ...SUG_APROBAR] }) : Promise.resolve('Voucher aprobado por FERSUAZ'));
   const pedirRechazo = (v) => confirmar('Rechazar voucher', `¿Rechazar el voucher del ${fecha(v.fecha)} de ${v.dependiente} por ${RD(v.total)}? Elige o escribe el motivo: la dependiente lo verá.`, { okTexto: 'Sí, rechazar', pedirMotivo: true, sugerencias: SUG_RECHAZO, corregir: CORREGIR });
-  async function decidir(v, aprobar) {
-    const r = aprobar ? await pedirAprobar(v) : await pedirRechazo(v);
+  async function decidir(v, aprobar, { comentar = false } = {}) {
+    const r = aprobar ? await pedirAprobar(v, comentar) : await pedirRechazo(v);
     if (r == null || r === false) return null;
     try {
       await api('POST', `/api/vouchers/${v.id}/${aprobar ? 'aprobar' : 'rechazar'}`, aprobar ? { motivo: r } : { motivo: r.motivo, corregible: r.corregible });
@@ -4089,7 +4091,7 @@ V.revisar = async () => {
       return {
         clave: x.foto.clave, nombre: `${x.dependiente} · ${x.farmacia ?? ''}`, detalle: () => `${x.municipio ? `${x.municipio}, ${x.provincia} · ` : ''}${medsDe(x)} · ${RD(x.total)}`, panel: pr.panel,
         etiquetas: () => etiquetasDe(x),
-        acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }],
+        acciones: [{ texto: 'Aprobar', clase: 'ok', accion: async () => ((await pr.listo()) ? decidir(x, true) : null) }, { texto: 'Aprobar con comentario', clase: 'no', accion: async () => ((await pr.listo()) ? decidir(x, true, { comentar: true }) : null) }, { texto: 'Rechazar', clase: 'no', accion: () => decidir(x, false) }],
       };
     }), { onClose: () => { if (cambios) router(); } });
   };
@@ -4129,7 +4131,7 @@ V.revisar = async () => {
     const que = elegidos().length ? 'Son los que seleccionaste.' : 'Son todos los que se ven con los filtros de ahora.';
     const total = RD(vs.reduce((n, v) => n + v.total, 0));
     const r = aprobar
-      ? await confirmar(`Aprobar ${fmtN.format(vs.length)} voucher(s)`, `¿Seguro que quieres aprobar ${fmtN.format(vs.length)} voucher(s) por ${total} en total? ${que} Contarán para la comisión de cada dependiente.`, { okTexto: `Sí, aprobar ${fmtN.format(vs.length)}`, pedirMotivo: true, etiquetaMotivo: 'Nota (opcional)', sugerencias: SUG_APROBAR })
+      ? ((await confirmar(`Aprobar ${fmtN.format(vs.length)} voucher(s)`, `¿Seguro que quieres aprobar ${fmtN.format(vs.length)} voucher(s) por ${total} en total? ${que} Contarán para la comisión de cada dependiente y quedan con la nota "Voucher aprobado por FERSUAZ".`, { okTexto: `Sí, aprobar ${fmtN.format(vs.length)}` })) ? 'Voucher aprobado por FERSUAZ' : null)
       : await confirmar(`Rechazar ${fmtN.format(vs.length)} voucher(s)`, `¿Seguro que quieres rechazar ${fmtN.format(vs.length)} voucher(s) por ${total} en total? ${que} Elige o escribe el motivo: cada dependiente lo verá.`, { okTexto: `Sí, rechazar ${fmtN.format(vs.length)}`, pedirMotivo: true, sugerencias: SUG_RECHAZO, corregir: CORREGIR });
     if (r == null || r === false) return;
     try {
