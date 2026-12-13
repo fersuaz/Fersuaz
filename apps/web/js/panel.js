@@ -8605,14 +8605,14 @@ async function pagarComisionFila(f) {
   $('#dialogo-cuerpo').replaceChildren(h('p', {}, `${f.concepto}. A transferir: `, h('strong', {}, RD(f.neto)), '.'),
     h('div', { class: 'field' }, h('label', { for: 'pc-dest' }, 'A quién se le transfiere'), sel),
     h('div', { class: 'field' }, h('label', { for: 'pc-ref' }, 'Referencia ', h('span', { class: 'hint' }, '(opcional)')), ref),
-    h('p', { class: 'hint' }, 'Un pago registrado no se borra. La dependiente recibe el aviso.'), err);
+    h('p', { class: 'hint' }, f.acumulado ? 'Se paga todo lo aprobado hasta hoy. Después de este pago, sus vouchers nuevos empiezan a contar desde cero. Un pago registrado no se borra.' : 'Un pago registrado no se borra. La dependiente recibe el aviso.'), err);
   $('#dialogo-ok').textContent = 'Registrar pago';
   for (;;) {
     d.showModal();
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return false;
     err.replaceChildren();
-    try { await api('POST', `/api/finanzas/comisiones/${f.cierreId}/pagar`, { destinatario: sel.value, referencia: ref.value }); aviso('Listo. Pago de comisión registrado.', 'ok'); return true; }
+    try { await api('POST', f.acumulado ? `/api/finanzas/acumulado/${encodeURIComponent(f.dependienteId)}/pagar` : `/api/finanzas/comisiones/${f.cierreId}/pagar`, { destinatario: sel.value, referencia: ref.value, ...(f.acumulado ? { monto: f.neto } : {}) }); aviso(f.acumulado ? 'Listo. Se pagó lo acumulado hasta hoy; lo que se apruebe después empieza de cero.' : 'Listo. Pago de comisión registrado.', 'ok'); return true; }
     catch (e) { err.append(h('div', { class: 'aviso error' }, e.message)); }
   }
 }

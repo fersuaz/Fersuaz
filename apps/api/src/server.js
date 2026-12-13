@@ -621,6 +621,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/finanzas/vista', async ({ me, body }) => finanzas.registrarVista(me, body ?? {}));
   // Reporte de pagos (con datos bancarios) y pago de comisiones de dependientes.
   ruta('GET', '/api/finanzas/reporte', async ({ me, q }) => finanzas.reporte(me, { estado: q.get('estado') || 'por_pagar', tipo: q.get('tipo') || 'todos', mes: q.get('mes') || null }));
+  ruta('POST', /^\/api\/finanzas\/acumulado\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarAcumulado(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/finanzas\/comisiones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarComision(me, p[1], body ?? {}) }));
   // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
   ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
