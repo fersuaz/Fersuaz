@@ -2585,3 +2585,32 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .cat-f-num input { min-width: 8rem; width: 8rem; }
 .cat-f-campo select:focus-visible, .cat-f-campo input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
 .cat-filtros .tabla-estado { margin: .75rem 0 0; }
+
+/* Inventario de farmacias: pasar inventario, reposición y factura */
+.inv-chip { display: inline-block; padding: .25rem .7rem; border-radius: 999px; font-size: .8rem; font-weight: 600; background: #E9F0F6; color: #52677A; white-space: nowrap; }
+.inv-chip.agotado { background: #C0462C; color: #fff; }
+.inv-chip.poco { background: #E9F0F6; color: #C0462C; }
+.inv-chip.bien { background: #E9F0F6; color: #246C8E; }
+.inv-conteo td, .inv-conteo th { vertical-align: middle; }
+.inv-conteo .inv-num, .inv-num { width: 6rem; min-height: 2.75rem; text-align: right; font: 600 1.05rem Figtree, sans-serif; border: 1px solid #C7D6E3; border-radius: 12px; padding: 0 .7rem; }
+.inv-num:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.inv-vendio { font: 600 1.1rem Poppins, sans-serif; color: #003463; }
+.inv-dos { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.inv-dos > section { flex: 1 1 100%; min-width: 0; }
+@media (min-width: 1500px) { .inv-dos > section:first-child { flex: 3 1 0; } .inv-dos > section:last-child { flex: 2 1 0; } }
+.inv-top { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
+.inv-top-fila { display: flex; justify-content: space-between; gap: .5rem; font-size: .92rem; }
+.inv-top-fila strong { color: #003463; }
+.inv-barra { height: .6rem; background: #E9F0F6; border-radius: 999px; margin-top: .25rem; overflow: hidden; }
+.inv-barra span { display: block; height: 100%; background: #3085AC; border-radius: 999px; }
+.inv-total { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; border-top: 1px solid #E9F0F6; padding-top: 1rem; margin-top: 1rem; }
+.inv-total strong { font: 600 1.5rem Poppins, sans-serif; color: #003463; }
+.factura-hoja { background: #fff; border: 1px solid #C7D6E3; border-radius: 16px; padding: 2rem; max-width: 52rem; }
+.factura-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+.factura-cab h1 { margin: 0; font-size: 1.4rem; color: #003463; }
+.factura-cab p { margin: .1rem 0 0; color: #52677A; }
+@media print {
+  .no-imprimir, .lateral, .topbar, #ayuda { display: none !important; }
+  .factura-hoja { border: 0; padding: 0; max-width: none; }
+}
+.inv-conteo td:first-child { min-width: 13rem; }

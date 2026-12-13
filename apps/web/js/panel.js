@@ -2992,6 +2992,206 @@ async function recetaMedico() {
 }
 const ESTADO_RECETA = { pendiente: 'En revisión', aprobada: 'Aprobada', rechazada: 'Declinada' };
 
+/* ── Inventario de farmacias: el vendedor coloca, la promotora y el visitador cuentan, el vendedor repone ── */
+const NIVEL_INV = { agotado: ['Agotado: reponer', 'inv-chip agotado'], poco: ['Queda poco', 'inv-chip poco'], bien: ['Bien', 'inv-chip bien'], sin_contar: ['Sin contar', 'inv-chip'] };
+const nivelInv = (hay, ref) => (hay == null ? 'sin_contar' : hay <= 0 ? 'agotado' : ref > 0 && hay <= Math.ceil(ref * 0.25) ? 'poco' : 'bien');
+const chipNivel = (k) => h('span', { class: NIVEL_INV[k][1] }, NIVEL_INV[k][0]);
+
+/** Promotora y visitador (también la gestión): farmacias de su zona con productos colocados por el vendedor. */
+V.pasarInventario = async () => {
+  const r = await api('GET', '/api/inventario/farmacias');
+  const xs = r.items;
+  const kpi3 = h('dl', { class: 'rejilla kpi-cifras' },
+    kpi('Por contar', fmtN.format(xs.filter((x) => x.porContar).length), `Sin contar en ${r.diasPorActualizar} días o más`, { destacada: true }),
+    kpi('Contadas esta semana', fmtN.format(xs.filter((x) => !x.porContar).length), `De ${fmtN.format(xs.length)} farmacias`),
+    kpi('Con productos agotados', fmtN.format(xs.filter((x) => x.agotados).length), 'Le llega al vendedor para reponer'));
+  const estado = (x) => (x.agotados ? h('span', { class: 'inv-chip agotado' }, `${x.agotados} agotado(s)`) : x.porContar ? h('span', { class: 'inv-chip poco' }, x.ultimoConteo ? `Por contar: ${x.diasSinContar} días` : 'Por contar: nunca') : h('span', { class: 'inv-chip bien' }, x.diasSinContar === 0 ? 'Contada hoy' : `Contada hace ${x.diasSinContar} día(s)`));
+  const lista = tabla([
+    { t: 'Farmacia', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.sector, x.municipio, x.provincia].filter(Boolean).join(', '))] },
+    { t: 'Colocados', num: true, v: (x) => `${fmtN.format(x.colocados)} medicamento(s)` },
+    { t: 'Estado', v: estado },
+    { t: '', v: (x) => h('a', { class: x.porContar || x.agotados ? 'btn btn-peq' : 'btn-sec btn-peq', href: `#contarFarmacia?id=${encodeURIComponent(x.id)}` }, x.porContar || x.agotados ? 'Pasar inventario' : 'Ver o actualizar') },
+  ], xs, ['No hay farmacias para contar', 'Aquí salen las farmacias de tu zona donde el vendedor colocó medicamentos.'], { buscar: 'Buscar farmacia o municipio…', porPagina: 25 });
+  return vista('Pasar inventario', 'Farmacias de tu zona donde el vendedor colocó medicamentos. Cuenta lo que hay en el anaquel: el sistema calcula lo que vendió y le avisa al vendedor qué reponer. Se cuenta cada farmacia una vez por semana.', kpi3, lista);
+};
+
+/** Conteo de una farmacia: por defecto lo que el vendedor le colocó; vendió = lo que tenía − lo que hay. */
+V.contarFarmacia = async () => {
+  const id = param('id');
+  if (!id) return vista('Pasar inventario', null, h('p', {}, 'Elige una farmacia en ', h('a', { href: '#pasarInventario' }, 'Pasar inventario'), '.'));
+  const r = await api('GET', `/api/inventario/farmacia/${encodeURIComponent(id)}`);
+  const f = r.farmacia;
+  const filas = [];
+  const tbody = h('tbody');
+  const totVendio = h('strong'); const totSin = h('span'); const totRep = h('strong');
+  const recalcular = () => {
+    let v = 0; let sv = 0; let rep = 0;
+    for (const x of filas) {
+      const raw = x.inp.value.trim(); const hay = raw === '' ? null : Math.max(0, Math.floor(Number(raw)) || 0);
+      if (hay == null) { x.vendio.textContent = '—'; x.sin.textContent = ''; x.estado.replaceChildren(chipNivel('sin_contar')); continue; }
+      const vendio = Math.max(0, x.it.inicial - hay); const sin = Math.max(0, vendio - x.it.voucher);
+      v += vendio; sv += sin; const n = nivelInv(hay, x.it.inicial); if (n === 'agotado' || n === 'poco') rep++;
+      x.vendio.textContent = fmtN.format(vendio); x.sin.textContent = hay > x.it.inicial ? `hay ${hay - x.it.inicial} más de lo esperado` : sin ? `${sin} sin voucher` : 'todo con voucher';
+      x.estado.replaceChildren(chipNivel(n));
+    }
+    totVendio.textContent = `${fmtN.format(v)} unidad(es)`; totSin.textContent = `${fmtN.format(sv)} sin voucher de dependiente`; totRep.textContent = `${fmtN.format(rep)} medicamento(s)`;
+  };
+  const agregarFila = (it) => {
+    const inp = h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', class: 'inv-num', 'aria-label': `Unidades de ${it.medicamento} hoy` });
+    const vendio = h('strong', { class: 'inv-vendio' }, '—'); const sin = h('small', { style: 'display:block;color:var(--texto-2)' }); const estado = h('span', {}, chipNivel('sin_contar'));
+    inp.addEventListener('input', recalcular);
+    const factura = it.facturas?.length ? `Factura ${it.facturas.map((x) => `${x.factura ? `${x.factura} · ` : ''}${fecha(x.fecha)}`).join('; ')}` : it.colocado ? '' : 'Agregado al contar';
+    const habia = it.base && it.ultimoConteo ? `Había ${fmtN.format(it.base)} al ${fecha(it.ultimoConteo.fecha)}${it.colocadoDesde ? ` + ${fmtN.format(it.colocadoDesde)} colocados` : ''}` : '';
+    const tr = h('tr', {},
+      h('td', {}, h('strong', {}, it.medicamento), factura ? h('small', { style: 'display:block;color:var(--texto-2)' }, factura) : null),
+      h('td', { class: 'num' }, fmtN.format(it.inicial), habia ? h('small', { style: 'display:block;color:var(--texto-2)' }, habia) : null),
+      h('td', { class: 'num' }, fmtN.format(it.voucher)),
+      h('td', { class: 'num' }, fmtN.format(it.deberia)),
+      h('td', { class: 'num' }, inp),
+      h('td', { class: 'num' }, vendio, sin),
+      h('td', {}, estado));
+    filas.push({ it, inp, vendio, sin, estado }); tbody.append(tr); return inp;
+  };
+  for (const it of r.items) agregarFila(it);
+  // Otro medicamento que no estaba colocado: entra con lo que tenía en 0.
+  const selOtro = h('select', { id: 'inv-otro' }, h('option', { value: '' }, 'Agregar otro medicamento…'), ...r.otros.map((m) => h('option', { value: m.id }, m.nombre)));
+  selOtro.addEventListener('change', () => {
+    const m = r.otros.find((x) => x.id === selOtro.value); if (!m) return;
+    const inp = agregarFila({ medicamentoId: m.id, medicamento: m.nombre, inicial: 0, voucher: 0, deberia: 0, base: 0, colocado: false, facturas: [] });
+    selOtro.querySelector(`option[value="${CSS.escape(m.id)}"]`)?.remove(); selOtro.value = ''; inp.focus();
+  });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const ok = h('div', { role: 'status' });
+  const btn = h('button', { class: 'btn', type: 'button' }, 'Guardar inventario');
+  btn.addEventListener('click', async () => {
+    err.textContent = '';
+    const items = filas.filter((x) => x.inp.value.trim() !== '').map((x) => ({ medicamentoId: x.it.medicamentoId, unidades: Number(x.inp.value) }));
+    if (!items.length) { err.textContent = 'Escribe las unidades que hay hoy de al menos un medicamento.'; filas[0]?.inp.focus(); return; }
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    try {
+      const res = await api('POST', '/api/inventario/conteo', { farmaciaId: f.id, items });
+      ok.replaceChildren(h('div', { class: 'aviso' }, `Inventario guardado. Vendió ${fmtN.format(res.vendio)} unidad(es)${res.sinVoucher ? ` (${fmtN.format(res.sinVoucher)} sin voucher)` : ''}. `,
+        res.reponer.length ? `Se avisó al vendedor que reponga: ${res.reponer.map((x) => x.medicamento).join(', ')}.` : 'No hay nada que reponer.', ' ', h('a', { href: '#pasarInventario' }, 'Volver a las farmacias')));
+      btn.textContent = 'Guardado';
+    } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Guardar inventario'; }
+  });
+  const cab = h('tr', {}, ...['Medicamento', 'Tenía', 'Con vouchers', 'Debería haber', 'Hay hoy', 'Vendió', 'Estado'].map((t, i) => h('th', { class: i && i < 6 ? 'num' : null }, t)));
+  const tablaConteo = r.items.length ? h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla inv-conteo' }, h('thead', {}, cab), tbody))
+    : h('div', { class: 'vacio' }, h('p', {}, 'El vendedor todavía no le ha colocado medicamentos a esta farmacia. Puedes agregar uno abajo para contarlo.'), h('table', { class: 'tabla inv-conteo' }, h('thead', {}, cab), tbody));
+  recalcular();
+  return vista(f.nombre, `${[f.sector, f.municipio, f.provincia].filter(Boolean).join(', ')}. Salen por defecto los medicamentos que el vendedor le colocó. Escribe cuántas unidades hay hoy en el anaquel; deja en blanco lo que no contaste.${r.ultimoConteo ? ` Último conteo: ${fecha(r.ultimoConteo)}.` : ' Nunca se ha contado.'}`,
+    h('section', { class: 'tarjeta' }, tablaConteo, h('div', { class: 'form-fila', style: 'margin-top:.75rem' }, h('div', { class: 'field' }, h('label', { for: 'inv-otro' }, '¿Hay otro medicamento de FERSUAZ en el anaquel?'), selOtro))),
+    h('dl', { class: 'rejilla kpi-cifras' },
+      h('div', { class: 'cifra kpi destacada' }, h('dt', {}, 'Vendió desde el último conteo'), h('dd', {}, totVendio), h('p', { class: 'kpi-nota' }, totSin)),
+      h('div', { class: 'cifra kpi' }, h('dt', {}, 'Para reponer en la próxima visita'), h('dd', {}, totRep), h('p', { class: 'kpi-nota' }, 'Le llega al vendedor al guardar'))),
+    h('div', { class: 'acciones' }, btn, h('a', { class: 'btn-sec', href: '#pasarInventario' }, 'Cancelar')), err, ok,
+    h('p', { class: 'hint' }, 'Vendió = lo que tenía (lo que había en el último conteo más lo colocado después) menos lo que hay hoy. Si es más que lo vendido con vouchers, la diferencia se vendió sin voucher. "Queda poco" es 25 % o menos de lo que tenía.'));
+};
+
+/** Vendedor (y gestión): qué reponer en la próxima visita y lo que más venden sus farmacias. */
+V.reposicion = async () => {
+  const mes = param('mes') || mesActual();
+  const r = await api('GET', `/api/inventario/reposicion?mes=${mes}`);
+  const selMes = h('input', { id: 'rep-mes', type: 'month', value: mes, max: mesActual() });
+  selMes.addEventListener('change', () => irA('reposicion', { mes: selMes.value || mesActual() }));
+  const rep = tabla([
+    { t: 'Farmacia', v: (x) => [h('strong', {}, x.farmacia), h('small', { style: 'display:block;color:var(--texto-2)' }, `${x.municipio}, ${x.provincia}`)] },
+    { t: 'Medicamento', v: (x) => x.medicamento },
+    { t: 'Tenía', num: true, v: (x) => fmtN.format(x.referencia) },
+    { t: 'Hay', num: true, v: (x) => h('strong', { style: x.hay === 0 ? 'color:var(--alerta,#C0462C)' : null }, fmtN.format(x.hay)) },
+    { t: 'Sugerido', num: true, v: (x) => h('strong', {}, fmtN.format(x.sugerido)) },
+    { t: 'Estado', v: (x) => chipNivel(x.estado) },
+    { t: 'Contó', v: (x) => (x.contado ? [x.contado.por, h('small', { style: 'display:block;color:var(--texto-2)' }, fecha(x.contado.fecha))] : h('span', { class: 'hint' }, 'Por vouchers')) },
+  ], r.reponer, ['Nada que reponer', 'Ninguna de tus farmacias tiene productos agotados o con poco.'], { exportar: { nombre: `reposicion-${mes}`, titulo: 'Qué reponer' }, porPagina: 30 });
+  const max = Math.max(1, ...r.masVendidos.map((x) => x.unidades));
+  const top = r.masVendidos.length ? h('ol', { class: 'inv-top' }, ...r.masVendidos.map((x) => h('li', {},
+    h('div', { class: 'inv-top-fila' }, h('span', {}, x.medicamento), h('strong', {}, `${fmtN.format(x.unidades)} u`)),
+    h('div', { class: 'inv-barra', role: 'img', 'aria-label': `${x.medicamento}: ${x.unidades} unidades en ${x.farmacias} farmacia(s)` }, h('span', { style: `width:${Math.round((x.unidades / max) * 100)}%` })))))
+    : h('p', { class: 'hint' }, 'Todavía no hay ventas contadas ni vouchers aprobados en este mes.');
+  return vista('Reposición y ventas de mis farmacias', 'Sale de lo que colocaste, de los inventarios de la promotora y el visitador y de los vouchers aprobados de los dependientes.',
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'rep-mes' }, 'Mes'), selMes)),
+    h('div', { class: 'inv-dos' },
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Qué reponer en la próxima visita'), h('p', { class: 'hint' }, 'Productos agotados o con 25 % o menos de lo que tenía la farmacia.'), rep),
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Lo que más venden mis farmacias'), h('p', { class: 'hint' }, `Unidades vendidas en ${nombreMesLargo(mes)} (conteos y vouchers).`), top)));
+};
+
+/** Vendedor: colocar medicamentos en una farmacia. Queda como factura y sube el inventario de la farmacia. */
+V.colocar = async () => {
+  const [z, ms] = await Promise.all([api('GET', `/api/inventario/zona?mes=${mesActual()}`), medicamentos()]);
+  const fs = z.farmacias.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const activos = ms.filter((m) => m.activo !== false).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const selF = h('select', { id: 'col-farmacia', required: true }, h('option', { value: '' }, 'Elige la farmacia'), ...fs.map((f) => h('option', { value: f.id }, `${f.nombre} · ${f.municipio}`)));
+  if (param('farmacia')) selF.value = param('farmacia');
+  const inFecha = h('input', { id: 'col-fecha', type: 'date', value: hoy(), max: hoy(), required: true });
+  const inFact = h('input', { id: 'col-factura', maxlength: 60, placeholder: 'Opcional' });
+  const tbody = h('tbody'); const lineas = [];
+  const totU = h('strong'); const totM = h('span');
+  const precio = (id) => Number(activos.find((m) => m.id === id)?.precio) || null;
+  const recalcular = () => {
+    let u = 0; let m = 0; let sinPrecio = false;
+    for (const l of lineas) { const n = Math.floor(Number(l.u.value)) || 0; u += n; const p = precio(l.sel.value); if (l.sel.value && n) { if (p == null) sinPrecio = true; else m += n * p; } l.sub.textContent = l.sel.value && n && p != null ? RD(n * p) : '—'; }
+    totU.textContent = `${fmtN.format(u)} unidades`; totM.textContent = m ? `${RD(m)} con los precios del catálogo${sinPrecio ? ' (algún medicamento no tiene precio)' : ''}` : 'El monto se calcula con los precios del catálogo';
+  };
+  const linea = () => {
+    const sel = h('select', { 'aria-label': 'Medicamento' }, h('option', { value: '' }, 'Elige el medicamento'), ...activos.map((m) => h('option', { value: m.id }, m.nombre)));
+    const u = h('input', { type: 'number', min: 1, step: 1, inputmode: 'numeric', class: 'inv-num', 'aria-label': 'Unidades' });
+    const sub = h('span', {}, '—');
+    const quitar = h('button', { type: 'button', class: 'btn-sec btn-peq' }, 'Quitar');
+    const tr = h('tr', {}, h('td', {}, sel), h('td', { class: 'num' }, u), h('td', { class: 'num' }, sub), h('td', {}, quitar));
+    const l = { sel, u, sub, tr }; lineas.push(l); tbody.append(tr);
+    sel.addEventListener('change', recalcular); u.addEventListener('input', recalcular);
+    quitar.addEventListener('click', () => { if (lineas.length === 1) return; lineas.splice(lineas.indexOf(l), 1); tr.remove(); recalcular(); });
+    return l;
+  };
+  linea(); linea();
+  const mas = h('button', { type: 'button', class: 'btn-sec' }, 'Agregar medicamento');
+  mas.addEventListener('click', () => linea().sel.focus());
+  const err = h('div', { role: 'alert' }); const ok = h('div', { role: 'status' });
+  const btn = h('button', { type: 'button', class: 'btn' }, 'Guardar y emitir factura');
+  btn.addEventListener('click', async () => {
+    err.replaceChildren();
+    const filas = lineas.filter((l) => l.sel.value || l.u.value).map((l) => ({ farmaciaId: selF.value, medicamentoId: l.sel.value, unidades: Number(l.u.value), fecha: inFecha.value, factura: inFact.value.trim() || null }));
+    const falta = !selF.value ? 'Elige la farmacia.' : !inFecha.value ? 'Elige la fecha.' : !filas.length ? 'Agrega al menos un medicamento con sus unidades.' : filas.some((x) => !x.medicamentoId || !(Number.isInteger(x.unidades) && x.unidades > 0)) ? 'Cada línea necesita el medicamento y las unidades (1 o más).' : new Set(filas.map((x) => x.medicamentoId)).size < filas.length ? 'Hay un medicamento repetido: súmalo en una sola línea.' : null;
+    if (falta) { err.append(h('div', { class: 'aviso error' }, falta)); return; }
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    try {
+      const res = await api('POST', '/api/ventas/confirmar', { fuente: 'manual', filas });
+      ok.replaceChildren(h('div', { class: 'aviso' }, `Factura guardada: ${fmtN.format(res.unidades)} unidades${res.monto ? ` por ${RD(res.monto)}` : ''}. El inventario de la farmacia subió y a la promotora y al visitador les sale para contarla. `,
+        h('a', { href: `#factura?lote=${encodeURIComponent(res.lote)}` }, 'Ver factura (PDF)')));
+      btn.textContent = 'Guardada';
+    } catch (x) { err.append(h('div', { class: 'aviso error' }, x.fields ? Object.values(x.fields).join(' ') : x.message)); btn.disabled = false; btn.textContent = 'Guardar y emitir factura'; }
+  });
+  recalcular();
+  const campo2 = (lab, el) => h('div', { class: 'field' }, h('label', { for: el.id }, lab), el);
+  return vista('Colocar medicamentos', 'Lo que colocas sube el inventario de la farmacia y queda como factura. También puedes subir la factura en Excel, PDF o foto desde Inventario.',
+    h('section', { class: 'tarjeta' },
+      h('div', { class: 'form-fila' }, campo2('Farmacia o cliente', selF), campo2('Fecha', inFecha), campo2('No. de factura o NCF (opcional)', inFact)),
+      h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, h('th', {}, 'Medicamento'), h('th', { class: 'num' }, 'Unidades'), h('th', { class: 'num' }, 'Subtotal'), h('th', {}, ''))), tbody)),
+      h('div', { class: 'acciones' }, mas),
+      h('div', { class: 'inv-total' }, h('div', {}, h('span', { class: 'hint' }, 'Total de la factura'), h('div', {}, totU), h('div', { class: 'hint' }, totM)), btn),
+      err, ok),
+    !fs.length ? h('p', { class: 'hint' }, 'No tienes farmacias en tu zona todavía. Pide a la gerencia que te asigne la zona.') : null);
+};
+
+/** Factura de una colocación (lote de ventas), lista para imprimir o guardar en PDF. */
+V.factura = async () => {
+  const lote = param('lote');
+  const r = await api('GET', '/api/ventas');
+  const ls = r.items.filter((x) => x.lote === lote);
+  if (!ls.length) return vista('Factura', null, h('div', { class: 'vacio' }, h('p', {}, 'No se encontró esa factura.'), h('a', { href: '#colocar' }, 'Volver a colocar medicamentos')));
+  const tot = ls.reduce((t, x) => t + (Number(x.monto) || 0), 0); const u = ls.reduce((t, x) => t + (Number(x.unidades) || 0), 0);
+  const imprimir = h('button', { type: 'button', class: 'btn' }, 'Descargar o imprimir (PDF)');
+  imprimir.addEventListener('click', () => window.print());
+  return [h('div', { class: 'factura-hoja' },
+    h('div', { class: 'factura-cab' }, h('img', { src: '/assets/brand/fersuaz-logo-color.svg', alt: 'FERSUAZ', width: 180, height: 48 }),
+      h('div', {}, h('h1', {}, 'Factura de colocación'), h('p', {}, ls[0].factura ? `No. ${ls[0].factura}` : 'Sin número'), h('p', {}, fecha(ls[0].fecha)))),
+    h('p', {}, h('strong', {}, 'Cliente: '), ls[0].farmacia),
+    h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, h('th', {}, 'Medicamento'), h('th', { class: 'num' }, 'Unidades'), h('th', { class: 'num' }, 'Precio unitario'), h('th', { class: 'num' }, 'Subtotal'))),
+      h('tbody', {}, ...ls.map((x) => h('tr', {}, h('td', {}, x.medicamento), h('td', { class: 'num' }, fmtN.format(x.unidades)), h('td', { class: 'num' }, x.precioUnitario != null ? RD(x.precioUnitario) : '—'), h('td', { class: 'num' }, x.monto != null ? RD(x.monto) : '—')))),
+      h('tfoot', {}, h('tr', {}, h('th', {}, 'Total'), h('th', { class: 'num' }, fmtN.format(u)), h('th', {}, ''), h('th', { class: 'num' }, ls.some((x) => x.monto != null) ? RD(tot) : 'Sin precios en el catálogo'))))),
+    h('div', { class: 'acciones no-imprimir' }, imprimir, h('a', { class: 'btn-sec', href: '#colocar' }, 'Colocar otra'))];
+};
+
 /** Inventario de mi zona: stock que bajan los vouchers, lo recetado en la zona y lo que falta por vender, por farmacia.
  *  El vendedor lo revisa antes de llegar a cada cliente. Lo cuentan la promotora, el visitador, el vendedor y el PVC. */
 V.invZona = async () => {
@@ -9229,13 +9429,13 @@ function menuPara(u) {
     if (u.position === 'Promotora') {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
       s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
-      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
+      s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
       s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
-      s.push(['Mi zona', [['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ]]);
+      s.push(['Mi zona', [...(u.position === 'Vendedor' ? [['colocar', 'Colocar medicamentos'], ['factura', null], ['reposicion', 'Reposición y ventas']] : [['pasarInventario', 'Pasar inventario']]), ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }
     s.push(['Comunicación', [['cronogramasEquipo', 'Cronogramas del equipo'], ['calendario', 'Calendario y diseños']]]);
@@ -9246,7 +9446,7 @@ function menuPara(u) {
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisar', 'Vouchers por revisar'], ['reportesFarmacia', 'Reportes de farmacia'], ...(u.role !== 'finanzas' ? [['revisarRecetas', 'Recetas por revisar']] : []), ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona']]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportes', 'Aportes a médicos'], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', 'Close Up'], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.

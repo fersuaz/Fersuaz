@@ -14,7 +14,7 @@ export const COLECCIONES = {
   operativos: { tabla: 'operativos', campos: ['promotoraId', 'fecha', 'provincia', 'municipio', 'centro'], json: [] },
   recetas: { tabla: 'recetas', campos: ['promotoraId', 'operativoId', 'medicoId', 'fecha', 'provincia', 'municipio', 'items', 'adjunto', 'pacienteId', 'fotoHuella', 'fotoDhash', 'cargadoPor', 'establecimientoId', 'estado', 'motivo', 'nota', 'decididoPor', 'decididoAt', 'corregible'], json: ['items', 'adjunto'] },
   pacientes: { tabla: 'pacientes', campos: ['telefono', 'nombre', 'creadoPor'], json: [] },
-  inventario: { tabla: 'inventario', campos: ['farmaciaId', 'medicamentoId', 'unidades', 'fechaCorte', 'registradoPor', 'fuente', 'loteVenta'], json: [] },
+  inventario: { tabla: 'inventario', campos: ['farmaciaId', 'medicamentoId', 'unidades', 'fechaCorte', 'registradoPor', 'fuente', 'loteVenta', 'colocado', 'vendido', 'sinVoucher'], json: [] },
   planDias: { tabla: 'plan_dias_representante', campos: ['representanteId', 'diasDentro', 'diasFuera', 'fuente', 'actualizadoPor'], json: [] },
   ventasFarmacia: { tabla: 'ventas_farmacia', campos: ['farmaciaId', 'medicamentoId', 'unidades', 'precioUnitario', 'monto', 'fecha', 'factura', 'provincia', 'municipio', 'lote', 'fuente', 'archivo', 'cargadoPor'], json: [] },
   codigosCorreo: { tabla: 'codigos_correo', campos: ['userId', 'correo', 'hash', 'expira', 'intentos', 'usadoEn', 'proposito'], json: [] },
