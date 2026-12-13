@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MemoryStore } from '../src/store.js';
+import { MemoryData } from '../src/data.js';
+import { createCuentasPrueba, correoBase } from '../src/cuentas-prueba.js';
+
+test('cuentas de prueba: se encuentran las variantes de Gmail y se eliminan sin tocar lo pagado', async () => {
+  assert.equal(correoBase('Prueba.Ejemplo+dep1@Gmail.com'), 'pruebaejemplo@gmail.com');
+  const store = new MemoryStore(); const data = new MemoryData();
+  const admin = await store.createUser({ fullName: 'Admin Ejemplo', email: 'admin@x.do', status: 'activo', role: 'administrador' });
+  const a = await store.createUser({ fullName: 'Dep Prueba Uno', email: 'prueba.ejemplo+dep1@gmail.com', status: 'activo', role: 'dependiente' });
+  const b = await store.createUser({ fullName: 'Promotora Prueba', email: 'pruebaejemplo@gmail.com', status: 'activo', role: 'representante' });
+  const c = await store.createUser({ fullName: 'Dep Pagada', email: 'prueba.ejemplo+dep2@gmail.com', status: 'activo', role: 'dependiente' });
+  await store.createUser({ fullName: 'Otra Persona', email: 'otra@gmail.com', status: 'activo', role: 'dependiente' });
+  const v = await data.insert('vouchers', { dependienteId: a.id, estado: 'aprobado', total: 100 });
+  const r = await data.insert('recetas', { cargadoPor: b.id, estado: 'pendiente' });
+  await data.insert('cuentasBanco', { usuarioId: a.id, banco: 'bhd', numero: '1' });
+  await data.insert('cierres', { dependienteId: c.id, comision: 10, pagadoAt: '2026-12-01T00:00:00Z' });
+  const cp = createCuentasPrueba({ data, store });
+  await assert.rejects(cp.buscar(b, 'pruebaejemplo@gmail.com'), /administración/);
+  const lista = await cp.buscar(admin, 'PRUEBA.EJEMPLO@gmail.com');
+  assert.deepEqual(lista.items.map((x) => [x.nombre, x.sePuede]).sort(), [['Dep Pagada', false], ['Dep Prueba Uno', true], ['Promotora Prueba', true]]);
+  const out = await cp.eliminar(admin, { correo: 'pruebaejemplo@gmail.com' });
+  assert.equal(out.eliminadas, 2); assert.equal(out.saltadas.length, 1, 'la que tiene pagos se deja');
+  assert.equal((await store.findUserById(a.id)).status, 'inactivo');
+  assert.match((await store.findUserById(a.id)).email, /@prueba\.invalid$/, 'el correo queda libre');
+  assert.equal((await data.get('vouchers', v.id)).estado, 'rechazado');
+  assert.equal((await data.get('recetas', r.id)).estado, 'rechazada');
+  assert.equal((await data.list('cuentasBanco')).length, 0);
+  assert.equal((await store.findUserById(c.id)).status, 'activo');
+});
