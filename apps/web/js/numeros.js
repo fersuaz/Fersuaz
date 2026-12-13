@@ -77,6 +77,20 @@ function numero(input) {
   input.addEventListener('blur', () => { const t = proto.get.call(input); if (t.endsWith('.')) proto.set.call(input, t.slice(0, -1)); });
 }
 
+/**
+ * Campos de texto pensados para montos o cantidades (inputmode decimal o numeric) también se separan por miles.
+ * No se tocan códigos, cuentas de banco, RNC, cédulas, teléfonos ni campos con patrón o largo fijo.
+ */
+function esCantidadTexto(input) {
+  if (input.type !== 'text' && input.type !== '') return false;
+  if (!['decimal', 'numeric'].includes(input.inputMode)) return false;
+  const n = `${input.name} ${input.id} ${input.getAttribute('aria-label') ?? ''}`.toLowerCase();
+  if (/numero|número|cuenta|rnc|ced|codigo|código|otp|pin|referencia|tel|identific/.test(n)) return false;
+  if (input.autocomplete === 'one-time-code' || input.hasAttribute('pattern') || input.maxLength > 0) return false;
+  if (/solo d[ií]gitos|solo n[uú]meros/i.test(input.placeholder ?? '')) return false;
+  return true;
+}
+
 function revisar(raiz) {
   if (!raiz.querySelectorAll) return;
   const todos = [...(raiz.matches?.('input') ? [raiz] : []), ...raiz.querySelectorAll('input')];
@@ -90,7 +104,7 @@ function revisar(raiz) {
     } else if (/cedula/.test(n)) {
       input.dataset.formato = 'cedula'; input.inputMode = 'numeric'; input.maxLength = 13; input.placeholder ||= '000-0000000-0';
       enVivo(input, formatoCedula);
-    } else if (input.type === 'number') numero(input);
+    } else if (input.type === 'number' || esCantidadTexto(input)) numero(input);
   }
 }
 
