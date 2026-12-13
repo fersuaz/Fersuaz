@@ -3819,28 +3819,60 @@ V.desMetas = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const periodo = q.periodo || (() => { const [y, m] = hoy().slice(0, 7).split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; })();
   const r = await api('GET', `/api/desempeno/metas?periodo=${periodo}`);
+  const ed = r.puedeEditar;
   const mes = h('input', { type: 'month', id: 'dm-mes', value: periodo }); mes.addEventListener('change', () => mes.value && irA('desMetas', { periodo: mes.value }));
-  const gen = h('input', { id: 'dm-general', inputmode: 'decimal', value: r.general ?? '', disabled: !r.puedeEditar });
-  const inputs = r.items.map((x) => ({ x, base: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Meta base de ${x.codigo}`, value: x.metaBase ?? '', disabled: !r.puedeEditar }), aj: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Reajuste de ${x.codigo}`, value: x.reajuste || '', disabled: !r.puedeEditar }) }));
-  const total = h('strong', {}); const estado = h('span', {});
+  const gen = h('input', { id: 'dm-general', inputmode: 'decimal', value: r.general ?? '', placeholder: r.objetivosArchivo ? String(r.objetivosArchivo) : '0.00', disabled: !ed });
+  const conRD = (input) => h('div', { class: 'dm-rd' }, h('span', { 'aria-hidden': 'true' }, 'RD$'), input);
+  const inputs = r.items.map((x) => ({ x,
+    base: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Meta base de ${x.codigo} ${x.nombre}`, value: x.metaBase ?? '', placeholder: '0.00', disabled: !ed }),
+    aj: h('input', { inputmode: 'decimal', class: 'dm-num', 'aria-label': `Reajuste de ${x.codigo} ${x.nombre}`, value: x.reajuste || '', placeholder: '0.00', disabled: !ed }),
+    tot: h('strong', { class: 'dm-tot' }), barra: h('span', {}) }));
   const val = (i) => Number(String(i.value).replace(/,/g, '')) || 0;
-  const recalcular = () => { const s = inputs.reduce((a, i) => a + val(i.base), 0); const g = val(gen); total.textContent = RD(s); const ok = g > 0 && Math.abs(s - g) < 0.01; estado.textContent = ok ? '✓ Cuadra con la meta general.' : g ? `! ${s > g ? 'Sobran' : 'Faltan'} ${RD(Math.abs(s - g))}.` : ''; estado.className = ok ? 'dm-ok' : 'dm-mal'; };
+  const k = { gen: h('strong', {}), base: h('strong', {}), dif: h('strong', {}), difN: h('small', {}), aj: h('span', { class: 'dm-aj' }), tot: h('strong', {}) };
+  const difCard = h('div', { class: 'mv-kpi' }, h('span', {}, 'Cuadre con la meta general'), k.dif, k.difN);
+  const estado = h('span', { class: 'dm-estado', role: 'status' });
+  const recalcular = () => {
+    const g = val(gen) || Number(r.objetivosArchivo) || 0; const s = inputs.reduce((a, i) => a + val(i.base), 0); const aj = inputs.reduce((a, i) => a + val(i.aj), 0);
+    const maxT = Math.max(1, ...inputs.map((i) => val(i.base) + val(i.aj)));
+    for (const i of inputs) { const t = val(i.base) + val(i.aj); i.tot.textContent = t ? RD(t) : '—'; i.barra.style.width = `${Math.round((t / maxT) * 100)}%`; }
+    k.gen.textContent = g ? RD(g) : '—'; k.base.textContent = RD(s); k.aj.textContent = RD(aj); k.tot.textContent = RD(s + aj);
+    const ok = g > 0 && Math.abs(s - g) < 0.01;
+    k.dif.textContent = !g ? '—' : ok ? 'Cuadra' : `${s > g ? 'Sobran' : 'Faltan'} ${RD(Math.abs(s - g))}`;
+    k.difN.textContent = !g ? 'Escribe la meta general' : ok ? 'Las metas base suman la meta general' : 'Ajusta las metas base';
+    difCard.className = `mv-kpi ${ok ? 'dm-cuadra' : g ? 'alerta' : ''}`;
+    estado.textContent = !g ? '' : ok ? 'Cuadra con la meta general.' : `${s > g ? 'Sobran' : 'Faltan'} ${RD(Math.abs(s - g))} para cuadrar.`; estado.className = `dm-estado ${ok ? 'dm-ok' : 'dm-mal'}`;
+  };
   [gen, ...inputs.flatMap((i) => [i.base, i.aj])].forEach((i) => i.addEventListener('input', recalcular));
-  const motivo = h('input', { id: 'dm-motivo', autocomplete: 'off', placeholder: 'Ej.: meta oficial de la gerencia', disabled: !r.puedeEditar });
+  const motivo = h('input', { id: 'dm-motivo', autocomplete: 'off', placeholder: 'Ej.: meta oficial de la gerencia', disabled: !ed });
   const err = h('p', { class: 'error', role: 'alert' });
   const b = h('button', { class: 'btn', type: 'submit' }, `Guardar metas de ${nombreMesRep(periodo)}`);
-  const form = h('form', { class: 'tarjeta', novalidate: true },
-    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dm-mes' }, 'Mes'), mes), h('div', { class: 'field' }, h('label', { for: 'dm-general' }, 'Meta general del mes (RD$)'), gen, h('p', { class: 'hint' }, r.generalFuente === 'oficial' ? 'Meta oficial indicada por la gerencia.' : r.objetivosArchivo ? `Los objetivos del archivo suman ${RD(r.objetivosArchivo)}; se usa esta meta.` : ''))),
-    r.puedeEditar && r.items.some((x) => x.propuesta != null) ? h('div', { class: 'acciones' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { const pr = r.items.map((x) => x.propuesta ?? 0); inputs.forEach((i, k) => { i.base.value = pr[k]; }); recalcular(); } }, 'Repartir en proporción a los objetivos del archivo')) : null,
-    h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla' }, h('thead', {}, h('tr', {}, ...['Territorio', 'Objetivo del archivo', 'Meta base', 'Reajuste', 'Meta total'].map((t) => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, inputs.map((i) => h('tr', {}, h('td', {}, h('span', { class: 'dt-cod' }, i.x.codigo), ' ', i.x.nombre), h('td', { class: 'num' }, i.x.objetivoArchivo != null ? RD(i.x.objetivoArchivo) : '—'), h('td', {}, i.base), h('td', {}, i.aj), h('td', { class: 'num' }, i.x.meta != null ? RD(i.x.meta) : '—')))))),
-    h('p', { class: 'dm-suma' }, 'Suma de las metas base: ', total, ' ', estado),
-    h('p', { class: 'hint' }, 'La meta es la misma para el vendedor, el visitador y el promotor del territorio. Los reajustes se suman a la meta base y no entran en el cuadre con la meta general.'),
-    r.puedeEditar ? [h('div', { class: 'field' }, h('label', { for: 'dm-motivo' }, 'Motivo del cambio (queda en el historial)'), motivo), err, h('div', { class: 'acciones' }, b)] : h('p', { class: 'vista-sub' }, 'Tu rol solo consulta las metas.'));
+  const kpis = h('div', { class: 'mv-kpis dm-kpis' },
+    h('div', { class: 'mv-kpi principal' }, h('span', {}, `Meta general de ${nombreMesRep(periodo)}`), k.gen, h('small', {}, r.generalFuente === 'oficial' ? 'Meta oficial de la gerencia' : r.objetivosArchivo ? `Objetivos del archivo: ${RD(r.objetivosArchivo)}` : 'Sin meta todavía')),
+    h('div', { class: 'mv-kpi' }, h('span', {}, 'Suma de metas base'), k.base, h('small', {}, `${fmtN.format(inputs.length)} territorio(s)`)),
+    difCard,
+    h('div', { class: 'mv-kpi' }, h('span', {}, 'Meta total con reajustes'), k.tot, h('small', {}, ['Reajustes: ', k.aj])));
+  const repartir = ed && r.items.some((x) => x.propuesta != null) ? h('button', { class: 'btn-sec', type: 'button', onclick: () => { inputs.forEach((i, n) => { i.base.value = r.items[n].propuesta ?? 0; }); recalcular(); } }, 'Repartir según los objetivos del archivo') : null;
+  const cabecera = h('section', { class: 'tarjeta dm-cab' },
+    h('div', { class: 'field' }, h('label', { for: 'dm-mes' }, 'Mes'), mes),
+    h('div', { class: 'field' }, h('label', { for: 'dm-general' }, 'Meta general del mes'), conRD(gen)),
+    repartir ? h('div', { class: 'dm-cab-accion' }, repartir) : null);
+  const lista = h('section', { class: 'tarjeta dm-lista' },
+    h('div', { class: 'dm-fila dm-encabezado', 'aria-hidden': 'true' }, ...['Territorio', 'Objetivo del archivo', 'Meta base', 'Reajuste', 'Meta total'].map((t) => h('span', {}, t))),
+    h('ul', { class: 'dm-filas' }, ...inputs.map((i) => h('li', { class: 'dm-fila' },
+      h('div', { class: 'dm-terr' }, h('span', { class: 'dt-cod' }, i.x.codigo), h('span', {}, i.x.nombre)),
+      h('div', { class: 'dm-obj' }, h('small', {}, 'Objetivo del archivo'), i.x.objetivoArchivo != null ? RD(i.x.objetivoArchivo) : '—'),
+      h('label', { class: 'dm-campo' }, h('small', {}, 'Meta base'), conRD(i.base)),
+      h('label', { class: 'dm-campo' }, h('small', {}, 'Reajuste'), conRD(i.aj)),
+      h('div', { class: 'dm-total' }, h('small', {}, 'Meta total'), i.tot, h('div', { class: 'dm-barra', 'aria-hidden': 'true' }, i.barra))))),
+    h('p', { class: 'hint' }, 'La meta es la misma para el vendedor, el visitador y el promotor del territorio. Los reajustes se suman a la meta base y no entran en el cuadre con la meta general.'));
+  const pie = ed ? h('div', { class: 'tarjeta dm-pie' },
+    h('div', { class: 'field' }, h('label', { for: 'dm-motivo' }, 'Motivo del cambio (queda en el historial)'), motivo),
+    h('div', { class: 'dm-pie-fin' }, estado, b), err) : h('p', { class: 'vista-sub' }, 'Tu rol solo consulta las metas.');
+  const form = h('form', { class: 'dm-form', novalidate: true }, cabecera, kpis, lista, pie);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
     b.disabled = true;
-    try { await api('POST', '/api/desempeno/metas', { periodo, general: gen.value, motivo: motivo.value, metas: inputs.map((i) => ({ territorioId: i.x.territorioId, metaBase: i.base.value, reajuste: i.aj.value })) }); router(); }
+    try { await api('POST', '/api/desempeno/metas', { periodo, general: gen.value, motivo: motivo.value, metas: inputs.map((i) => ({ territorioId: i.x.territorioId, metaBase: i.base.value, reajuste: i.aj.value })) }); aviso('Metas guardadas.'); router(); }
     catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; b.disabled = false; }
   });
   setTimeout(recalcular, 0);
