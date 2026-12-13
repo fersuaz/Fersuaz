@@ -1851,7 +1851,7 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
   const filaCat = (x = {}) => {
     const i = cats.children.length; if (i >= 7) { aviso('Máximo 7 categorías (C1 a C7).', 'info'); return; }
     const inp = (k, ph, v, etq) => h('label', {}, h('span', {}, etq), h('input', { 'data-k': k, inputmode: 'decimal', placeholder: ph, value: v ?? '' }));
-    const tramos = h('div', { class: 'ap-tramos', 'aria-label': 'Rangos de % de prescripción' });
+    const tramos = h('div', { class: 'ap-tramos', 'aria-label': 'Monto según el % de prescripción' });
     const el = h('div', { class: 'ap-cat' },
       h('strong', { class: 'ap-cat-id' }, `C${i + 1}`),
       h('label', {}, h('span', {}, 'Nombre'), h('input', { 'data-k': 'etiqueta', value: x.etiqueta && x.etiqueta !== x.id ? x.etiqueta : '', placeholder: `C${i + 1}` })),
@@ -1859,9 +1859,9 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
       tipo === 'anual' ? null : h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-k': 'elegible', checked: x.elegible !== false }), h('span', {}, 'Elegible')),
       inp('unidadesRequeridas', 'Opcional', x.unidadesRequeridas, 'Cajas requeridas al mes'), inp('pctMinimo', '0', x.pctMinimo || '', '% mínimo'), inp('mesesMinimos', '1', x.mesesMinimos, 'Meses mínimos'),
       h('button', { type: 'button', class: 'btn-enlace', onclick: () => { el.remove(); [...cats.children].forEach((n, j) => { n.querySelector('.ap-cat-id').textContent = `C${j + 1}`; }); } }, 'Quitar'));
-    // Los 4 rangos de % de prescripción con su monto, al momento.
+    // Lo que paga según el % de prescripción (proporcional), al momento.
     function pintarTramos() { const m = Number(String(el.querySelector('[data-k=monto]').value).replace(/,/g, '')) || 0;
-      tramos.replaceChildren(...[['1–25 %', m * 0.25], ['26–50 %', m * 0.5], ['51–75 %', m * 0.75], ['76–100 %', null]].map(([t, v]) => h('span', {}, h('small', {}, t), h('strong', {}, v == null ? (m ? `su %: 80 % → ${RD(m * 0.8)}` : 'su %') : RD(v))))); }
+      tramos.replaceChildren(...[25, 50, 75, 100].map((p) => h('span', {}, h('small', {}, `Con ${p} %`), h('strong', {}, RD((m * p) / 100))))); }
     el.querySelector('[data-k=monto]').addEventListener('input', pintarTramos); pintarTramos();
     cats.append(el);
   };
@@ -1885,8 +1885,8 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
     ].filter(Boolean)),
     tipo !== 'anual' ? h('p', { class: 'hint' }, 'Día de pago: la 4.ª semana del mes siguiente (del 22 al 28), igual para todos. Solo se paga si el aporte está activo' + (tipo === 'rango' ? ' y cumplió la meta de recetas.' : '.')) : null,
     tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
-      ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Cada categoría va en 4 rangos de % de prescripción (Close Up): 1–25 % paga el 25 % del máximo, 26–50 % el 50 %, 51–75 % el 75 % y 76–100 % su mismo % (solo el 100 % paga el máximo). Las mismas categorías alimentan Close Up y las metas.'
-      : 'Con máximo por categoría: cada mes, cada medicamento elegible paga según el rango de su % de prescripción (1–25 % → 25 %; 26–50 % → 50 %; 51–75 % → 75 %; 76–100 % → su mismo %). Sin máximos: el médico recibe su monto mensual fijo. Si ningún medicamento cumple aún sus meses mínimos, se difiere hasta cumplirlos.'), cats,
+      ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Cada medicamento paga el mismo % del máximo de su categoría que su % de prescripción en Close Up (40 % → 40 % del máximo; solo el 100 % paga todo). Las mismas categorías alimentan Close Up y las metas.'
+      : 'Con máximo por categoría: cada mes, cada medicamento elegible paga el mismo % del máximo que su % de prescripción (40 % → 40 % del máximo). Sin máximos: el médico recibe su monto mensual fijo. Si ningún medicamento cumple aún sus meses mínimos, se difiere hasta cumplirlos.'), cats,
     h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')]
       : [h('h3', { class: 'rev-sub' }, 'Tabla de rangos de recetas'), h('p', { class: 'hint' }, 'Se cuentan las recetas aprobadas del médico en el mes que tengan algún medicamento elegible. Según cuántas sean, cae en un rango y cobra su monto fijo. Ejemplo: de 100 a 200 recetas = RD$ 5,000. Menos del primer rango: no cobra. El último rango puede quedar sin tope ("o más").'),
         tablaEl, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaRango() }, 'Agregar rango'), ms],
@@ -6437,13 +6437,13 @@ V.metasEtapas = async () => {
   pintarMeds();
   const fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Reglas para todos'),
     h('div', { class: 'me-reglas' }, inp('me-pe', cfg.factorEquilibrio, 'Factor punto de equilibrio (%)'), inp('me-nom', cfg.nomina, 'Retorno: nómina máxima sobre ventas (%)')),
-    h('h3', { style: 'margin:1rem 0 .3rem' }, 'Categorías de Close Up y rangos de % de prescripción'),
+    h('h3', { style: 'margin:1rem 0 .3rem' }, 'Categorías de Close Up: monto según el % de prescripción'),
     r.categorias.length ? h('div', { class: 'me-cats' }, ...r.categorias.map((c) => h('div', { class: 'me-cat' },
       h('div', { class: 'me-cat-cab' }, h('strong', {}, c.etiqueta && c.etiqueta !== c.id ? `${c.id} · ${c.etiqueta}` : c.id), h('span', {}, `Máximo por medicamento: ${R(c.monto)}`)),
-      h('ol', { class: 'me-rangos' }, ...c.rangos.map((x) => h('li', {}, h('span', {}, `${x.desde} % a ${x.hasta} %`), h('strong', {}, x.monto == null ? 'Según su %' : R(x.monto)), h('small', {}, x.pct == null ? `80 % → ${R(c.monto * 0.8)}` : `${fmtN.format(x.pct)} %`)))),
+      h('ol', { class: 'me-rangos' }, ...c.rangos.map((x) => h('li', {}, h('span', {}, `Con ${fmtN.format(x.pct)} %`), h('strong', {}, R(x.monto)), h('small', {}, `${fmtN.format(x.pct)} % del máximo`)))),
       c.pctMinimo ? h('small', { class: 'hint' }, `Debajo de ${fmtN.format(c.pctMinimo)} % no suma.`) : null)))
       : h('div', { class: 'aviso' }, 'Todavía no hay categorías en la configuración de Aportes a médicos.'),
-    h('p', { class: 'hint' }, 'Las categorías y su monto máximo son las mismas de Close Up y Aportes a médicos: se cambian en ', h('a', { href: '#aportes?tipo=anual&sec=config' }, 'Aportes a médicos › Configuración'), '. 1ra etapa = paquete salarial + lo que vale cada medicamento de cada médico de aporte activo según su categoría y su % de prescripción (último Close Up); 2da y 3ra etapa: ese aporte × 2 y × 3. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno.'),
+    h('p', { class: 'hint' }, 'Las categorías y su monto máximo son las mismas de Close Up y Aportes a médicos: se cambian en ', h('a', { href: '#aportes?tipo=anual&sec=config' }, 'Aportes a médicos › Configuración'), '. 1ra etapa = paquete salarial + lo que vale cada medicamento de cada médico de aporte activo: su % de prescripción (último Close Up) del máximo de su categoría; 2da y 3ra etapa: ese aporte × 2 y × 3. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno.'),
     h('h3', { style: 'margin:1rem 0 .3rem' }, 'Medicamentos priorizados'),
     h('p', { class: 'hint' }, 'Del catálogo cargado, con su precio. Meta en unidades = % del medicamento × meta ÷ precio. Unidades por médico = esas unidades ÷ médicos de aporte.'),
     listaMeds, sumaP, r.guardada ? null : h('p', { class: 'hint' }, 'Estas reglas son las del Excel y todavía no se han guardado.'),
