@@ -412,7 +412,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if ((await data.list('cierres', { dependienteId })).some((c) => c.periodo === rango.clave)) throw new HttpError(409, 'Ese período ya está cerrado.');
       const vs = (await data.list('vouchers', { dependienteId })).filter((v) => v.fecha >= rango.desde && v.fecha <= rango.hasta);
       if (vs.some((v) => v.estado === 'pendiente')) throw new HttpError(409, 'Hay vouchers pendientes de revisar en ese período.');
-      const aprobados = vs.filter((v) => v.estado === 'aprobado');
+      // Los vouchers que ya entraron en otro cierre (p. ej., pagados "hasta el día") no se vuelven a contar.
+      const yaCerrados = new Set((await data.list('cierres', { dependienteId })).flatMap((c) => c.voucherIds ?? []));
+      const aprobados = vs.filter((v) => v.estado === 'aprobado' && !yaCerrados.has(v.id));
       const calc = aprobados.length ? calcularComisionVouchers(aprobados, cfg.porcentaje) : { ventas: 0, comision: 0 };
       const c = await data.insert('cierres', {
         dependienteId, periodo: rango.clave, desde: rango.desde, hasta: rango.hasta,

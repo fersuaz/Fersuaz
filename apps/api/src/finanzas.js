@@ -44,8 +44,9 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
       filas.push({ id: `reporte:${r.id}`, tipo: 'farmacia', reporteId: r.id, farmaciaId: r.farmaciaId, beneficiario: r.farmacia, detalle: [r.municipio, r.provincia].filter(Boolean).join(', '),
         concepto: `Comisión ${fmtPct(r.comisionPct)} del reporte del ${fc(r.desde)} al ${fc(r.hasta)}`, ventas: r2(r.montoAprobado), pct: r.comisionPct, monto: r2(r.comision), isr: 0, neto: r2(r.comision), desde: String(r.decididoAt ?? r.createdAt).slice(0, 10), listo: true, conCuenta: conCuentaFar.has(r.farmaciaId), reporte: r });
     }
-    // Comisiones de dependientes: los períodos cerrados con comisión que no se han pagado.
+    // Comisiones de dependientes: los períodos cerrados sin pagar y lo acumulado (aprobado, sin cerrar ni pagar).
     for (const x of await comisionesPorPagar(cuentas)) filas.push(x);
+    for (const x of await comisionesAbiertas(cuentas)) if (x.listo) filas.push(x);
     // Lo más antiguo primero: es lo que lleva más tiempo esperando.
     filas.sort((a, b) => String(a.desde ?? '').localeCompare(String(b.desde ?? '')) || a.beneficiario.localeCompare(b.beneficiario, 'es'));
     for (const f of filas) f.diasEsperando = f.listo && f.desde ? Math.max(0, Math.round((Date.parse(`${hoy}T12:00:00Z`) - Date.parse(`${f.desde}T12:00:00Z`)) / 86400000)) : null;
@@ -117,12 +118,33 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
       const propio = Number(CFG.get(`comision_dep_${id}`)?.porcentaje); const pct = Number.isFinite(propio) ? propio : Number.isFinite(general) ? general : 10; // 10 % si no está configurado
       const comision = pct == null ? 0 : r2(x.ventas * pct / 100);
       const propia = cuentaComision(cuentas, d, 'dependiente'); const deFarmacia = cuentaComision(cuentas, d, 'farmacia');
-      out.push({ id: `encurso:${id}`, tipo: 'dependiente', enCurso: true, dependienteId: id, farmaciaId: d?.farmaciaId ?? null, beneficiario: d?.fullName ?? 'Dependiente',
-        detalle: [far?.nombre, far?.municipio].filter(Boolean).join(', '), concepto: `En curso: ${x.n} voucher(s) del ${fc(x.desde)} al ${fc(x.hasta)}${pct == null ? ' (falta configurar el %)' : ''}`,
-        ventas: r2(x.ventas), pct, monto: comision, isr: 0, neto: comision, listo: false, fechaCargaIso: x.carga, fechaAprobacionIso: x.aprobado,
+      // Lo acumulado (aprobado y sin pagar) se puede pagar hoy mismo; al pagarlo, lo que se apruebe después empieza de cero.
+      out.push({ id: `encurso:${id}`, tipo: 'dependiente', enCurso: true, acumulado: true, dependienteId: id, farmaciaId: d?.farmaciaId ?? null, beneficiario: d?.fullName ?? 'Dependiente',
+        detalle: [far?.nombre, far?.municipio].filter(Boolean).join(', '), concepto: `Acumulado hasta hoy: ${x.n} voucher(s) aprobado(s) del ${fc(x.desde)} al ${fc(x.hasta)}${pct == null ? ' (falta configurar el %)' : ''}`,
+        ventas: r2(x.ventas), pct, monto: comision, isr: 0, neto: comision, listo: comision > 0, desde: String(x.aprobado ?? x.carga ?? '').slice(0, 10) || null, fechaCargaIso: x.carga, fechaAprobacionIso: x.aprobado,
         conCuenta: Boolean(propia || deFarmacia), cuentaPropia: Boolean(propia), cuentaFarmacia: Boolean(deFarmacia), farmacia: far?.nombre ?? null, vouchers: x.n });
     }
     return out;
+  }
+
+  /**
+   * Paga lo acumulado de una dependiente hasta hoy: todos sus vouchers aprobados que no están en ningún cierre quedan en
+   * un cierre nuevo ("hasta el día") y se pagan. Lo que se apruebe después empieza de cero. `monto`: lo que se vio en
+   * pantalla; si cambió (se aprobó otro voucher), se avisa para no pagar algo distinto.
+   */
+  async function pagarAcumulado(actor, dependienteId, { referencia, destinatario, monto } = {}) {
+    permitir(actor);
+    const fila = (await comisionesAbiertas(await data.list('cuentasBanco'))).find((x) => x.dependienteId === dependienteId);
+    if (!fila || !(fila.monto > 0)) throw new HttpError(409, 'No hay nada acumulado por pagar para esa dependiente.');
+    if (monto != null && Math.abs(Number(String(monto).replace(/,/g, '')) - fila.monto) > 0.004) throw new HttpError(409, `El monto cambió a RD$ ${fila.monto.toLocaleString('es-DO', { minimumFractionDigits: 2 })} (se aprobó o corrigió algún voucher). Vuelve a cargar la lista.`);
+    const [vouchers, cierres] = await Promise.all([data.list('vouchers', { dependienteId }), data.list('cierres')]);
+    const cerrados = new Set(cierres.flatMap((c) => c.voucherIds ?? []));
+    const vs = vouchers.filter((v) => v.estado === 'aprobado' && !cerrados.has(v.id));
+    const hoy = hoyRD(now());
+    const c = await data.insert('cierres', { dependienteId, periodo: `hasta-${hoy}`, desde: vs.reduce((a, v) => (v.fecha < a ? v.fecha : a), vs[0].fecha), hasta: hoy,
+      ventas: fila.ventas, porcentaje: fila.pct, comision: fila.monto, voucherIds: vs.map((v) => v.id), cerradoPor: actor.id });
+    await store.addAudit({ actorId: actor.id, action: 'periodo_cerrado', entity: 'cierre', entityId: c.id, after: { ...c, acumulado: true } });
+    return pagarComision(actor, c.id, { referencia, destinatario });
   }
 
   /** Registra el pago de la comisión de un período cerrado (a la dependiente o a su farmacia). No se paga dos veces. */
@@ -161,7 +183,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
       : f.tipo === 'farmacia' ? cuentas.find((c) => c.farmaciaId === f.farmaciaId)
         : cuentaComision(cuentas, U.get(f.dependienteId), f.destinatario ?? (f.cuentaPropia ? 'dependiente' : 'farmacia'));
     let filas;
-    const pendientes = async () => { const todas = await porPagar(actor); return [...todas, ...(await comisionesAbiertas(cuentas))]; };
+    const pendientes = async () => { const todas = await porPagar(actor); return [...todas, ...(await comisionesAbiertas(cuentas)).filter((x) => !x.listo)]; };
     if (estado === 'por_pagar') filas = (await porPagar(actor)).filter((f) => f.listo);
     else if (estado === 'por_venir') filas = (await pendientes()).filter((f) => !f.listo);
     else if (estado === 'todo') filas = await pendientes();
@@ -211,9 +233,9 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
         identificacion: c?.identificacion ?? null, correo: c?.correo ?? med?.correo ?? null,
         ventas: f.ventas != null ? r2(f.ventas) : null, pct: f.pct != null ? Number(f.pct) : null,
         monto: r2(f.monto), isr: r2(f.isr ?? 0), neto: r2(f.neto), estado: estado === 'pagado' ? 'pagado' : f.listo ? 'por_pagar' : 'por_venir',
-        cuando: estado === 'pagado' || f.listo ? null : f.enCurso ? 'Al cerrar el período en Comisiones' : f.desde ? `Desde el ${fc(f.desde)}` : 'Fecha por definir',
+        cuando: estado === 'pagado' || f.listo ? null : f.enCurso ? 'Cuando se apruebe algún voucher' : f.desde ? `Desde el ${fc(f.desde)}` : 'Fecha por definir',
         ...fechasDe(f), perfil: perfilDe(f, c), referencia: f.referencia ?? null, conCuenta: Boolean(c),
-        ...(f.tipo === 'dependiente' && estado !== 'pagado' && !f.enCurso ? { cierreId: f.cierreId, cuentaPropia: f.cuentaPropia, cuentaFarmacia: f.cuentaFarmacia, farmacia: f.farmacia } : {}),
+        ...(f.tipo === 'dependiente' && estado !== 'pagado' ? { cierreId: f.cierreId ?? null, acumulado: Boolean(f.acumulado), dependienteId: f.dependienteId, cuentaPropia: f.cuentaPropia, cuentaFarmacia: f.cuentaFarmacia, farmacia: f.farmacia } : {}),
       };
     }).sort((a, b) => a.tipoNombre.localeCompare(b.tipoNombre, 'es') || a.beneficiario.localeCompare(b.beneficiario, 'es'));
     const suma = (xs, k) => r2(xs.reduce((s, x) => s + x[k], 0));
@@ -332,5 +354,5 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     return { ok: true };
   }
 
-  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, reporte };
+  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte };
 }
