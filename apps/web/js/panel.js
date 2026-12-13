@@ -6418,11 +6418,12 @@ V.metasEtapas = async () => {
       const sel = h('select', { 'aria-label': `Medicamento ${i + 1}` }, ...opciones(m.medicamentoId));
       const pct = h('input', { type: 'text', inputmode: 'decimal', value: String(m.pct), 'aria-label': `Porcentaje del medicamento ${i + 1}` });
       const precio = () => r.catalogo.find((c) => c.id === m.medicamentoId)?.precio;
-      const pr = h('small', {}, precio() ? `${RD(precio())} c/u (del catálogo)` : 'Sin precio en el catálogo: no se calculan unidades');
+      const pr = h('small', { class: 'me-med-p' }, precio() ? `${RD(precio())} c/u (del catálogo)` : 'Sin precio en el catálogo: no se calculan unidades');
       sel.addEventListener('change', () => { m.medicamentoId = sel.value; pr.textContent = precio() ? `${RD(precio())} c/u (del catálogo)` : 'Sin precio en el catálogo: no se calculan unidades'; });
       pct.addEventListener('input', () => { m.pct = pct.value; suma(); });
-      return h('div', { class: 'me-med' }, h('div', { class: 'me-med-f' }, sel, h('span', { class: 'me-pct' }, pct, ' %')), h('div', { class: 'me-med-p' }, pr,
-        h('button', { class: 'btn-enlace', type: 'button', onclick: () => { meds.splice(i, 1); pintarMeds(); } }, 'Quitar')));
+      return h('div', { class: 'me-med' }, h('span', { class: 'me-med-n', 'aria-hidden': 'true' }, String(i + 1)), h('div', { class: 'me-med-sel' }, sel, pr),
+        h('span', { class: 'me-pct' }, pct, h('span', { 'aria-hidden': 'true' }, '%')),
+        h('button', { class: 'btn-enlace', type: 'button', 'aria-label': `Quitar medicamento ${i + 1}`, onclick: () => { meds.splice(i, 1); pintarMeds(); } }, 'Quitar'));
     }), h('button', { class: 'btn-sec btn-peq', type: 'button', disabled: !r.catalogo.length, onclick: () => {
       const libre = r.catalogo.find((c) => !meds.some((m) => m.medicamentoId === c.id)); if (!libre) return aviso('Ya están todos los medicamentos del catálogo.', 'error');
       meds.push({ medicamentoId: libre.id, pct: 0 }); pintarMeds(); } }, '+ Agregar medicamento'));
@@ -6449,15 +6450,19 @@ V.metasEtapas = async () => {
     return { etapas: e3, equilibrio: paq / (cfg.factorEquilibrio / 100), minimo: min, meta: e3[et - 1], revisar: min > e3[0] }; };
   const filas = r.items.map((x) => {
     const ma = h('input', { type: 'text', inputmode: 'numeric', value: String(x.medicosAporte), 'aria-label': `Médicos de aporte de ${x.nombre}`, class: 'me-num' });
-    const paq = h('input', { type: 'text', inputmode: 'decimal', value: fmtN.format(x.paqueteSalarial), 'aria-label': `Paquete salarial de ${x.nombre}`, class: 'me-num me-paq' });
+    const paq = h('input', { type: 'text', inputmode: 'decimal', value: fmtN.format(x.paqueteSalarial), 'aria-label': `Paquete salarial de ${x.nombre}`, class: 'me-num' });
     const et = h('select', { 'aria-label': `Etapa de ${x.nombre}` }, ...r.etapas.map((y) => h('option', { value: y.n, selected: y.n === x.etapa }, y.nombre)));
-    const cel = { pe: h('td', { class: 'num' }), min: h('td', { class: 'num' }), e1: h('td', { class: 'num' }), e2: h('td', { class: 'num' }), e3: h('td', { class: 'num' }), rev: h('td', {}) };
+    const tiles = { pe: h('strong', {}), min: h('strong', {}), e1: h('strong', {}), e2: h('strong', {}), e3: h('strong', {}) };
+    const caja = (k, t) => h('div', { class: 'me-tile', 'data-k': k }, h('span', {}, t), tiles[k]);
+    const tiras = h('div', { class: 'me-tiles' }, caja('pe', 'Punto de equilibrio'), caja('min', 'Mínimo recomendado'), caja('e1', '1ra etapa'), caja('e2', '2da etapa'), caja('e3', '3ra etapa'));
+    const chip = h('span', {}); const nota = h('small', { class: 'hint' });
     const btn = h('button', { class: 'btn btn-peq', type: 'button', disabled: true }, 'Guardar');
     const pintar = () => { const c = calc(n(ma.value), n(paq.value), Number(et.value));
-      cel.pe.textContent = R(c.equilibrio); cel.min.textContent = R(c.minimo);
-      ['e1', 'e2', 'e3'].forEach((k, i) => { cel[k].replaceChildren(i === Number(et.value) - 1 ? h('strong', {}, R(c.etapas[i])) : R(c.etapas[i])); });
-      cel.rev.replaceChildren(c.revisar ? h('span', { class: 'chip revisar', title: 'El mínimo recomendado supera la meta de la 1ra etapa' }, 'Revisar') : h('span', { class: 'chip validado' }, 'Compatible'));
-      btn.disabled = n(ma.value) === x.medicosAporte && n(paq.value) === x.paqueteSalarial && Number(et.value) === x.etapa; };
+      tiles.pe.textContent = R(c.equilibrio); tiles.min.textContent = R(c.minimo);
+      ['e1', 'e2', 'e3'].forEach((k, i) => { tiles[k].textContent = R(c.etapas[i]); tiras.querySelector(`[data-k=${k}]`).classList.toggle('actual', i === Number(et.value) - 1); });
+      chip.replaceWith(chip); chip.className = `chip ${c.revisar ? 'revisar' : 'validado'}`; chip.textContent = c.revisar ? 'Revisar' : 'Compatible'; chip.title = c.revisar ? 'El mínimo recomendado supera la meta de la 1ra etapa' : '';
+      const cambio = !(n(ma.value) === x.medicosAporte && n(paq.value) === x.paqueteSalarial && Number(et.value) === x.etapa);
+      btn.disabled = !cambio; nota.textContent = cambio ? 'Cambios sin guardar' : x.configurado ? '' : 'Sin configurar'; };
     [ma, paq].forEach((i) => i.addEventListener('input', pintar)); et.addEventListener('change', pintar);
     btn.addEventListener('click', async () => {
       btn.disabled = true;
@@ -6465,19 +6470,44 @@ V.metasEtapas = async () => {
       catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); btn.disabled = false; }
     });
     pintar();
-    return h('tr', {}, h('td', {}, h('strong', {}, x.nombre), h('br'), h('small', { class: 'hint' }, `${x.posicion}${x.configurado ? '' : ' · sin configurar'}`)), h('td', {}, ma), h('td', {}, paq), h('td', {}, et),
-      cel.pe, cel.min, cel.e1, cel.e2, cel.e3, cel.rev, h('td', {}, h('div', { class: 'me-acc' }, btn, h('a', { href: `#miMetaEtapa?representante=${x.representanteId}` }, 'Ver como lo ve'))));
+    return h('li', { class: 'me-rep' },
+      h('div', { class: 'me-rep-cab' }, h('div', { class: 'me-rep-nom' }, h('span', { class: 'me-ini', 'aria-hidden': 'true' }, x.nombre.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()), h('div', {}, h('strong', {}, x.nombre), h('small', {}, x.posicion))), h('div', { class: 'me-rep-est' }, chip, nota)),
+      h('div', { class: 'me-rep-cuerpo' },
+        h('div', { class: 'me-rep-datos' }, h('label', { class: 'field' }, h('span', {}, 'Médicos de aporte'), ma), h('label', { class: 'field' }, h('span', {}, 'Paquete salarial (RD$)'), paq), h('label', { class: 'field' }, h('span', {}, 'Etapa'), et)),
+        tiras),
+      h('div', { class: 'me-rep-acc' }, h('a', { class: 'btn-enlace', href: `#miMetaEtapa?representante=${x.representanteId}` }, 'Ver como lo ve'), btn));
   });
   const t = r.totales;
-  const tablaReps = r.items.length ? h('div', { class: 'tabla-envoltura' }, h('table', { class: 'tabla me-tabla' },
-    h('thead', {}, h('tr', {}, ...['Representante', 'Médicos de aporte', 'Paquete salarial', 'Etapa', 'Punto de equilibrio', 'Mínimo recomendado', '1ra etapa', '2da etapa', '3ra etapa', 'Revisión', ''].map((x) => h('th', { scope: 'col' }, x)))),
-    h('tbody', {}, ...filas, h('tr', { class: 'me-total' }, h('td', {}, 'Total (guardado)'), h('td', { class: 'num' }, fmtN.format(t.medicosAporte)), h('td', { class: 'num' }, R(t.paqueteSalarial)), h('td', {}),
-      h('td', { class: 'num' }, R(t.equilibrio)), h('td', { class: 'num' }, R(t.minimo)), ...t.etapas.map((v) => h('td', { class: 'num' }, R(v))), h('td', {}), h('td', {})))))
+  const conf = r.items.filter((x) => x.configurado).length; const rev = r.items.filter((x) => x.revisar).length;
+  const kpi2 = (tt, v, nn, cls = '') => h('div', { class: `mv-kpi ${cls}` }, h('span', {}, tt), h('strong', {}, v), h('small', {}, nn));
+  const kpis = h('div', { class: 'me-kpis-bi' },
+    kpi2('Meta del mes (etapa actual)', R(t.meta), `${fmtN.format(r.items.length)} visitador(es) y PVC`, 'principal'),
+    kpi2('Mínimo recomendado', R(t.minimo), 'Primera meta a lograr'),
+    ...r.etapas.map((y, i) => kpi2(y.nombre, R(t.etapas[i]), `${y.nivel} · ${y.periodo}`)),
+    kpi2('Configurados', `${fmtN.format(conf)} de ${fmtN.format(r.items.length)}`, rev ? `${fmtN.format(rev)} por revisar` : 'Todos compatibles', rev ? 'alerta' : ''));
+  // Gráficos: meta por representante (con el mínimo marcado) y reparto de medicamentos.
+  const conMeta = r.items.filter((x) => x.meta > 0 || x.minimo > 0).sort((a, b) => b.meta - a.meta);
+  const maxM = Math.max(1, ...conMeta.map((x) => Math.max(x.meta, x.minimo)));
+  const grafReps = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Meta por representante'),
+    conMeta.length ? h('ol', { class: 'me-bar-lista' }, ...conMeta.slice(0, 10).map((x) => h('li', {},
+      h('div', { class: 'inv-top-fila' }, h('span', {}, x.nombre), h('strong', {}, R(x.meta))),
+      h('div', { class: 'me-bar', role: 'img', 'aria-label': `${x.nombre}: meta ${R(x.meta)}, mínimo ${R(x.minimo)}` },
+        h('span', { style: `width:${Math.round((x.meta / maxM) * 100)}%` }), x.minimo ? h('i', { style: `left:${Math.round((x.minimo / maxM) * 100)}%`, title: `Mínimo ${R(x.minimo)}` }) : null))),
+      h('p', { class: 'hint me-ley' }, h('span', { class: 'me-ley-b' }), 'Meta de su etapa ', h('span', { class: 'me-ley-m' }), 'Mínimo recomendado'))
+      : h('p', { class: 'hint' }, 'Cuando guardes las metas de los representantes, aquí se comparan.'));
+  const COL = ['#003463', '#3085AC', '#246C8E', '#7FA9C7', '#0F2A44', '#C7D6E3'];
+  const mp = cfg.medicamentos; const totP = mp.reduce((a, m) => a + (Number(m.pct) || 0), 0) || 1;
+  let acc = 0; const segs = mp.map((m, i) => { const a0 = (acc / totP) * 360; acc += Number(m.pct) || 0; return `${COL[i % COL.length]} ${a0}deg ${(acc / totP) * 360}deg`; });
+  const grafMeds = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Medicamentos priorizados'),
+    mp.length ? h('div', { class: 'mv-dona-fila' }, h('div', { class: 'mv-dona', role: 'img', 'aria-label': mp.map((m) => `${m.nombre}: ${m.pct} %`).join('; '), style: `background:conic-gradient(${segs.join(', ')})` }, h('div', {}, h('strong', {}, fmtN.format(mp.length)), h('small', {}, 'medicamentos'))),
+      h('ul', { class: 'mv-ley' }, ...mp.map((m, i) => h('li', {}, h('span', { style: `background:${COL[i % COL.length]}` }), m.nombre, h('strong', {}, `${fmtN.format(m.pct)} %`))))) : h('p', { class: 'hint' }, 'Elige los medicamentos en las reglas.'));
+  const listaReps = r.items.length ? h('ul', { class: 'me-reps' }, ...filas)
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay visitadores ni PVC activos'), 'Aparecen aquí los representantes con posición Visitador o PVC.');
-  return vista('Metas por etapas', 'Solo visitadores y PVC. Cambia los médicos de aporte, el paquete salarial o la etapa y el cálculo se ve al momento; guarda cada fila. Las promotoras y los vendedores toman la meta de los visitadores y PVC de sus territorios.',
-    fr,
-    h('section', { class: 'tarjeta' }, h('h2', {}, 'Meta mensual por representante'), h('p', { class: 'hint' }, '"Revisar" sale cuando el mínimo recomendado es mayor que la meta de la 1ra etapa: la zona se revisa antes de fijar la meta. El paquete salarial solo lo ven la administración y la gerencia.'), tablaReps),
-    h('div', { class: 'me-etapas' }, ...r.etapas.map((y, i) => h('div', { class: `tarjeta me-etapa${i === 0 ? ' fuerte' : ''}` }, h('small', {}, `${y.nombre} · ${y.periodo} · ${y.nivel}`), h('strong', {}, R(t.etapas[i])), h('small', {}, 'meta mensual de todos los visitadores y PVC')))));
+  const reglas = h('details', { class: 'tarjeta me-reglas-caja', open: !r.guardada }, h('summary', {}, h('h2', {}, 'Reglas para todos'), h('small', { class: 'hint' }, r.guardada ? 'RD$ por médico, factores y medicamentos priorizados' : 'Todavía no se han guardado')), fr);
+  fr.classList.remove('tarjeta'); fr.querySelector('h2')?.remove();
+  return vista('Metas por etapas', 'Solo visitadores y PVC. Cambia los médicos de aporte, el paquete salarial o la etapa y el cálculo se ve al momento; guarda cada representante. Las promotoras y los vendedores toman la meta de los visitadores y PVC de sus territorios.',
+    kpis, h('div', { class: 'mv-graficos' }, grafReps, grafMeds), reglas,
+    h('section', { class: 'tarjeta me-reps-caja' }, h('h2', {}, 'Meta mensual por representante'), h('p', { class: 'hint' }, '"Revisar" sale cuando el mínimo recomendado es mayor que la meta de la 1ra etapa. El paquete salarial solo lo ven la administración y la gerencia.'), listaReps));
 };
 
 /** Mi meta por etapas (representante) o "como lo ve" (gestión, con ?representante=). */
