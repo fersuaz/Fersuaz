@@ -4624,6 +4624,24 @@ async function revisarMedico(u, especialidades = []) {
     catch (x) { err.textContent = x.fields ? Object.values(x.fields).join(' ') : x.message; }
   });
 }
+/** Perfil con el que se registra una persona: lo que escribió, para revisarlo antes de aprobar o rechazar. */
+async function verPerfilSolicitud(u, decidir) {
+  const dlg = $('#dialogo'); $('#dialogo-titulo').textContent = `Perfil de ${u.fullName}`;
+  const fila = (t, v) => (v ? [h('dt', {}, t), h('dd', {}, v)] : []);
+  const SEXO = { F: 'Femenino', M: 'Masculino', femenino: 'Femenino', masculino: 'Masculino' };
+  const m = u.medico;
+  $('#dialogo-cuerpo').replaceChildren(h('dl', { class: 'perfil-sol' },
+    ...fila('Nombre completo', u.fullName), ...fila('Correo', u.email), ...fila('Teléfono', u.phone), ...fila('Usuario', u.username),
+    ...fila('Rol que pidió', [ROLES[u.role] ?? u.role, u.position].filter(Boolean).join(', ')), ...fila('Sexo', SEXO[u.sexo] ?? u.sexo),
+    ...fila('Fecha de nacimiento', u.fechaNacimiento ? fecha(u.fechaNacimiento) : null), ...fila('Farmacia que escribió', u.pharmacy), ...fila('Provincia que escribió', u.province),
+    ...(m ? [...fila('Especialidad', m.especialidad), ...fila('Dónde trabaja', m.lugares.map((l) => [l.nombre, l.municipio, l.provincia].filter(Boolean).join(', ')).join(' · ')), ...fila('Aporte que eligió', m.aporteSolicitado)] : []),
+    ...fila('Correo verificado', u.correoVerificadoEn ? `Sí, el ${fecha(u.correoVerificadoEn)}` : 'Todavía no'), ...fila('Solicitó la cuenta', fecha(u.createdAt))),
+    h('p', { class: 'hint' }, 'Es lo que la persona escribió al registrarse. Compruébalo antes de aprobar.'));
+  $('#dialogo-ok').textContent = 'Aprobar';
+  dlg.showModal();
+  const ok = await new Promise((res) => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }));
+  if (ok) decidir(u, true);
+}
 V.solicitudes = async () => {
   const { pending, especialidades = [] } = await api('GET', '/api/auth/pending');
   const decidir = async (u, ok) => {
@@ -4657,7 +4675,7 @@ V.solicitudes = async () => {
     { t: 'Farmacia', v: (d) => d.farmacia ? [d.farmacia.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, [d.farmacia.sector, d.farmacia.municipio, d.farmacia.provincia].filter(Boolean).join(', '))] : h('span', { class: 'chip pendiente' }, 'Sin ligar') },
     { t: 'Cuenta de banco', v: (d) => cuentas[d.id] ? [cuentas[d.id].bancoNombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${cuentas[d.id].tipoNombre}, ${cuentas[d.id].numero}`)] : h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
     { t: '', v: (d) => yo.role !== 'finanzas' ? h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar' : 'Ligar') : '' },
-  ], lista, lista === deps ? ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.'] : ['Ninguna dependiente en este grupo', 'Elige otra opción del filtro.']);
+  ], lista, lista === deps ? ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.'] : ['Ninguna dependiente en este grupo', 'Elige otra opción del filtro.'], { exportar: { nombre: 'dependientes-y-farmacias', titulo: 'Dependientes y su farmacia' } });
   // Filtro por cuenta de banco: todas, con cuenta o sin cuenta.
   const conCuenta = deps.filter((d) => cuentas[d.id]); const sinCuenta = deps.filter((d) => !cuentas[d.id]);
   const tablaDeps = h('div', {});
@@ -4815,7 +4833,7 @@ V.solicitudes = async () => {
     { t: 'Detalle', v: (u) => u.medico ? [u.medico.especialidad, h('small', { style: 'display:block;color:var(--texto-2)' }, u.medico.lugares.map((l) => l.nombre).join(', ')),
       u.medico.aporteSolicitado ? h('span', { class: 'chip pendiente', style: 'margin-top:.3rem' }, `Aporte ${APORTE_TIPO[u.medico.aporteSolicitado].toLowerCase()}`) : h('span', { class: 'chip', style: 'margin-top:.3rem' }, 'Sin tipo de aporte')] : u.pharmacy ? `${u.pharmacy}, ${u.province}` : '' },
     { t: 'Fecha', v: (u) => fecha(u.createdAt) },
-    { t: '', v: (u) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', onclick: () => (u.medico ? revisarMedico(u, especialidades) : decidir(u, true)) }, u.medico ? 'Revisar y aprobar' : 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: () => decidir(u, false) }, 'Rechazar')) },
+    { t: '', v: (u) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn-enlace', type: 'button', onclick: () => verPerfilSolicitud(u, decidir) }, 'Ver perfil'), h('button', { class: 'btn btn-peq', onclick: () => (u.medico ? revisarMedico(u, especialidades) : decidir(u, true)) }, u.medico ? 'Revisar y aprobar' : 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: () => decidir(u, false) }, 'Rechazar')) },
   ], pending, ['No hay solicitudes pendientes', 'Las nuevas cuentas aparecerán aquí.'])));
 };
 V.pronto = async () => vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
