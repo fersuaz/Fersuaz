@@ -4777,7 +4777,38 @@ V.solicitudes = async () => {
           h('li', {}, 'Al momento: vouchers aprobados o rechazados (a la dependiente y a quien los cargó), comisión cerrada, reportes de farmacia y pagos, aportes cerrados y pagados, viáticos, cuentas aprobadas y tickets.'))),
         h('div', { class: 'acciones', style: 'margin:0' }, bProbar, bRec), verSec, res));
   }
-  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
+  // Cuentas de prueba (solo administración): buscar por correo y eliminarlas sin tocar lo que ya se pagó.
+  let pruebaTab = null;
+  if (yo.role === 'administrador') {
+    const inp = h('input', { id: 'cp-correo', type: 'email', placeholder: 'correo@ejemplo.com', autocomplete: 'off', value: param('correo') ?? '' });
+    const res = h('div', { 'aria-live': 'polite' });
+    const buscarCP = async () => {
+      res.replaceChildren(h('p', { class: 'hint' }, 'Buscando…'));
+      try {
+        const r = await api('GET', `/api/usuarios/prueba?correo=${encodeURIComponent(inp.value)}`);
+        if (!r.items.length) { res.replaceChildren(h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay cuentas con ese correo'), 'Gmail ignora puntos y "+algo": también se buscan esas variantes.')); return; }
+        const ok = r.items.filter((x) => x.sePuede);
+        const b = h('button', { class: 'btn', type: 'button', disabled: !ok.length }, `Eliminar ${fmtN.format(ok.length)} cuenta(s) de prueba`);
+        b.addEventListener('click', async () => {
+          if (!(await confirmar('Eliminar cuentas de prueba', `Se eliminan ${ok.length} cuenta(s): quedan inactivas y no pueden entrar, sus vouchers, recetas y reportes sin pagar se anulan (salen de revisión, metas, comisiones y pagos) y se quita su cuenta de banco. Lo que ya se pagó no se toca. Queda en la auditoría.`, { okTexto: 'Eliminar' }))) return;
+          b.disabled = true;
+          try { const x = await api('POST', '/api/usuarios/prueba/eliminar', { correo: inp.value, ids: ok.map((y) => y.id) }); aviso(`Listo: ${fmtN.format(x.eliminadas)} cuenta(s) eliminada(s).${x.saltadas.length ? ` ${x.saltadas.length} se dejaron por tener pagos.` : ''}`, 'ok'); buscarCP(); }
+          catch (e) { b.disabled = false; alert(e.message); }
+        });
+        res.replaceChildren(tabla([
+          { t: 'Cuenta', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, x.correo)] },
+          { t: 'Rol', v: (x) => ROLES[x.rol] ?? x.rol }, { t: 'Estado', v: (x) => x.estado },
+          { t: 'Cargó', v: (x) => [`${fmtN.format(x.vouchers)} voucher(s)`, `${fmtN.format(x.recetas)} receta(s)`, `${fmtN.format(x.reportes)} reporte(s)`].join(' · ') },
+          { t: 'Se puede', v: (x) => (x.sePuede ? h('span', { class: 'chip ok' }, 'Sí') : h('span', { class: 'chip alerta' }, 'Tiene pagos')) },
+        ], r.items, ['', '']), h('div', { class: 'acciones' }, b));
+      } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); }
+    };
+    pruebaTab = h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { style: 'margin:0' }, 'Cuentas de prueba'),
+      h('p', { class: 'hint', style: 'margin:0' }, 'Escribe el correo que se usó para probar. Salen todas sus cuentas (en Gmail también las variantes con puntos o "+algo").'),
+      h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'cp-correo' }, 'Correo'), inp), h('div', { class: 'acciones', style: 'align-self:end' }, h('button', { class: 'btn-sec', type: 'button', onclick: buscarCP }, 'Buscar'))), res);
+    if (inp.value) setTimeout(buscarCP, 0);
+  }
+  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos', 'prueba'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, pruebaTab ? S('prueba', 'Cuentas de prueba', pruebaTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
     { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` },
@@ -8833,7 +8864,7 @@ V.finReporte = async () => {
     h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
       segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
     cifras, porBanco,
-    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 50 }),
+    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
     filtros, comisiones, transferir);

@@ -53,6 +53,7 @@ import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
+import { createCuentasPrueba } from './cuentas-prueba.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCalendario } from './calendario.js';
@@ -971,6 +972,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/soporte\/([\w-]+)\/estado$/, async ({ me, p, body }) => ({ item: await soporte.cambiarEstado(me, p[1], body?.estado) }));
   // Revisar por qué alguien no puede entrar, y restablecer su contraseña.
   ruta('GET', '/api/usuarios/acceso', async ({ me, q }) => acceso.revisar(me, q.get('login') ?? ''));
+  const cuentasPrueba = createCuentasPrueba({ data, store, audit: (e) => store.addAudit(e) });
+  ruta('GET', '/api/usuarios/prueba', async ({ me, q }) => cuentasPrueba.buscar(me, q.get('correo') ?? ''));
+  ruta('POST', '/api/usuarios/prueba/eliminar', async ({ me, body }) => cuentasPrueba.eliminar(me, body ?? {}));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/restablecer-clave$/, async ({ me, p }) => { const r = await acceso.restablecer(me, p[1]); return { ...r, correoBienvenida: await correoBienvenida(p[1], { ...r, usuario: r.entraCon }, 'clave') }; });
   ruta('GET', '/api/buscar', async ({ me, q }) => buscador.buscar(me, q.get('q') ?? ''));
   ruta('GET', '/api/lugares/foto', async ({ q }) => { const img = await fotosL.imagen(q.get('n'), q.get('w')); return { raw: { ...img, cache: 'public, max-age=86400' } }; }, { auth: false });
