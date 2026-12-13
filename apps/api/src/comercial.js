@@ -131,6 +131,21 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     return x;
   }
   /**
+   * El establecimiento de una dependiente es la farmacia donde trabaja (con la que se registró). Si esa farmacia aún no
+   * está en el catálogo de establecimientos, se agrega como tipo farmacia. Devuelve su id, o null si no tiene farmacia.
+   */
+  async function establecimientoDeFarmacia(farmaciaId, actorId = null) {
+    const f = farmaciaId && (await data.get('farmacias', String(farmaciaId)));
+    if (!f) return null;
+    const low = (t) => String(t ?? '').trim().toLowerCase();
+    const ya = (await data.list('establecimientos')).find((x) => low(x.nombre) === low(f.nombre) && low(x.municipio) === low(f.municipio));
+    if (ya) return ya.estado === 'inactivo' ? null : ya.id;
+    const nuevo = await data.insert('establecimientos', { tipo: 'farmacia', nombre: f.nombre, provincia: f.provincia, municipio: f.municipio, sector: f.sector ?? null, direccion: f.direccion ?? null,
+      telefono: f.telefono ?? null, lat: f.lat ?? null, lng: f.lng ?? null, fuente: 'manual', estado: 'validado', creadoPor: actorId });
+    await audit({ actorId, action: 'establecimiento_desde_farmacia', entity: 'establecimiento', entityId: nuevo.id, after: { nombre: f.nombre, farmaciaId: f.id } });
+    return nuevo.id;
+  }
+  /**
    * Lo que falta para aprobar: solo los medicamentos. El médico y el establecimiento no son obligatorios para nadie
    * (ni al cargar ni al aprobar): quien cargó los completa después y le sale como tarea pendiente.
    */
@@ -526,7 +541,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const v = await data.insert('vouchers', {
         dependienteId: dep.id, farmacia: await nombreFarmacia(dep), referencia, fecha: input.fecha, foto, fotoHuella: huella, fotoDhash: dhash,
         items: lineas, total: round2(lineas.reduce((s, l) => s + l.monto, 0)), estado: 'pendiente', registradoPor: actor.id,
-        medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null, establecimientoId: establecimiento?.id ?? null,
+        medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null,
+        establecimientoId: establecimiento?.id ?? (await establecimientoDeFarmacia(dep.farmaciaId, actor.id)), // por defecto: la farmacia donde trabaja
       });
       await audit({ actorId: actor.id, action: 'voucher_cargado', entity: 'voucher', entityId: v.id, after: { total: v.total, dependienteId: dep.id, ...(dep.id !== actor.id ? { cargadoPor: actor.fullName } : {}) } });
       return v;
@@ -545,6 +561,20 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (esDependiente(actor)) return conNombres(await data.list('vouchers', { dependienteId: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       if (cargaPorDependiente(actor)) return conNombres(await data.list('vouchers', { registradoPor: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       permitir(tieneRol(actor, GESTION));
+      // Vouchers de antes sin establecimiento: se completa con la farmacia de la dependiente (una vez; queda en la auditoría).
+      {
+        const faltan = (await data.list('vouchers')).filter((v) => !v.establecimientoId && ['pendiente', 'aprobado'].includes(v.estado));
+        if (faltan.length) {
+          const us = new Map((await users.listUsers()).map((u) => [u.id, u])); const cache = new Map();
+          for (const v of faltan) {
+            const fid = us.get(v.dependienteId)?.farmaciaId; if (!fid) continue;
+            if (!cache.has(fid)) cache.set(fid, await establecimientoDeFarmacia(fid, actor.id));
+            const est = cache.get(fid); if (!est) continue;
+            await data.update('vouchers', v.id, { establecimientoId: est });
+            await audit({ actorId: actor.id, action: 'voucher_establecimiento_automatico', entity: 'voucher', entityId: v.id, before: { establecimientoId: null }, after: { establecimientoId: est } });
+          }
+        }
+      }
       const where = {}; if (filtro.estado) where.estado = filtro.estado; if (filtro.dependienteId) where.dependienteId = filtro.dependienteId;
       return conNombres(await data.list('vouchers', where));
     },
