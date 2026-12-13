@@ -608,7 +608,12 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const propia = !gestion && esActivo(actor) && actor.role === 'dependiente' && (v.dependienteId === actor.id || v.registradoPor === actor.id);
       permitir(gestion || propia, 'No tienes permiso para revisar vouchers.');
       if (propia) { input = input.items !== undefined ? { items: input.items } : {}; permitir(Object.keys(input).length, 'Solo puedes agregar los medicamentos de tu voucher.'); }
-      if (v.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen vouchers pendientes.');
+      // La administración y la gerencia siempre pueden corregir un error, aunque el voucher ya esté aprobado o rechazado,
+      // salvo que ya se haya pagado (entonces va un ajuste). Si está en un cierre sin pagar, el cierre se recalcula.
+      const corrigeAdmin = tieneRol(actor, ['administrador', 'gerencia']);
+      if (v.estado !== 'pendiente' && !corrigeAdmin) throw new HttpError(409, 'Solo se corrigen vouchers pendientes. Si hay un error en uno aprobado, la administración puede corregirlo.');
+      const cierreDe = v.estado === 'pendiente' ? null : (await data.list('cierres', { dependienteId: v.dependienteId })).find((c) => (c.voucherIds ?? []).includes(v.id)) ?? null;
+      if (cierreDe?.pagadoAt) throw new HttpError(409, `Este voucher ya se pagó (cierre ${cierreDe.periodo}). Un pago no se cambia: registra un ajuste en el próximo pago.`);
       const e = {}; const patch = {};
       if (input.items !== undefined) {
         const { lineas } = await contenidoVoucher({ items: input.items }, e, { sinPrecio: esPromotora(await users.findUserById(v.registradoPor)) });
@@ -622,7 +627,13 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (Object.keys(e).length) invalido(e);
       if (!Object.keys(patch).length) invalido({ items: 'No hay nada que cambiar.' });
       const out = await data.update('vouchers', v.id, patch);
-      await audit({ actorId: actor.id, action: propia ? 'voucher_completado_por_dependiente' : 'voucher_corregido_en_revision', entity: 'voucher', entityId: v.id,
+      if (cierreDe && patch.total !== undefined) {
+        // Recalcular el cierre (sin pagar) con el total corregido.
+        const vs = (await Promise.all((cierreDe.voucherIds ?? []).map((x) => data.get('vouchers', x)))).filter((x) => x?.estado === 'aprobado');
+        const calc = vs.length ? calcularComisionVouchers(vs, cierreDe.porcentaje) : { ventas: 0, comision: 0 };
+        await data.update('cierres', cierreDe.id, { ventas: calc.ventas, comision: calc.comision });
+      }
+      await audit({ actorId: actor.id, action: propia ? 'voucher_completado_por_dependiente' : v.estado !== 'pendiente' ? 'voucher_corregido_despues_de_decidir' : 'voucher_corregido_en_revision', entity: 'voucher', entityId: v.id,
         before: { items: (v.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: v.total, medicoId: v.medicoId ?? null, establecimientoId: v.establecimientoId ?? null },
         after: { items: (out.items ?? []).map((l) => `${l.medicamento} x${l.cantidad}`), total: out.total, medicoId: out.medicoId ?? null, establecimientoId: out.establecimientoId ?? null } });
       return out;
@@ -822,7 +833,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         input = { ...(input.medicoId !== undefined ? { medicoId: input.medicoId } : {}), ...(input.establecimientoId !== undefined ? { establecimientoId: input.establecimientoId } : {}),
           ...(rep && input.paciente ? { paciente: input.paciente } : {}), ...(rep && pendiente && Array.isArray(input.items) && input.items.length ? { items: input.items } : {}) };
         permitir(Object.keys(input).length, 'Solo puedes completar el médico, el lugar, el paciente y los medicamentos de tus recetas.');
-      } else if (r.estado && r.estado !== 'pendiente') throw new HttpError(409, 'Solo se corrigen recetas pendientes.');
+      } else if (r.estado && r.estado !== 'pendiente' && !tieneRol(actor, ['administrador', 'gerencia'])) throw new HttpError(409, 'Solo se corrigen recetas pendientes. Si hay un error en una aprobada, la administración puede corregirla.');
       const e = {}; const patch = {};
       if (input.items !== undefined) {
         const items = Array.isArray(input.items) ? input.items : [];
