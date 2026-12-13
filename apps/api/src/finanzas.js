@@ -19,13 +19,47 @@ const r2 = (n) => Math.round(Number(n) * 100) / 100;
 const fmtPct = (p) => (p == null ? '' : `${Number(p).toLocaleString('es-DO', { maximumFractionDigits: 2 })} %`);
 const sumarDias = (iso, d) => new Date(Date.parse(`${iso}T12:00:00Z`) + d * 86400000).toISOString().slice(0, 10);
 
+const sinTildes = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * Cuentas de banco como las usa finanzas. Además de las guardadas para una farmacia o un médico, cuenta las que la
+ * persona guardó en "Tu cuenta de banco" (por usuario):
+ * - La de un médico con cuenta en el portal vale como cuenta del médico.
+ * - La de una dependiente vale como cuenta de su farmacia solo si está a nombre de la farmacia (el titular dice
+ *   "Farmacia" o el nombre de la farmacia); si está a nombre de la persona, es solo suya.
+ * Una cuenta guardada directamente para la farmacia o el médico siempre tiene prioridad.
+ */
+export function cuentasEfectivas(cuentas, { usuarios = [], medicos = [], farmacias = [] } = {}) {
+  const out = [...cuentas];
+  const conMed = new Set(cuentas.filter((c) => c.medicoId).map((c) => c.medicoId));
+  const conFar = new Set(cuentas.filter((c) => c.farmaciaId).map((c) => c.farmaciaId));
+  const U = new Map(usuarios.map((u) => [u.id, u])); const F = new Map(farmacias.map((f) => [f.id, f]));
+  const medDeUsuario = new Map(medicos.filter((m) => m.usuarioId && !m.fusionadoCon && m.estado !== 'inactivo').map((m) => [m.usuarioId, m]));
+  for (const c of cuentas) {
+    if (!c.usuarioId) continue;
+    const u = U.get(c.usuarioId);
+    const m = medDeUsuario.get(c.usuarioId);
+    if (m && !conMed.has(m.id)) { out.push({ ...c, medicoId: m.id, derivada: true }); conMed.add(m.id); }
+    const f = u?.role === 'dependiente' && u.farmaciaId ? F.get(u.farmaciaId) : null;
+    if (f && !conFar.has(f.id)) {
+      const t = sinTildes(c.titular); const nf = sinTildes(f.nombre).replace(/^FARMACIA /, '');
+      if (t.includes('FARMACIA') || (nf && t.startsWith(nf))) { out.push({ ...c, farmaciaId: f.id, usuarioId: null, derivada: true }); conFar.add(f.id); }
+    }
+  }
+  return out;
+}
+
 export function createFinanzas({ data, store, aportes, reportes, notificar = null, now = () => new Date() }) {
+  /** Todas las cuentas de banco, con las de "Tu cuenta de banco" ya ubicadas (ver cuentasEfectivas). */
+  async function cuentasTodas() {
+    const [cs, usuarios, medicos, farmacias] = await Promise.all([data.list('cuentasBanco'), store.listUsers(), data.list('medicos'), data.list('farmacias')]);
+    return cuentasEfectivas(cs, { usuarios, medicos, farmacias });
+  }
   const permitir = (u) => { if (!(u?.status === STATUS.ACTIVO && VEN.includes(u.role))) throw new HttpError(403, 'Esta sección es de finanzas.'); };
 
   /** Todo lo que hay que pagar, en una sola lista: médicos (aportes) y farmacias (reportes aprobados). */
   async function porPagar(actor) {
     const hoy = hoyRD(now());
-    const [{ items: parts }, reps, cuentas, medicos] = await Promise.all([aportes.listar(actor), reportes.listar(actor), data.list('cuentasBanco'), data.list('medicos')]);
+    const [{ items: parts }, reps, cuentas, medicos] = await Promise.all([aportes.listar(actor), reportes.listar(actor), cuentasTodas(), data.list('medicos')]);
     const conCuentaMed = new Set(cuentas.filter((c) => c.medicoId).map((c) => c.medicoId));
     const conCuentaFar = new Set(cuentas.filter((c) => c.farmaciaId).map((c) => c.farmaciaId));
     const M = new Map(medicos.map((m) => [m.id, m]));
@@ -134,7 +168,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
    */
   async function pagarAcumulado(actor, dependienteId, { referencia, destinatario, monto } = {}) {
     permitir(actor);
-    const fila = (await comisionesAbiertas(await data.list('cuentasBanco'))).find((x) => x.dependienteId === dependienteId);
+    const fila = (await comisionesAbiertas(await cuentasTodas())).find((x) => x.dependienteId === dependienteId);
     if (!fila || !(fila.monto > 0)) throw new HttpError(409, 'No hay nada acumulado por pagar para esa dependiente.');
     if (monto != null && Math.abs(Number(String(monto).replace(/,/g, '')) - fila.monto) > 0.004) throw new HttpError(409, `El monto cambió a RD$ ${fila.monto.toLocaleString('es-DO', { minimumFractionDigits: 2 })} (se aprobó o corrigió algún voucher). Vuelve a cargar la lista.`);
     const [vouchers, cierres] = await Promise.all([data.list('vouchers', { dependienteId }), data.list('cierres')]);
@@ -156,7 +190,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     if (!(Number(c.comision) > 0)) throw new HttpError(409, 'Ese período no tiene comisión por pagar.');
     if (!['dependiente', 'farmacia'].includes(destinatario)) throw new HttpError(422, 'Elige a quién se le paga.', { destinatario: 'Elige la dependiente o la farmacia.' });
     const dep = await store.findUserById(c.dependienteId);
-    const cuenta = cuentaComision(await data.list('cuentasBanco'), dep, destinatario);
+    const cuenta = cuentaComision(await cuentasTodas(), dep, destinatario);
     if (!cuenta) throw new HttpError(409, destinatario === 'farmacia' ? 'La farmacia no tiene cuenta de banco registrada.' : 'La dependiente no tiene cuenta de banco registrada.');
     const ref = String(referencia ?? '').trim().slice(0, 120) || null;
     const fila = await data.update('cierres', c.id, { pagadoAt: new Date(now()).toISOString(), pagadoPor: actor.id, pagoReferencia: ref, pagoDestinatario: destinatario,
@@ -177,7 +211,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     if (!TIPOS.includes(tipo)) throw new HttpError(422, 'Tipo de reporte no válido.');
     if (!['por_pagar', 'por_venir', 'todo', 'pagado'].includes(estado)) throw new HttpError(422, 'Estado no válido.');
     if (mes && !/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw new HttpError(422, 'Mes no válido.');
-    const [cuentas, us, medicos] = await Promise.all([data.list('cuentasBanco'), store.listUsers(), data.list('medicos')]);
+    const [cuentas, us, medicos] = await Promise.all([cuentasTodas(), store.listUsers(), data.list('medicos')]);
     const U = new Map(us.map((u) => [u.id, u])); const M = new Map(medicos.map((m) => [m.id, m]));
     const cuentaDe = (f) => f.tipo === 'medico' ? cuentas.find((c) => c.medicoId === f.medicoId)
       : f.tipo === 'farmacia' ? cuentas.find((c) => c.farmaciaId === f.farmaciaId)
@@ -349,7 +383,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
   async function registrarVista(actor, { tipo, id } = {}) {
     permitir(actor);
     if (!['medico', 'farmacia', 'dependiente'].includes(tipo) || !id) return { ok: false };
-    const c = (await data.list('cuentasBanco', tipo === 'medico' ? { medicoId: String(id) } : tipo === 'dependiente' ? { usuarioId: String(id) } : { farmaciaId: String(id) }))[0];
+    const c = (await cuentasTodas()).find((x) => (tipo === 'medico' ? x.medicoId === String(id) : tipo === 'dependiente' ? x.usuarioId === String(id) : x.farmaciaId === String(id)));
     await store.addAudit({ actorId: actor.id, action: 'finanzas_cuenta_vista', entity: tipo, entityId: String(id), after: { cuenta: c ? enmascarar(c.numero) : null } });
     return { ok: true };
   }
