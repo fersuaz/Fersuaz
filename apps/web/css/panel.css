@@ -2629,3 +2629,65 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .rf-avisos > summary::-webkit-details-marker { display: none; }
 .rf-avisos > summary:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
 .rf-avisos ul { margin: .5rem 0 0; padding: .75rem 1rem .75rem 2rem; background: #F5F8FB; border: 1px solid #C7D6E3; border-radius: 12px; display: grid; gap: .35rem; font-size: .9rem; color: #0F2A44; max-height: 240px; overflow: auto; }
+
+/* Reporte de farmacia: pasos con barra de progreso */
+.rf-progreso { padding: 1.1rem 1.4rem 1rem; }
+.rf-pasos { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; counter-reset: none; }
+.rf-pasos li { display: flex; align-items: center; gap: .55rem; color: #52677A; font-weight: 500; font-size: .92rem; min-width: 0; }
+.rf-pasos li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-paso-n { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; border: 2px solid #C7D6E3; background: #fff; color: #52677A; font: 600 .9rem Poppins, sans-serif; }
+.rf-pasos li.actual { color: #003463; font-weight: 600; }
+.rf-pasos li.actual .rf-paso-n { border-color: #003463; background: #003463; color: #fff; }
+.rf-pasos li.hecho { color: #246C8E; }
+.rf-pasos li.hecho .rf-paso-n { border-color: #3085AC; background: #E9F0F6; color: #246C8E; }
+.rf-prog-barra { height: .55rem; border-radius: 999px; background: #E9F0F6; overflow: hidden; }
+.rf-prog-barra span { display: block; height: 100%; width: 0; background: #3085AC; border-radius: 999px; transition: width .35s ease; }
+.rf-prog-txt { margin: .5rem 0 0; color: #52677A; font-size: .9rem; }
+.rf-nav { display: flex; gap: .6rem; flex-wrap: wrap; }
+.rf-resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .9rem; margin: 0 0 1rem; }
+.rf-resumen div { background: #F5F8FB; border: 1px solid #E9F0F6; border-radius: 12px; padding: .75rem .9rem; }
+.rf-resumen dt { font-size: .82rem; color: #52677A; }
+.rf-resumen dd { margin: .15rem 0 0; font: 600 1.05rem Poppins, sans-serif; color: #003463; }
+.rf-fechas .field { display: grid; gap: .35rem; align-content: start; }
+.rf-paso h2:focus { outline: none; }
+@media (max-width: 640px) { .rf-pasos li span:last-child { display: none; } .rf-pasos li.actual span:last-child { display: inline; } }
+@media (prefers-reduced-motion: reduce) { .rf-prog-barra span { transition: none; } }
+
+/* Mis vouchers (dependiente): tarjetas y gráficos del mes */
+.mv-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .9rem; margin: 1rem 0; }
+.mv-kpi { background: #fff; border: 1px solid #C7D6E3; border-radius: 18px; padding: 1rem 1.15rem; display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.mv-kpi span { font-size: .85rem; color: #52677A; }
+.mv-kpi strong { font: 600 1.6rem/1.15 Poppins, sans-serif; color: #003463; }
+.mv-kpi small { font-size: .82rem; color: #52677A; }
+.mv-kpi.principal { background: #003463; border-color: #003463; }
+.mv-kpi.principal span, .mv-kpi.principal small { color: #E9F0F6; }
+.mv-kpi.principal strong { color: #fff; }
+.mv-kpi.alerta strong { color: #C0462C; }
+.mv-graficos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; margin-bottom: 1rem; }
+.mv-graf { padding: 1.1rem 1.3rem; }
+.mv-graf h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
+.mv-dona-fila { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+.mv-dona { width: 140px; height: 140px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.mv-dona > div { width: 86px; height: 86px; border-radius: 50%; background: #fff; display: grid; place-items: center; align-content: center; text-align: center; }
+.mv-dona strong { font: 600 1.4rem Poppins, sans-serif; color: #003463; line-height: 1; }
+.mv-dona small { font-size: .75rem; color: #52677A; }
+.mv-ley { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; font-size: .92rem; min-width: 10rem; }
+.mv-ley li { display: flex; align-items: center; gap: .5rem; }
+.mv-ley li span { width: .8rem; height: .8rem; border-radius: 3px; }
+.mv-ley li strong { margin-left: auto; color: #003463; }
+@media (max-width: 900px) { .mv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mv-graficos { grid-template-columns: 1fr; } }
+.rf-fechas .field + .field { margin-top: 0; }
+
+/* Mis meses: columnas de aprobado por mes */
+.mm-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .6rem; align-items: end; height: 190px; }
+.mm-col { display: grid; grid-template-rows: auto 1fr auto; gap: .3rem; height: 100%; text-align: center; min-width: 0; }
+.mm-col small { font-size: .72rem; color: #52677A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-col > span { font-size: .8rem; color: #52677A; }
+.mm-col-barra { display: flex; align-items: flex-end; justify-content: center; background: #F5F8FB; border-radius: 10px; overflow: hidden; }
+.mm-col-barra span { display: block; width: 100%; background: #3085AC; border-radius: 10px 10px 0 0; }
+.mm-col.actual .mm-col-barra span { background: #003463; }
+.mm-col.actual > span { color: #003463; font-weight: 600; }
+.mm-hist-t { font-size: 1.1rem; margin: .5rem 0 .75rem; }
+.mm-cols { grid-auto-columns: minmax(0, 76px); justify-content: space-around; }
+.mv-graf .inv-top + .hint { margin-top: .75rem; }
+.rf-nav .btn-sec { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }

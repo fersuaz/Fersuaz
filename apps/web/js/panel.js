@@ -788,38 +788,91 @@ async function reporteFarmacia(seg) {
     pintarPaginas(); recalc();
   });
   [desde, hasta, monto].forEach((x) => x.addEventListener('input', recalc));
-  enviarB.addEventListener('click', async () => {
+  // Pasos con barra de progreso: 1 período, 2 páginas, 3 monto, 4 revisar y enviar (con avance de la subida).
+  const PASOS = ['Período', 'Páginas', 'Monto', 'Revisar y enviar'];
+  let pasoActual = 0;
+  const fallasDe = (i) => {
+    const m = montoRD(monto.value);
+    if (i === 0) return !desde.value || !hasta.value ? 'Elige desde y hasta.' : hasta.value < desde.value ? 'La fecha final no puede ser antes de la inicial.' : null;
+    if (i === 1) return paginas.length ? null : 'Sube al menos una página del reporte.';
+    if (i === 2) return m ? null : 'Escribe el monto total del reporte.';
+    return null;
+  };
+  const barraFill = h('span', {}); const barraTxt = h('p', { class: 'rf-prog-txt', 'aria-live': 'polite' });
+  const pasosNav = h('ol', { class: 'rf-pasos' });
+  const pintarProgreso = (pct, texto) => { barraFill.style.width = `${Math.round(pct)}%`; barraTxt.textContent = texto; };
+  const pintarPasos = () => {
+    pasosNav.replaceChildren(...PASOS.map((t, i) => h('li', { class: i < pasoActual ? 'hecho' : i === pasoActual ? 'actual' : null, 'aria-current': i === pasoActual ? 'step' : null },
+      h('span', { class: 'rf-paso-n', 'aria-hidden': 'true' }, i < pasoActual ? '✓' : String(i + 1)), h('span', {}, t))));
+    pintarProgreso(((pasoActual + 1) / PASOS.length) * 100, `Paso ${pasoActual + 1} de ${PASOS.length}: ${PASOS[pasoActual]}`);
+  };
+  const subir = async () => {
     err.replaceChildren();
-    const m = montoRD(monto.value); const fallas = [];
-    if (!desde.value || !hasta.value) fallas.push('Elige desde y hasta.'); else if (hasta.value < desde.value) fallas.push('La fecha final no puede ser antes de la inicial.');
-    if (!paginas.length) fallas.push('Sube al menos una página del reporte.');
-    if (!m) fallas.push('Escribe el monto total del reporte.');
-    if (fallas.length) { err.append(h('div', { class: 'aviso error' }, fallas.join(' '))); return; }
-    enviarB.disabled = true; enviarB.textContent = 'Enviando…';
+    for (let i = 0; i < 3; i++) { const f = fallasDe(i); if (f) { irPaso(i); err.append(h('div', { class: 'aviso error' }, f)); return; } }
+    const m = montoRD(monto.value);
+    enviarB.disabled = true; atrasB.disabled = true; enviarB.textContent = 'Enviando…';
     try {
       const fotos = [];
-      for (const p of paginas) fotos.push({ foto: await prepararFoto(p.file), huella: p.huella, dhash: p.dhash });
+      for (const [i, p] of paginas.entries()) {
+        pintarProgreso(((i) / (paginas.length + 1)) * 100, `Preparando página ${i + 1} de ${paginas.length}…`);
+        fotos.push({ foto: await prepararFoto(p.file), huella: p.huella, dhash: p.dhash });
+      }
+      pintarProgreso((paginas.length / (paginas.length + 1)) * 100, 'Enviando el reporte a FERSUAZ…');
       accionPendiente = 'enviar reporte';
       await api('POST', '/api/reportes-farmacia', { desde: desde.value, hasta: hasta.value, monto: String(m), nota: nota.value, paginas: fotos });
-      irA('voucher', { modo: 'reporte', sec: 'mis' });
-    } catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
-  });
+      pintarProgreso(100, 'Listo: el reporte se envió a revisión. Te avisamos cuando lo aprueben.');
+      enviarB.textContent = 'Enviado';
+      setTimeout(() => irA('voucher', { modo: 'reporte', sec: 'mis' }), 1400);
+    } catch (e) {
+      pintarPasos(); err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message));
+      enviarB.disabled = false; atrasB.disabled = false; enviarB.textContent = 'Enviar a revisión';
+    } finally { accionPendiente = null; }
+  };
+  enviarB.addEventListener('click', subir);
+  const atrasB = h('button', { class: 'btn-sec', type: 'button' }, 'Atrás');
+  const sigB = h('button', { class: 'btn', type: 'button' }, 'Siguiente');
+  let cuerpos = [];
+  const resumenFinal = h('dl', { class: 'rf-resumen' });
+  const pintarResumen = () => {
+    const m = montoRD(monto.value);
+    const fila = (t, v) => h('div', {}, h('dt', {}, t), h('dd', {}, v));
+    resumenFinal.replaceChildren(fila('Período', periodoTxt({ desde: desde.value, hasta: hasta.value })), fila('Páginas', `${fmtN.format(paginas.length)} página(s)`),
+      fila('Monto total', m ? RD(m) : '—'), nota.value.trim() ? fila('Nota', nota.value.trim()) : null);
+  };
+  function irPaso(i) {
+    pasoActual = Math.max(0, Math.min(PASOS.length - 1, i));
+    cuerpos.forEach((c, k) => { c.hidden = k !== pasoActual; });
+    atrasB.hidden = pasoActual === 0; sigB.hidden = pasoActual === PASOS.length - 1; enviarB.hidden = pasoActual !== PASOS.length - 1;
+    if (pasoActual === PASOS.length - 1) pintarResumen();
+    pintarPasos();
+    cuerpos[pasoActual]?.querySelector('h2')?.focus();
+  }
+  atrasB.addEventListener('click', () => { err.replaceChildren(); irPaso(pasoActual - 1); });
+  sigB.addEventListener('click', () => { err.replaceChildren(); const f = fallasDe(pasoActual); if (f) { err.append(h('div', { class: 'aviso error' }, f)); return; } irPaso(pasoActual + 1); });
   pintarPaginas(); recalc();
-  const paso = (n, t, ...nodos) => h('section', { class: 'tarjeta rf-paso' }, h('h2', {}, h('span', { class: 'cm-paso-num', 'aria-hidden': 'true' }, String(n)), t), ...nodos);
+  const paso = (n, t, ...nodos) => h('section', { class: 'tarjeta rf-paso' }, h('h2', { tabindex: -1 }, h('span', { class: 'cm-paso-num', 'aria-hidden': 'true' }, String(n)), t), ...nodos);
   const c = banco?.cuenta;
   const cuentaT = h('section', { class: 'tarjeta rf-lado' }, h('h2', {}, 'Cuenta de la farmacia'),
     c ? h('p', {}, h('strong', {}, c.bancoNombre), h('br'), `${c.tipoNombre}, ${c.numero}`, h('br'), h('span', { class: 'hint' }, c.titular)) : h('p', { class: 'rf-falta' }, 'Falta registrarla'),
     h('button', { class: 'btn-sec', type: 'button', onclick: async () => { if (await editarBancoFarmacia(null, banco?.farmacia?.nombre)) router(); } }, c ? 'Cambiar cuenta' : 'Agregar cuenta'));
+  cuerpos = [
+    paso(1, '¿Qué período cubre el reporte?', h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 'rf-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 'rf-hasta' }, 'Hasta'), hasta)),
+      h('p', { class: 'hint' }, 'Las fechas que aparecen en el reporte de ventas de la farmacia.')),
+    paso(2, 'Sube el reporte', miniaturas, h('p', { class: 'hint' }, 'Fotos o PDF, hasta 10 páginas. Si el reporte tiene varias páginas, súbelas todas aquí. Una foto ya cargada antes se rechaza.'), msgPag),
+    paso(3, 'Monto total del reporte', h('div', { class: 'field rf-monto' }, h('label', { for: 'rf-monto' }, 'Monto RD$'), monto), h('p', { class: 'hint' }, 'El total que aparece en el reporte, solo de medicamentos FERSUAZ.'),
+      h('div', { class: 'field' }, h('label', { for: 'rf-nota' }, 'Nota para quien revisa', h('span', { class: 'hint' }, ' (opcional)')), nota)),
+    paso(4, 'Revisa y envía', resumenFinal, !c ? h('p', { class: 'aviso' }, 'Tu farmacia todavía no tiene cuenta de banco: agrégala a la derecha para que FERSUAZ pueda pagarte.') : null,
+      h('p', { class: 'hint' }, 'Al enviar se suben las páginas; la barra de arriba muestra el avance hasta que termine.')),
+  ];
   const form = h('div', { class: 'rf-cuerpo' },
     h('div', { class: 'rf-principal' },
-      paso(1, '¿Qué período cubre el reporte?', h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 'rf-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 'rf-hasta' }, 'Hasta'), hasta))),
-      paso(2, 'Sube el reporte', miniaturas, h('p', { class: 'hint' }, 'Fotos o PDF. Si el reporte tiene varias páginas, súbelas todas aquí. Una foto ya cargada antes se rechaza.'), msgPag),
-      paso(3, 'Monto total del reporte', h('div', { class: 'field rf-monto' }, h('label', { for: 'rf-monto' }, 'Monto RD$'), monto), h('p', { class: 'hint' }, 'El total que aparece en el reporte, solo de medicamentos FERSUAZ.'),
-        h('div', { class: 'field' }, h('label', { for: 'rf-nota' }, 'Nota para quien revisa', h('span', { class: 'hint' }, ' (opcional)')), nota)),
-      err, h('div', { class: 'rf-barra' }, resumen, enviarB)),
+      h('div', { class: 'tarjeta rf-progreso' }, pasosNav, h('div', { class: 'rf-prog-barra', role: 'progressbar', 'aria-label': 'Avance del reporte' }, barraFill), barraTxt),
+      ...cuerpos,
+      err, h('div', { class: 'rf-barra' }, resumen, h('div', { class: 'rf-nav' }, atrasB, sigB, enviarB))),
     h('aside', { class: 'rf-aside' },
       h('section', { class: 'tarjeta rf-lado' }, h('h2', {}, 'Cómo se paga'), h('p', {}, 'FERSUAZ paga el monto aprobado a ', h('strong', {}, banco?.farmacia?.nombre ?? 'tu farmacia'), '. La farmacia reparte ese pago entre sus empleados y dependientes.'), h('p', { class: 'hint' }, 'No suma a tu comisión de vouchers. Al cargar un reporte quedas como encargada de la farmacia, y sigues pudiendo cargar tus vouchers.')),
       cuentaT));
+  irPaso(0);
   const mis = tabla([
     { t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
     { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) },
@@ -1492,8 +1545,33 @@ V.misVouchers = async () => {
   let cabDep = null;
   if (yo.role === 'dependiente' && !soloFaltan) {
     const prog = await api('GET', '/api/mi-progreso').catch(() => null); const m = prog?.meses?.[0];
-    if (m) cabDep = [barraEstados(nombreMesLargo(m.mes), PASOS_DEP, m.estado, notaMesDep(m)),
-      h('section', { class: 'tarjeta mm-total' }, h('p', {}, `Vouchers aprobados de ${nombreMesLargo(m.mes)}`), h('strong', {}, RD(m.totalAprobado)), h('p', {}, `${fmtN.format(m.aprobados)} aprobado(s) · ${fmtN.format(m.enRevision)} en revisión · ${fmtN.format(m.declinados)} declinado(s)`))];
+    const mes = m?.mes ?? mesActual();
+    const delMes = todos.filter((v) => String(v.fecha).startsWith(mes) && v.estado !== 'anulado');
+    const cuenta = (e) => delMes.filter((v) => v.estado === e);
+    const suma = (vs) => vs.reduce((t, v) => t + (Number(v.total) || 0), 0);
+    const ap = cuenta('aprobado'); const rev = cuenta('pendiente'); const dec = cuenta('rechazado'); const corr = dec.filter((v) => v.corregible);
+    const tarjeta = (t, v, n, cls = '') => h('div', { class: `mv-kpi ${cls}` }, h('span', {}, t), h('strong', {}, v), h('small', {}, n));
+    const kpis = h('div', { class: 'mv-kpis' },
+      tarjeta(`Aprobado en ${nombreMesLargo(mes)}`, RD(suma(ap)), `${fmtN.format(ap.length)} voucher(s)`, 'principal'),
+      tarjeta('En revisión', fmtN.format(rev.length), RD(suma(rev))),
+      tarjeta('Declinados', fmtN.format(dec.length), RD(suma(dec)), dec.length ? 'alerta' : ''),
+      tarjeta('Por corregir', fmtN.format(corr.length), corr.length ? `Antes del ${fecha(finDeMes())}` : 'Nada pendiente', corr.length ? 'alerta' : ''));
+    // Dona por estado y barras de lo que más vendiste (unidades) en el mes.
+    const total = delMes.length || 1; let acc = 0; const seg = [];
+    for (const [vs, col] of [[ap, '#003463'], [rev, '#3085AC'], [dec, '#C0462C']]) { if (!vs.length) continue; const a0 = (acc / total) * 360; acc += vs.length; seg.push(`${col} ${a0}deg ${(acc / total) * 360}deg`); }
+    const dona = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Mis vouchers del mes'),
+      delMes.length ? h('div', { class: 'mv-dona-fila' },
+        h('div', { class: 'mv-dona', role: 'img', 'aria-label': `${ap.length} aprobados, ${rev.length} en revisión, ${dec.length} declinados`, style: `background: conic-gradient(${seg.join(', ')})` }, h('div', {}, h('strong', {}, fmtN.format(delMes.length)), h('small', {}, 'vouchers'))),
+        h('ul', { class: 'mv-ley' }, ...[['Aprobados', ap.length, '#003463'], ['En revisión', rev.length, '#3085AC'], ['Declinados', dec.length, '#C0462C']].map(([t, n, c2]) => h('li', {}, h('span', { style: `background:${c2}` }), t, h('strong', {}, fmtN.format(n))))))
+        : h('p', { class: 'hint' }, 'Todavía no has cargado vouchers este mes.'));
+    const porMed = new Map();
+    for (const v of delMes) for (const l of v.items ?? []) porMed.set(l.medicamento, (porMed.get(l.medicamento) ?? 0) + (Number(l.cantidad) || 0));
+    const top = [...porMed].sort((a, b) => b[1] - a[1]).slice(0, 6); const max = Math.max(1, ...top.map((x) => x[1]));
+    const barras = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Lo que más vendiste'),
+      top.length ? h('ol', { class: 'inv-top' }, ...top.map(([med, u]) => h('li', {}, h('div', { class: 'inv-top-fila' }, h('span', {}, med), h('strong', {}, fmtN.format(u))), h('div', { class: 'inv-barra' }, h('span', { style: `width:${Math.round((u / max) * 100)}%` })))))
+        : h('p', { class: 'hint' }, 'Cuando cargues vouchers con medicamentos, aquí verás cuáles vendes más.'));
+    cabDep = [m ? barraEstados(nombreMesLargo(m.mes), PASOS_DEP, m.estado, notaMesDep(m)) : null, kpis, h('div', { class: 'mv-graficos' }, dona, barras),
+      h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#voucher' }, 'Cargar vouchers'))];
   }
   return vista(soloFaltan ? 'Vouchers sin medicamentos' : vendedor ? 'Vouchers cargados' : 'Mis vouchers', soloFaltan ? 'Agrega el medicamento y el monto de cada uno: así se revisan más rápido.' : 'Puedes anular un voucher mientras siga en revisión.', ...(cabDep ?? []), avisoFaltan, avisoCorregir,
     listaFiltrada('misVouchers', filas, campos, (vs, activos) => (vistos = vs, tabla(cols, vs, activos ? ['Ningún voucher con estos filtros', 'Cambia o limpia los filtros.'] : ['Aún no has cargado vouchers', 'Cuando cargues uno, aparecerá aquí con su estado.'], { porPagina: 15 })), resumen));
@@ -2537,14 +2615,31 @@ V.misMeses = async () => {
     h('div', { class: 'mm-mini', 'aria-hidden': 'true' }, ...PASOS_DEP.map((k, j) => h('span', { class: j <= PASOS_DEP.indexOf(m.estado) ? 'hecho' : '' }))),
     h('p', { class: 'hint', style: 'margin:0' }, m.cargados ? `${fmtN.format(m.cargados)} voucher(s) · ${RD(m.totalAprobado)} aprobados${m.declinados ? ` · ${fmtN.format(m.declinados)} declinado(s)` : ''}` : 'No cargaste vouchers este mes.'));
   const top = antes.find((m) => m.medicamentos.length) ?? act;
+  const tarjeta = (t, v, n, cls = '') => h('div', { class: `mv-kpi ${cls}` }, h('span', {}, t), h('strong', {}, v), h('small', {}, n));
+  const kpis = h('div', { class: 'mv-kpis' },
+    tarjeta(`Aprobado en ${nombreMesLargo(act.mes)}`, RD(act.totalAprobado), `${fmtN.format(act.aprobados)} voucher(s) aprobado(s)`, 'principal'),
+    tarjeta('Cargados este mes', fmtN.format(act.cargados ?? 0), 'Vouchers que subiste'),
+    tarjeta('En revisión', fmtN.format(act.enRevision), 'Te avisamos al revisarlos'),
+    tarjeta('Declinados', fmtN.format(act.declinados), act.declinados ? 'Revisa el motivo en Mis vouchers' : 'Ninguno', act.declinados ? 'alerta' : ''));
+  // Aprobado por mes (últimos 6, del más viejo al actual).
+  const ult = [act, ...antes].slice(0, 6).reverse();
+  const maxM = Math.max(1, ...ult.map((m) => Number(m.totalAprobado) || 0));
+  const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const columnas = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Aprobado por mes'),
+    h('div', { class: 'mm-cols', role: 'img', 'aria-label': ult.map((m) => `${nombreMesLargo(m.mes)}: ${RD(m.totalAprobado)}`).join('; ') },
+      ...ult.map((m) => h('div', { class: `mm-col${m === act ? ' actual' : ''}` },
+        h('small', {}, m.totalAprobado ? RD(m.totalAprobado).replace('RD$ ', '') : '0'),
+        h('div', { class: 'mm-col-barra' }, h('span', { style: `height:${Math.max(3, Math.round(((Number(m.totalAprobado) || 0) / maxM) * 100))}%` })),
+        h('span', {}, `${MES_C[Number(m.mes.slice(5, 7)) - 1]} ${m.mes.slice(2, 4)}`)))));
+  const maxU = Math.max(1, ...(top?.medicamentos ?? []).map((x) => x.unidades));
+  const masVendidos = h('section', { class: 'tarjeta mv-graf' }, h('h2', {}, 'Lo que más se vendió contigo'),
+    top?.medicamentos.length ? [h('ol', { class: 'inv-top' }, ...top.medicamentos.slice(0, 6).map((x) => h('li', {}, h('div', { class: 'inv-top-fila' }, h('span', {}, x.nombre), h('strong', {}, `${fmtN.format(x.unidades)} u`)), h('div', { class: 'inv-barra' }, h('span', { style: `width:${Math.round((x.unidades / maxU) * 100)}%` }))))),
+      h('p', { class: 'hint' }, `${nombreMesLargo(top.mes)}, vouchers aprobados.`)]
+      : h('p', { class: 'hint' }, 'Cuando te aprueben vouchers con medicamentos, aquí verás cuáles vendes más.'));
   return vista('Mis meses', 'Cada mes pasa por estos pasos. Cuando se completa, te avisamos.',
     barraEstados(nombreMesLargo(act.mes), PASOS_DEP, act.estado, notaMesDep(act)),
-    h('section', { class: 'tarjeta mm-total' }, h('p', {}, `Vouchers aprobados de ${nombreMesLargo(act.mes)}`), h('strong', {}, RD(act.totalAprobado)),
-      h('p', {}, `${fmtN.format(act.aprobados)} aprobado(s) · ${fmtN.format(act.enRevision)} en revisión · ${fmtN.format(act.declinados)} declinado(s)`)),
-    antes.length ? h('div', { class: 'mm-lista' }, ...antes.map(fila)) : null,
-    top?.medicamentos.length ? h('section', { class: 'tarjeta' }, h('h2', {}, 'Lo que más se vendió contigo'),
-      tabla([{ t: 'Medicamento', v: (x) => x.nombre }, { t: 'Unidades', num: true, v: (x) => fmtN.format(x.unidades) }], top.medicamentos, ['', '']),
-      h('p', { class: 'hint' }, `${nombreMesLargo(top.mes)}, vouchers aprobados.`)) : null,
+    kpis, h('div', { class: 'mv-graficos' }, columnas, masVendidos),
+    antes.length ? [h('h2', { class: 'mm-hist-t' }, 'Meses anteriores'), h('div', { class: 'mm-lista' }, ...antes.map(fila))] : null,
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#voucher' }, 'Cargar un voucher'), h('a', { class: 'btn-sec', href: '#misVouchers' }, 'Ver mis vouchers')));
 };
 const MES_MED = { completado: ['Completado', 'mm-c-ok'], no_cumplido: ['No cumplido', 'mm-c-no'], aprobado: ['Aprobado', 'mm-c-apr'], en_curso: ['En curso', 'mm-c-curso'], sin_cerrar: ['En revisión', 'mm-c-apr'], fuera: ['', 'mm-c-fuera'], futuro: ['', 'mm-c-fuera'] };
