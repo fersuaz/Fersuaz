@@ -49,19 +49,56 @@ export function agruparKpis(lineas, filtro = {}) {
     grupos[d] = [...m.values()].map((g) => {
       const top = [...g.meds.entries()].sort((a, b) => b[1] - a[1])[0];
       return { id: g.id, nombre: g.nombre, detalle: g.detalle, recetas: g.recetas.size, vouchers: g.vouchers.size, cajasRecetadas: r2(g.cajasRecetadas), volumenRecetado: r2(g.volumenRecetado),
-        cajasVendidas: r2(g.cajasVendidas), montoVendido: r2(g.montoVendido), total: r2(g.volumenRecetado + g.montoVendido), masMovido: d === 'medicamento' ? null : top?.[0] ?? null };
+        cajasVendidas: r2(g.cajasVendidas), montoVendido: r2(g.montoVendido), deficit: r2(Math.max(0, g.montoVendido - g.volumenRecetado)), total: r2(g.volumenRecetado + g.montoVendido), masMovido: d === 'medicamento' ? null : top?.[0] ?? null };
     }).sort((a, b) => b.total - a.total || b.cajasRecetadas + b.cajasVendidas - (a.cajasRecetadas + a.cajasVendidas) || a.nombre.localeCompare(b.nombre, 'es'));
   }
   const suma = (tipo, k) => r2(xs.filter((l) => l.tipo === tipo).reduce((s, l) => s + l[k], 0));
   const totales = {
     recetas: new Set(xs.filter((l) => l.tipo === 'receta').map((l) => l.docId)).size, vouchers: new Set(xs.filter((l) => l.tipo === 'voucher').map((l) => l.docId)).size,
     cajasRecetadas: suma('receta', 'cajas'), volumenRecetado: suma('receta', 'monto'), cajasVendidas: suma('voucher', 'cajas'), montoVendido: suma('voucher', 'monto'),
+    deficit: 0,
     medicos: new Set(xs.map((l) => l.medicoId).filter(Boolean)).size, establecimientos: new Set(xs.map((l) => l.establecimientoId).filter(Boolean)).size,
   };
+  totales.deficit = r2(Math.max(0, totales.montoVendido - totales.volumenRecetado));
   return { totales, grupos };
 }
 
-export function createKpis({ data, users }) {
+const clave = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const vacio = () => ({ recetas: 0, vouchers: 0, cajasRecetadas: 0, volumenRecetado: 0, cajasVendidas: 0, montoVendido: 0, deficit: 0, total: 0, masMovido: null });
+/**
+ * Pura. Agrega lo vendido por el vendedor (reporte de ventas publicado de cada mes, RD$ por "provincia|municipio")
+ * a las provincias, los municipios y los totales, y el déficit de recetas frente a esa venta.
+ * Solo se puede repartir por lugar: con un filtro de establecimiento, médico, quién cargó, farmacia o medicamento
+ * no aplica (queda en null). Agrega filas para los lugares con venta y sin recetas ni vouchers.
+ */
+export function aplicarVendedor(res, porLugar, filtro = {}) {
+  const aplica = !['establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].some((k) => filtro[k]);
+  const lugares = [...porLugar.entries()].map(([k, monto]) => { const [prov, mun] = k.split('|'); return { prov, mun: mun || null, monto: Number(monto) || 0 }; })
+    .filter((x) => x.monto > 0 && (!filtro.provincia || clave(x.prov) === clave(filtro.provincia)) && (!filtro.municipio || clave(x.mun) === clave(filtro.municipio)));
+  const poner = (g, monto) => Object.assign(g, { ventaVendedor: r2(monto), deficitVendedor: r2(Math.max(0, monto - g.volumenRecetado)) });
+  if (!aplica) {
+    for (const d of Object.keys(res.grupos)) for (const g of res.grupos[d]) Object.assign(g, { ventaVendedor: null, deficitVendedor: null });
+    Object.assign(res.totales, { ventaVendedor: null, deficitVendedor: null });
+    return res;
+  }
+  const porProv = new Map(); const porMun = new Map();
+  for (const x of lugares) {
+    const p = porProv.get(clave(x.prov)) ?? { nombre: x.prov, monto: 0 }; p.monto += x.monto; porProv.set(clave(x.prov), p);
+    if (x.mun) { const k = `${clave(x.prov)}|${clave(x.mun)}`; const m = porMun.get(k) ?? { prov: x.prov, mun: x.mun, monto: 0 }; m.monto += x.monto; porMun.set(k, m); }
+  }
+  const usadosP = new Set(); const usadosM = new Set();
+  for (const g of res.grupos.provincia ?? []) { const k = clave(g.id); usadosP.add(k); poner(g, porProv.get(k)?.monto ?? 0); }
+  for (const g of res.grupos.municipio ?? []) { const k = `${clave(g.detalle)}|${clave(g.nombre)}`; usadosM.add(k); poner(g, porMun.get(k)?.monto ?? 0); }
+  for (const [k, p] of porProv) if (!usadosP.has(k)) res.grupos.provincia?.push(poner({ id: p.nombre, nombre: p.nombre, detalle: null, ...vacio() }, p.monto));
+  for (const [k, m] of porMun) if (!usadosM.has(k)) res.grupos.municipio?.push(poner({ id: `${m.prov}|${m.mun}`, nombre: m.mun, detalle: m.prov, ...vacio() }, m.monto));
+  for (const d of Object.keys(res.grupos)) if (d !== 'provincia' && d !== 'municipio') for (const g of res.grupos[d]) Object.assign(g, { ventaVendedor: null, deficitVendedor: null });
+  poner(res.totales, lugares.reduce((s, x) => s + x.monto, 0));
+  return res;
+}
+
+const siguienteMes = (m) => { const [a, b] = m.split('-').map(Number); return b === 12 ? `${a + 1}-01` : `${a}-${String(b + 1).padStart(2, '0')}`; };
+
+export function createKpis({ data, users, ventaVendedor = null }) {
   const meses = (desde, hasta) => (f) => { const m = String(f).slice(0, 7); return m >= desde && m <= hasta; };
   const ROL = (u) => (!u ? '' : u.role === 'dependiente' ? 'Dependiente' : u.role === 'medico' ? 'Médico' : u.role === 'representante' ? u.position ?? 'Representante' : u.role);
   /** Líneas normalizadas del período (todas las aprobadas, sin filtros de dimensión). */
@@ -110,6 +147,17 @@ export function createKpis({ data, users }) {
     const lineas = await lineasDe(desde, hasta);
     const filtro = { fuente: q.fuente || 'todos', provincia: q.provincia || null, municipio: q.municipio || null, establecimientoId: q.establecimientoId || null, medicoId: q.medicoId || null, cargadoPorId: q.cargadoPorId || null, farmaciaId: q.farmaciaId || null, medicamentoId: q.medicamentoId || null };
     const res = agruparKpis(lineas, filtro);
+    // Lo vendido por el vendedor: el reporte de ventas publicado de cada mes del período.
+    if (ventaVendedor) {
+      const porLugar = new Map(); const sinReporte = [];
+      for (let m = desde; m <= hasta; m = siguienteMes(m)) {
+        const v = await ventaVendedor(m);
+        if (!v?.publicado) { sinReporte.push(m); continue; }
+        for (const [k, monto] of v.porLugar) porLugar.set(k, (porLugar.get(k) ?? 0) + monto);
+      }
+      aplicarVendedor(res, porLugar, filtro);
+      res.vendedor = { mesesSinReporte: sinReporte };
+    }
     // Opciones de cada filtro: lo que hay en el período (con los demás filtros de lugar aplicados para que se encadenen)
     const ops = agruparKpis(lineas, { fuente: filtro.fuente, provincia: filtro.provincia }).grupos;
     const opciones = Object.fromEntries(DIMENSIONES.map((d) => [d, ops[d].map((g) => ({ id: g.id, nombre: g.nombre, detalle: g.detalle })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))]));

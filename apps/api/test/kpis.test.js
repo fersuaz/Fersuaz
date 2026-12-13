@@ -20,7 +20,7 @@ test('KPI: suma por dimensión, cuenta documentos una vez y respeta los filtros'
     L({ docId: 'r3', provincia: 'La Vega', municipio: 'Jarabacoa', establecimientoId: 'e2', establecimiento: 'Clínica Ejemplo', cajas: 3, monto: 300 }),
   ];
   const t = agruparKpis(lineas);
-  assert.deepEqual(t.totales, { recetas: 3, vouchers: 1, cajasRecetadas: 7, volumenRecetado: 650, cajasVendidas: 0.5, montoVendido: 300, medicos: 2, establecimientos: 2 });
+  assert.deepEqual(t.totales, { recetas: 3, vouchers: 1, cajasRecetadas: 7, volumenRecetado: 650, cajasVendidas: 0.5, montoVendido: 300, deficit: 0, medicos: 2, establecimientos: 2 });
   const esp = t.grupos.provincia.find((g) => g.id === 'Espaillat');
   assert.deepEqual([esp.recetas, esp.vouchers, esp.cajasRecetadas, esp.volumenRecetado, esp.montoVendido, esp.total], [2, 1, 4, 350, 300, 650]);
   assert.equal(t.grupos.provincia[0].id, 'Espaillat', 'ordenado por total');
