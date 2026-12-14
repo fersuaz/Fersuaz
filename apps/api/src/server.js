@@ -11,6 +11,7 @@ import { createTerritorio, provinciaOficial, municipioOficial } from './territor
 import { normalizeName, leerCoordenadas, tratamientoPorSexo } from './validation.js';
 import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
+import { createMarketing } from './marketing.js';
 import { SinCorreo, crearCorreo, bienvenida, plantilla, explicarSes } from './correo.js';
 import { canApprove } from './roles.js';
 import { actualizarDesdeMicm } from './combustible-micm.js';
@@ -747,6 +748,22 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Desempeño Comercial: metas por período y resultados (filtrados en el servidor por el equipo del que pide).
   ruta('GET', '/api/desempeno/metas', async ({ me, q }) => desRes.verMetas(me, { periodo: q.get('periodo') }));
   ruta('POST', '/api/desempeno/metas', async ({ me, body }) => desRes.guardarMetas(me, body ?? {}));
+  // Marketing: campañas, banner del panel, redes sociales y documentos legales
+  const mkt = createMarketing({ data, users: store, files, notif: n, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
+  ruta('GET', '/api/marketing/campanas', async ({ me }) => mkt.listar(me));
+  ruta('POST', '/api/marketing/campanas', async ({ me, body }) => [201, { item: await mkt.guardar(me, null, body) }], { limite: MAX_BODY_ADJUNTO });
+  ruta('POST', /^\/api\/marketing\/campanas\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await mkt.guardar(me, p[1], body) }), { limite: MAX_BODY_ADJUNTO });
+  ruta('POST', /^\/api\/marketing\/campanas\/([\w-]+)\/enviar$/, async ({ me, p }) => ({ item: await mkt.enviar(me, p[1]) }));
+  ruta('POST', /^\/api\/marketing\/campanas\/([\w-]+)\/archivar$/, async ({ me, p }) => mkt.archivar(me, p[1]));
+  ruta('GET', /^\/api\/marketing\/campanas\/([\w-]+)$/, async ({ me, p }) => ({ item: await mkt.ver(me, p[1]) }));
+  ruta('GET', /^\/api\/marketing\/campanas\/([\w-]+)\/banner$/, async ({ me, p }) => ({ raw: await mkt.banner(me, p[1]) }));
+  ruta('GET', '/api/marketing/mis-banners', async ({ me }) => mkt.misBanners(me));
+  ruta('POST', '/api/marketing/redes', async ({ me, body }) => ({ redes: await mkt.guardarRedes(me, body) }));
+  ruta('POST', /^\/api\/marketing\/legal\/(terminos|privacidad)$/, async ({ me, p, body }) => ({ item: await mkt.subirLegal(me, p[1], body) }), { limite: MAX_BODY_ADJUNTO });
+  ruta('GET', '/api/publico/redes', async () => ({ redes: await mkt.redes() }), { auth: false });
+  ruta('GET', '/api/publico/legal', async () => ({ documentos: await mkt.legales() }), { auth: false });
+  ruta('GET', /^\/api\/publico\/legal\/(terminos|privacidad)$/, async ({ p }) => ({ raw: await mkt.documentoLegal(p[1]) }), { auth: false });
+
   const crTrab = createCronogramasTrabajo({ data, users: store, files, notificaciones: n, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
   ruta('GET', '/api/cronogramas-trabajo', async ({ me, q }) => crTrab.listar(me, { tipo: q.get('tipo') || undefined, anio: q.get('anio') || undefined }));
   ruta('POST', '/api/cronogramas-trabajo', async ({ me, body }) => [201, { item: await crTrab.guardar(me, null, body ?? {}) }], { limite: 20 * 1024 * 1024 });

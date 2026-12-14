@@ -55,6 +55,7 @@ export const COLECCIONES = {
   reportesVentasLineas: { tabla: 'reportes_ventas_lineas', campos: ['reporteId', 'territorioId', 'codigo', 'nombreArchivo', 'ventaBruta', 'generico', 'populares', 'suministro', 'notaCredito', 'netaEtica', 'netaVendedor', 'objetivoArchivo', 'calificacionArchivo'], json: [] },
   metasGenerales: { tabla: 'metas_generales', campos: ['periodo', 'meta', 'motivo', 'actualizadoPor'], json: [] },
   metasTerritorio: { tabla: 'metas_territorio', campos: ['periodo', 'territorioId', 'metaBase', 'reajuste', 'motivo', 'actualizadoPor'], json: [] },
+  campanas: { tabla: 'campanas', campos: ['titulo', 'mensaje', 'enlace', 'tipo', 'grupos', 'banner', 'mostrarBanner', 'bannerHasta', 'revisionMedica', 'estado', 'destinatarios', 'total', 'enviadaAt', 'enviadaPor', 'creadoPor', 'actualizadoPor'], json: ['grupos', 'banner', 'revisionMedica', 'destinatarios'] },
   notificaciones: { tabla: 'notificaciones', campos: ['usuarioId', 'tipo', 'titulo', 'texto', 'enlace', 'leida', 'correo'], json: [] },
   presupuestos: { tabla: 'presupuestos_viatico', campos: ['representanteId', 'mes', 'detalle', 'supuestos', 'total', 'estado', 'montoAprobado', 'aprobadoPor', 'motivo', 'desembolsos', 'gastos', 'liquidacion', 'ajustes', 'origen'], json: ['detalle', 'supuestos', 'desembolsos', 'gastos', 'liquidacion', 'ajustes'] },
 };

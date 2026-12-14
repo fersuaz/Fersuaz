@@ -10033,6 +10033,7 @@ function menuPara(u) {
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
+    ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
     // Tienda y Pedidos: retirados por ahora (diciembre 2026). Para volver, restaurar este grupo.
     ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
@@ -10144,7 +10145,7 @@ let rutaPintada = null; let turnoRouter = 0;
  */
 async function router() {
   const ruta = location.hash.slice(1).split('?')[0];
-  const permitidas = [...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta']; // Mi cuenta: para todos, desde el menú del perfil
+  const permitidas = [...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta', 'campana']; // Mi cuenta y las campañas recibidas: para todos
   // Las revisiones de antes (enlaces de avisos y tareas) ahora viven en Revisión global.
   const ALIAS_RG = { revisar: 'vouchers', revisarRecetas: 'recetas', reportesFarmacia: 'reportes' };
   if (ALIAS_RG[ruta] && permitidas.includes('revisionGlobal')) {
@@ -10167,11 +10168,154 @@ async function router() {
   if (!nodos.length) return; // la vista redirigió a otra dirección
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
   cont.replaceChildren(...nodos);
+  pintarBanners(cont, id);
   aplicarBusquedaGeneral(cont);
   abrirSoporteDesdeEnlace();
   if (otraSeccion) { scrollTo({ top: 0 }); cont.focus({ preventScroll: true }); }
   document.title = `${cont.querySelector('h1')?.textContent ?? 'Panel'} | FERSUAZ`;
 }
+
+// ---------------------------------------------------------------- Marketing: campañas, banner, redes y documentos
+const mkCache = new Map();
+/** URL local (blob) del banner de una campaña: la petición lleva la sesión. */
+async function mkBanner(id) {
+  if (mkCache.has(id)) return mkCache.get(id);
+  const res = await fetch(`${API}/api/marketing/campanas/${id}/banner`, { headers: { authorization: `Bearer ${token()}` } });
+  if (!res.ok) throw new Error('No se pudo abrir el banner.');
+  const u = URL.createObjectURL(await res.blob()); mkCache.set(id, u); return u;
+}
+const mkImg = (id, alt, clase = 'mk-banner-img') => { const img = h('img', { class: clase, alt }); mkBanner(id).then((u) => { img.src = u; }).catch(() => img.remove()); return img; };
+let bannersVistos = null;
+const bannerCerrado = (id) => { try { return (JSON.parse(localStorage.getItem('fz-banners-cerrados') ?? '[]')).includes(id); } catch { return false; } };
+const cerrarBanner = (id) => { try { const xs = JSON.parse(localStorage.getItem('fz-banners-cerrados') ?? '[]'); localStorage.setItem('fz-banners-cerrados', JSON.stringify([...xs, id].slice(-50))); } catch { /* sin almacenamiento */ } };
+/** Banner de campaña arriba de cada pantalla, para quien la recibió, hasta su fecha o hasta que lo cierre. */
+async function pintarBanners(cont, ruta) {
+  if (ruta === 'campana' || ruta === 'marketing') return;
+  try { bannersVistos ??= (await api('GET', '/api/marketing/mis-banners')).items; } catch { bannersVistos = []; }
+  const b = bannersVistos.find((x) => !bannerCerrado(x.id)); if (!b) return;
+  const caja = h('aside', { class: 'mk-banner', 'aria-label': `Campaña: ${b.titulo}` },
+    h('a', { href: `#campana?id=${b.id}`, class: 'mk-banner-enlace' }, mkImg(b.id, b.titulo)),
+    h('button', { type: 'button', class: 'mk-banner-x', 'aria-label': 'Cerrar este banner', onclick: () => { cerrarBanner(b.id); caja.remove(); } }, '×'));
+  const h1 = cont.querySelector('h1'); (h1 ?? cont.firstChild)?.before(caja);
+}
+/** Una campaña recibida: banner, mensaje y enlace. */
+V.campana = async () => {
+  const id = new URLSearchParams(location.hash.split('?')[1]).get('id');
+  const c = (await api('GET', `/api/marketing/campanas/${encodeURIComponent(id ?? '')}`)).item;
+  const enlace = c.enlace ? h('a', { class: 'btn', href: c.enlace, ...(c.enlace.startsWith('https://') ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, 'Ver más') : null;
+  return vista(c.titulo, c.enviadaAt ? `Enviada el ${fecha(c.enviadaAt.slice(0, 10))}.` : '',
+    h('article', { class: 'tarjeta mk-campana' }, c.conBanner ? mkImg(c.id, c.titulo, 'mk-campana-img') : null,
+      ...c.mensaje.split(/\n{2,}/).map((x) => h('p', {}, ...x.split('\n').flatMap((l, i) => (i ? [h('br'), l] : [l])))), enlace ? h('div', { class: 'acciones' }, enlace) : null));
+};
+
+const MK_GRUPO_AYUDA = { todos: 'Todas las cuentas activas, menos la administración', representantes: 'Visitadores, PVC, vendedores y promotoras' };
+/** Formulario de campaña (nueva o borrador). */
+function formCampana(r, c = null) {
+  const f = h('form', { class: 'tarjeta mk-form', novalidate: true });
+  const titulo = h('input', { id: 'mk-titulo', maxlength: 120, value: c?.titulo ?? '', required: true });
+  const mensaje = h('textarea', { id: 'mk-mensaje', rows: 6, maxlength: 3000, required: true }, c?.mensaje ?? '');
+  const enlace = h('input', { id: 'mk-enlace', placeholder: 'https://… o #inicio', value: c?.enlace ?? '' });
+  const grupos = new Set(c?.grupos ?? []);
+  const chk = r.grupos.map(([g, t]) => h('label', { class: 'check mk-grupo' }, h('input', { type: 'checkbox', value: g, checked: grupos.has(g), onchange: (e) => { e.target.checked ? grupos.add(g) : grupos.delete(g); cuenta(); } }),
+    h('span', {}, t, h('small', { class: 'hint' }, ` ${fmtN.format(r.conteos[g] ?? 0)} persona(s)${MK_GRUPO_AYUDA[g] ? `. ${MK_GRUPO_AYUDA[g]}` : ''}`))));
+  const total = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const cuenta = () => { total.textContent = grupos.size ? `Llega a la campana y al correo de las personas activas de: ${r.grupos.filter(([g]) => grupos.has(g)).map(([, t]) => t.toLowerCase()).join(', ')}.` : 'Elige al menos un grupo.'; };
+  cuenta();
+  let tipo = c?.tipo ?? 'informativa';
+  const revisor = h('input', { id: 'mk-revisor', placeholder: 'Nombre del médico que revisó', value: c?.revisionMedica?.revisor ?? '' });
+  const cajaRevisor = h('div', { class: 'field', hidden: tipo !== 'producto' }, h('label', { for: 'mk-revisor' }, 'Revisión médica (obligatoria para enviar)'), revisor,
+    h('small', { class: 'hint' }, 'Una campaña de producto no se envía sin que un médico la revise. Queda registrado quién y cuándo.'));
+  const tipoSeg = segmentos('Tipo de campaña', [['informativa', 'Informativa'], ['producto', 'De producto']], tipo, (t) => { tipo = t; cajaRevisor.hidden = t !== 'producto'; [...tipoSeg.querySelectorAll('[role=tab]')].forEach((b, i) => { const on = ['informativa', 'producto'][i] === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }); });
+  let banner;
+  const foto = h('input', { id: 'mk-banner', type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+  const vista0 = h('div', { class: 'mk-banner-vista' }, c?.banner ? mkImg(c.id, 'Banner actual', 'mk-banner-img') : h('span', { class: 'hint' }, 'Sin banner'));
+  foto.addEventListener('change', async () => { const x = foto.files[0]; if (!x) return; if (x.size > 5 * 1024 * 1024) { foto.value = ''; return aviso('El banner no puede pasar de 5 MB.', 'error'); }
+    banner = { tipo: x.type, nombre: x.name, base64: await archivoB64(x) }; vista0.replaceChildren(h('img', { class: 'mk-banner-img', alt: 'Banner nuevo', src: URL.createObjectURL(x) })); });
+  const mostrar = h('input', { type: 'checkbox', id: 'mk-mostrar', checked: Boolean(c?.mostrarBanner) });
+  const hasta = h('input', { type: 'date', id: 'mk-hasta', min: hoy(), value: c?.bannerHasta ?? '' });
+  const err = h('div', { class: 'aviso error', role: 'alert', hidden: true });
+  const datos = () => ({ titulo: titulo.value, mensaje: mensaje.value, enlace: enlace.value, grupos: [...grupos], tipo, mostrarBanner: mostrar.checked, bannerHasta: hasta.value || null, ...(banner ? { banner } : {}), ...(tipo === 'producto' ? { revisor: revisor.value } : {}) });
+  const guardar = async () => { err.hidden = true;
+    try { return (await api('POST', c ? `/api/marketing/campanas/${c.id}` : '/api/marketing/campanas', datos())).item; }
+    catch (e) { err.textContent = e.fields ? Object.values(e.fields).join(' ') : e.message; err.hidden = false; err.scrollIntoView({ block: 'center' }); return null; } };
+  const bGuardar = h('button', { class: 'btn-sec', type: 'button', onclick: async () => { if (await guardar()) { aviso('Borrador guardado.'); irA('marketing', { sec: 'campanas' }); } } }, 'Guardar borrador');
+  const bEnviar = h('button', { class: 'btn', type: 'submit' }, 'Guardar y enviar');
+  f.addEventListener('submit', async (e) => { e.preventDefault();
+    const it = await guardar(); if (!it) return;
+    if (tipo === 'producto' && !revisor.value.trim()) { err.textContent = 'Es una campaña de producto: escribe quién hizo la revisión médica para poder enviarla. El borrador ya quedó guardado.'; err.hidden = false; revisor.focus(); c = it; return; }
+    if (!(await confirmar(`¿Enviar "${it.titulo}"?`, 'Llega a la campana y al correo de todas las personas de los grupos elegidos. Una vez enviada no se puede cambiar.', { okTexto: 'Enviar' }))) { irA('marketing', { sec: 'campanas' }); return; }
+    try { const x = (await api('POST', `/api/marketing/campanas/${it.id}/enviar`)).item; aviso(`Campaña enviada a ${fmtN.format(x.total)} persona(s).`); bannersVistos = null; irA('marketing', { sec: 'campanas' }); }
+    catch (e2) { err.textContent = e2.message; err.hidden = false; } });
+  f.append(h('h2', {}, c ? 'Editar borrador' : 'Nueva campaña'),
+    h('div', { class: 'field' }, h('label', { for: 'mk-titulo' }, 'Título'), titulo),
+    h('div', { class: 'field' }, h('label', { for: 'mk-mensaje' }, 'Mensaje'), mensaje, h('small', { class: 'hint' }, 'Deja una línea en blanco para separar párrafos. Llega igual a la campana y al correo.')),
+    h('div', { class: 'field' }, h('label', { for: 'mk-enlace' }, 'Enlace (opcional)'), enlace),
+    h('fieldset', { class: 'mk-grupos' }, h('legend', {}, '¿A quién le llega?'), ...chk, total),
+    h('div', { class: 'kpi-ver', style: 'margin:0' }, h('span', { class: 'kpi-etq' }, 'Tipo'), tipoSeg), cajaRevisor,
+    h('fieldset', { class: 'mk-grupos' }, h('legend', {}, 'Banner informativo (opcional)'),
+      h('div', { class: 'field' }, h('label', { for: 'mk-banner' }, 'Imagen del banner (JPG, PNG o WEBP, hasta 5 MB; ideal 1600 × 400)'), foto), vista0,
+      h('label', { class: 'check' }, mostrar, h('span', {}, 'Mostrar también arriba del panel de quienes la reciben')),
+      h('div', { class: 'field' }, h('label', { for: 'mk-hasta' }, 'Mostrar hasta el día'), hasta)),
+    err, h('div', { class: 'acciones' }, bEnviar, bGuardar, h('a', { class: 'btn-enlace', href: '#marketing?sec=campanas' }, 'Cancelar')));
+  return f;
+}
+
+V.marketing = async () => {
+  const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
+  const r = await api('GET', '/api/marketing/campanas');
+  const nombreGrupos = (gs) => r.grupos.filter(([g]) => gs.includes(g)).map(([, t]) => t).join(', ');
+  const ESTADO = { borrador: ['pendiente', 'Borrador'], enviada: ['ok', 'Enviada'] };
+  // Campañas
+  const editando = q.editar ? r.items.find((c) => c.id === q.editar && c.estado === 'borrador') : null;
+  const campanas = q.nueva || editando ? [formCampana(r, editando)] : [
+    h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => irA('marketing', { sec: 'campanas', nueva: 1 }) }, 'Nueva campaña')),
+    tabla([
+      { t: 'Campaña', v: (c) => [h('strong', {}, c.titulo), h('small', { class: 'hint', style: 'display:block' }, c.mensaje.slice(0, 120) + (c.mensaje.length > 120 ? '…' : ''))], f: (c) => `${c.titulo} ${c.mensaje}` },
+      { t: 'Para', v: (c) => nombreGrupos(c.grupos) },
+      { t: 'Tipo', v: (c) => (c.tipo === 'producto' ? ['De producto', c.revisionMedica ? h('small', { class: 'hint', style: 'display:block' }, `Revisó: ${c.revisionMedica.revisor}`) : h('small', { class: 'kpi-deficit', style: 'display:block' }, 'Falta revisión médica')] : 'Informativa'), f: (c) => (c.tipo === 'producto' ? 'De producto' : 'Informativa'), filtro: true },
+      { t: 'Banner', v: (c) => (c.banner ? (c.mostrarBanner ? `En el panel hasta el ${fecha(c.bannerHasta)}` : 'Solo en la campaña') : '—') },
+      { t: 'Estado', filtro: true, f: (c) => ESTADO[c.estado][1], v: (c) => [h('span', { class: `chip ${ESTADO[c.estado][0]}` }, ESTADO[c.estado][1]), c.estado === 'enviada' ? h('small', { class: 'hint', style: 'display:block' }, `${fmtN.format(c.total)} persona(s), ${fecha(String(c.enviadaAt).slice(0, 10))}`) : null] },
+      { t: '', v: (c) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' },
+        c.estado === 'borrador' ? h('a', { class: 'btn btn-peq', href: `#marketing?sec=campanas&editar=${c.id}` }, 'Editar o enviar') : h('a', { class: 'btn-sec btn-peq', href: `#campana?id=${c.id}` }, 'Ver'),
+        h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar(`¿Archivar "${c.titulo}"?`, 'Deja de verse en esta lista y su banner sale del panel. No se borra.', { okTexto: 'Archivar' }))) return; await api('POST', `/api/marketing/campanas/${c.id}/archivar`); bannersVistos = null; router(); } }, 'Archivar')) },
+    ], r.items, ['Todavía no hay campañas', 'Crea la primera con "Nueva campaña".'], { porPagina: 10, exportar: { nombre: 'campanas', titulo: 'Campañas de marketing' } })];
+
+  // Redes sociales
+  const redesSec = async () => {
+    const { redes } = await api('GET', '/api/publico/redes');
+    const { svgRed, NOMBRES } = await import('./redes.js');
+    const AYUDA = { youtube: 'https://www.youtube.com/@…', instagram: 'https://www.instagram.com/…', facebook: 'https://www.facebook.com/…', whatsapp: 'Número (809…) o https://wa.me/…' };
+    const ins = {};
+    const filas = Object.keys(NOMBRES).map((k) => { ins[k] = h('input', { id: `mk-red-${k}`, value: redes[k] ?? '', placeholder: AYUDA[k], inputmode: k === 'whatsapp' ? 'tel' : 'url', autocomplete: 'off' });
+      const ic = h('span', { class: `mk-red-ico mk-red-${k}`, 'aria-hidden': 'true' }); ic.innerHTML = svgRed(k, 28);
+      return h('div', { class: 'mk-red' }, ic, h('div', { class: 'field', style: 'margin:0' }, h('label', { for: `mk-red-${k}` }, NOMBRES[k]), ins[k])); });
+    const err = h('div', { class: 'aviso error', role: 'alert', hidden: true });
+    const f = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Redes sociales'), h('p', { class: 'hint' }, 'Pega el enlace de cada red y guarda. Los íconos salen en el pie de página del sitio solo para las redes que tengan enlace. Deja vacía una red para ocultarla.'),
+      ...filas, err, h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'submit' }, 'Guardar enlaces')));
+    f.addEventListener('submit', async (e) => { e.preventDefault(); err.hidden = true;
+      try { await api('POST', '/api/marketing/redes', Object.fromEntries(Object.entries(ins).map(([k, x]) => [k, x.value]))); aviso('Enlaces guardados.'); router(); }
+      catch (e2) { err.textContent = e2.fields ? Object.values(e2.fields).join(' ') : e2.message; err.hidden = false; } });
+    return f;
+  };
+  // Documentos legales
+  const legalSec = async () => {
+    const { documentos } = await api('GET', '/api/publico/legal');
+    const caja = (t, pagina) => { const d = documentos[t]; const inp = h('input', { type: 'file', id: `mk-legal-${t}`, accept: 'application/pdf' });
+      const btn = h('button', { class: 'btn', type: 'button', onclick: async () => { const x = inp.files[0]; if (!x) return aviso('Elige el PDF primero.', 'error'); if (x.size > 5 * 1024 * 1024) return aviso('El PDF no puede pasar de 5 MB.', 'error');
+        btn.disabled = true; try { const it = (await api('POST', `/api/marketing/legal/${t}`, { documento: { tipo: 'application/pdf', nombre: x.name, base64: await archivoB64(x) } })).item; aviso(`${it.titulo}: versión ${it.version} publicada.`); router(); } catch (e) { btn.disabled = false; aviso(e.message, 'error'); } } }, d.version ? 'Subir nueva versión' : 'Subir documento');
+      return h('section', { class: 'tarjeta' }, h('h2', {}, d.titulo),
+        h('p', {}, d.version ? `Versión ${d.version}, actualizada el ${fecha(d.actualizado)}${d.nombre ? ` (${d.nombre})` : ''}.` : 'Todavía no se ha cargado. Mientras tanto, la página muestra el aviso de texto pendiente.'),
+        d.version ? h('p', {}, h('a', { href: `${API}/api/publico/legal/${t}`, target: '_blank', rel: 'noopener' }, 'Ver el documento vigente'), ' · ', h('a', { href: `/${pagina}`, target: '_blank', rel: 'noopener' }, 'Ver la página pública')) : null,
+        h('div', { class: 'field' }, h('label', { for: `mk-legal-${t}` }, 'Documento en PDF (hasta 5 MB)'), inp), h('div', { class: 'acciones' }, btn),
+        h('p', { class: 'hint' }, 'Al subir una versión nueva, la anterior queda guardada en el historial. Las personas la ven al hacer clic en el enlace del pie de página o al registrarse.')); };
+    return h('div', { class: 'mk-legales' }, caja('terminos', 'terminos'), caja('privacidad', 'privacidad'));
+  };
+  const sec = q.sec ?? 'campanas';
+  return vistaS('marketing', ['campanas', 'redes', 'legal'], 'Marketing', 'Campañas que llegan a la campana y al correo de quien elijas, con banner opcional. También los enlaces de redes sociales y los documentos legales.',
+    S('campanas', `Campañas (${fmtN.format(r.items.length)})`, ...campanas),
+    S('redes', 'Redes sociales', sec === 'redes' ? await redesSec() : h('p', { class: 'hint' }, 'Cargando…')),
+    S('legal', 'Términos y privacidad', sec === 'legal' ? await legalSec() : h('p', { class: 'hint' }, 'Cargando…')));
+};
 
 // ---------------------------------------------------------------- Close Up (se actualiza el 18 de cada mes)
 const CU_CHIP = { sin_cargar: ['pendiente', 'Sin registrar'], guardado: ['', 'Guardado, sin enviar'], enviado: ['ok', 'Enviado'] };

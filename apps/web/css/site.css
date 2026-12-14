@@ -370,3 +370,11 @@ select:disabled { cursor: not-allowed; }
 .pwa-guia-cerrar { background: none; border: 0; padding: .35rem 0; font: 600 .95rem Figtree, system-ui, sans-serif; color: #246C8E; cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) { .pwa-guia[open] { animation: pwa-entra .22s ease-out; } @keyframes pwa-entra { from { opacity: 0; transform: translateY(8px) scale(.98); } } }
 @media (max-width: 440px) { .pwa-guia-tabs button { white-space: normal; flex: 1 1 0; font-size: .82rem; } .pwa-guia-cuerpo { padding: 1.1rem 1.25rem 1.25rem; } }
+.pie-redes { list-style: none; padding: 0; margin: 1rem 0 0; display: flex; gap: .6rem; }
+.pie-redes a { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(201,214,226,.35); color: #F5F8FB; transition: background-color .15s; }
+.pie-redes a:hover { background: rgba(255,255,255,.12); }
+.pie-redes a:focus-visible { outline: 3px solid #8FC3DB; outline-offset: 2px; }
+.legal-doc-caja { display: grid; gap: .35rem; margin: 1.5rem 0; padding: 1.1rem 1.25rem; border: 1px solid #C7D6E3; border-radius: 12px; background: #fff; }
+.legal-doc { display: inline-block; justify-self: start; background: #003463; color: #fff; text-decoration: none; padding: .7rem 1.2rem; border-radius: 999px; font-weight: 600; }
+.legal-doc:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.legal-ver { color: #52677A; font-size: .9rem; }
