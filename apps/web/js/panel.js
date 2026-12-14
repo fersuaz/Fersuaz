@@ -3785,12 +3785,22 @@ V.miDesempeno = async () => {
 };
 V.desComparador = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
-  const base = await api('GET', `/api/desempeno/resultados?${new URLSearchParams({ ...(q.periodo ? { periodo: q.periodo } : {}), ...(q.anterior ? { anterior: q.anterior } : {}), ...(q.modo ? { modo: q.modo } : {}) })}`);
+  const base = await api('GET', `/api/desempeno/resultados?${new URLSearchParams({ ...(q.periodo ? { periodo: q.periodo } : {}), ...(q.anterior ? { anterior: q.anterior } : {}), ...(q.modo ? { modo: q.modo } : {}), ...(q.desde ? { desde: q.desde } : {}), ...(q.hasta ? { hasta: q.hasta } : {}) })}`);
   if (!base.periodo) return sinPublicar('Comparación mensual', null);
+  // Rango de días: el mismo para los dos meses (p. ej. del 1 al 11), con las cargas diarias de cada mes.
+  const rg = base.rango;
+  const dDesde = h('input', { id: 'dc-desde', type: 'number', min: 1, max: 31, inputmode: 'numeric', value: rg?.desde ?? '', placeholder: '1' });
+  const dHasta = h('input', { id: 'dc-hasta', type: 'number', min: 1, max: 31, inputmode: 'numeric', value: rg?.hasta ?? '', placeholder: '31' });
+  const irRango = (d, hh) => irA('desComparador', { ...q, desde: d || null, hasta: hh || null });
+  const cajaRango = h('div', { class: 'tarjeta dc-rango' }, h('h2', {}, 'Comparar por días'),
+    h('p', { class: 'hint' }, 'Los mismos días en los dos meses, por ejemplo del 1 al 11 de noviembre contra el 1 al 11 de diciembre. Sale de las cargas diarias del reporte de ventas.'),
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dc-desde' }, 'Desde el día'), dDesde), h('div', { class: 'field' }, h('label', { for: 'dc-hasta' }, 'Hasta el día'), dHasta),
+      h('div', { class: 'acciones', style: 'align-self:end' }, h('button', { class: 'btn', type: 'button', onclick: () => irRango(dDesde.value || '1', dHasta.value || '31') }, 'Comparar estos días'),
+        rg ? h('button', { class: 'btn-sec', type: 'button', onclick: () => irRango(null, null) }, 'Mes completo') : null)));
   const opts = base.periodos;
   const sA = h('select', { id: 'dc-a' }, opts.filter((p) => p < base.periodo).map((p) => h('option', { value: p, selected: p === base.anterior }, nombreMesRep(p))));
   const sB = h('select', { id: 'dc-b' }, opts.map((p) => h('option', { value: p, selected: p === base.periodo }, nombreMesRep(p))));
-  const ir = () => irA('desComparador', { periodo: sB.value, ...(sA.value ? { anterior: sA.value } : {}), ...(base.gestion ? { modo: base.modo } : {}) });
+  const ir = () => irA('desComparador', { periodo: sB.value, ...(sA.value ? { anterior: sA.value } : {}), ...(base.gestion ? { modo: base.modo } : {}), ...(q.desde ? { desde: q.desde } : {}), ...(q.hasta ? { hasta: q.hasta } : {}) });
   sA.addEventListener('change', ir); sB.addEventListener('change', ir);
   const c = base.comparacion;
   const filas = base.territorios;
@@ -3813,13 +3823,23 @@ V.desComparador = async () => {
     if (enfocar) seg.querySelector('[aria-selected="true"]')?.focus();
   };
   if (c) pintarVar('todos');
+  const diasTxt = (x) => (x ? `del ${x.desde} al ${x.hasta}` : '');
+  const veredicto = () => {
+    if (!c) return null;
+    const mA = nombreMesRep(base.anterior); const mB = nombreMesRep(base.periodo);
+    const tramo = rg ? ` (${diasTxt(rg.actual)} de ${mB} contra ${diasTxt(rg.anterior)} de ${mA})` : '';
+    const gana = c.variacion > 0 ? mB : c.variacion < 0 ? mA : null;
+    const aviso = rg && (!rg.actual?.exacto || !rg.anterior?.exacto) ? h('p', { class: 'hint', style: 'margin:.4rem 0 0' }, `Pediste del ${rg.desde} al ${rg.hasta}. Según los días que tienen carga, se compara ${diasTxt(rg.actual)} de ${mB} y ${diasTxt(rg.anterior)} de ${mA}.`) : null;
+    return h('div', { class: `aviso ${c.variacion < 0 ? 'error' : 'info'} dc-veredicto` }, h('strong', {}, gana ? `Vendió más ${gana}${tramo}.` : `Vendieron lo mismo${tramo}.`),
+      h('p', { style: 'margin:.3rem 0 0' }, `${mA}: ${RD0(c.anterior)} · ${mB}: ${RD0(c.actual)} · Diferencia: ${c.variacion > 0 ? '+' : ''}${RD0(c.variacion)} (${pctTxt(c.variacionPct)}).`), aviso);
+  };
   return vista('Comparación mensual', `${base.gestion ? 'Todos los territorios' : 'Solo tus territorios'}. Venta neta de un mes contra otro.`,
     h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'dc-a' }, 'Mes anterior'), sA.options.length ? sA : h('p', { class: 'vista-sub' }, 'No hay un mes publicado antes de este.')), h('div', { class: 'field' }, h('label', { for: 'dc-b' }, 'Mes actual'), sB)),
-    base.gestion ? selModo(base, 'desComparador') : null,
-    ...(!c ? [h('div', { class: 'tarjeta vacio' }, h('strong', {}, `${nombreMesRep(base.anterior)} no está publicado`), 'Elige otro mes para comparar.')] : [
+    base.gestion ? selModo(base, 'desComparador') : null, cajaRango,
+    ...(!c ? [h('div', { class: 'tarjeta vacio' }, h('strong', {}, rg ? 'No hay cargas de esos días' : `${nombreMesRep(base.anterior)} no está publicado`), rg ? `Para ${rg.anterior ? nombreMesRep(base.periodo) : nombreMesRep(base.anterior)} no hay una carga diaria hasta el día ${rg.hasta}. Prueba con otros días.` : 'Elige otro mes para comparar.')] : [
       h('dl', { class: 'rejilla kpis' }, kpi('Aumentaron', `▲ ${c.suben}`, `de ${filas.length} territorios`), kpi('Disminuyeron', `▼ ${c.bajan}`, `de ${filas.length} territorios`), kpi('Sin variación', `= ${c.iguales}`, 'misma venta neta'),
         kpi('Variación en dinero', RD0(c.variacion), `${RD0(c.anterior)} → ${RD0(c.actual)}`, { destacada: true }), kpi('Crecimiento general', pctTxt(c.variacionPct), c.variacionPct == null ? 'El mes anterior fue cero o negativo' : `sobre ${nombreMesRep(base.anterior)}`)),
-      detalleVar,
+      veredicto(), detalleVar,
     ]));
 };
 V.desMetas = async () => {
