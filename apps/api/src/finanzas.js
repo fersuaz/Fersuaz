@@ -1,3 +1,4 @@
+import { createPagosExcluidos, claveBeneficiario } from './pagos-excluidos.js';
 // Panel de finanzas: todo lo que hay que pagar (aportes a médicos y reportes a farmacias), lo pendiente, el
 // historial de pagos, lo que toca hacer hoy y la trazabilidad de lo que hace cada quien.
 // Lee de los módulos de aportes y de reportes de farmacia: no calcula montos por su cuenta.
@@ -54,6 +55,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const [cs, usuarios, medicos, farmacias] = await Promise.all([data.list('cuentasBanco'), store.listUsers(), data.list('medicos'), data.list('farmacias')]);
     return cuentasEfectivas(cs, { usuarios, medicos, farmacias });
   }
+  const excl = createPagosExcluidos({ data, audit: (e) => store.addAudit(e), now });
   const permitir = (u) => { if (!(u?.status === STATUS.ACTIVO && VEN.includes(u.role))) throw new HttpError(403, 'Esta sección es de finanzas.'); };
 
   /** Todo lo que hay que pagar, en una sola lista: médicos (aportes) y farmacias (reportes aprobados). */
@@ -83,6 +85,8 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     for (const x of await comisionesAbiertas(cuentas)) if (x.listo) filas.push(x);
     // Lo más antiguo primero: es lo que lleva más tiempo esperando.
     filas.sort((a, b) => String(a.desde ?? '').localeCompare(String(b.desde ?? '')) || a.beneficiario.localeCompare(b.beneficiario, 'es'));
+    const fuera = await excl.claves();
+    for (let i = filas.length - 1; i >= 0; i--) if (fuera.has(claveBeneficiario(filas[i]))) filas.splice(i, 1);
     for (const f of filas) f.diasEsperando = f.listo && f.desde ? Math.max(0, Math.round((Date.parse(`${hoy}T12:00:00Z`) - Date.parse(`${f.desde}T12:00:00Z`)) / 86400000)) : null;
     return filas;
   }
@@ -168,6 +172,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
    */
   async function pagarAcumulado(actor, dependienteId, { referencia, destinatario, monto } = {}) {
     permitir(actor);
+    await excl.exigirIncluido('dependiente', dependienteId);
     const fila = (await comisionesAbiertas(await cuentasTodas())).find((x) => x.dependienteId === dependienteId);
     if (!fila || !(fila.monto > 0)) throw new HttpError(409, 'No hay nada acumulado por pagar para esa dependiente.');
     if (monto != null && Math.abs(Number(String(monto).replace(/,/g, '')) - fila.monto) > 0.004) throw new HttpError(409, `El monto cambió a RD$ ${fila.monto.toLocaleString('es-DO', { minimumFractionDigits: 2 })} (se aprobó o corrigió algún voucher). Vuelve a cargar la lista.`);
@@ -187,6 +192,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     const c = await data.get('cierres', String(cierreId));
     if (!c) throw new HttpError(404, 'Ese período de comisión no existe.');
     if (c.pagadoAt) throw new HttpError(409, 'Esa comisión ya está pagada.');
+    await excl.exigirIncluido('dependiente', c.dependienteId);
     if (!(Number(c.comision) > 0)) throw new HttpError(409, 'Ese período no tiene comisión por pagar.');
     if (!['dependiente', 'farmacia'].includes(destinatario)) throw new HttpError(422, 'Elige a quién se le paga.', { destinatario: 'Elige la dependiente o la farmacia.' });
     const dep = await store.findUserById(c.dependienteId);
@@ -230,6 +236,8 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
         farmaciaId: x.reporteId ? reps.get(x.reporteId)?.farmaciaId : undefined,
         dependienteId: x.cierreId ? cierres.get(x.cierreId)?.dependienteId : undefined }));
     }
+    const fueraR = estado === 'pagado' ? new Set() : await excl.claves();
+    if (fueraR.size) filas = filas.filter((f) => !fueraR.has(claveBeneficiario(f)));
     filas = filas.filter((f) => tipo === 'todos' || (tipo === 'dependiente' || tipo === 'farmacia' ? f.tipo === tipo : f.tipo === 'medico' && f.modalidad === tipo));
     const NOM = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte por rango' };
     // Fechas de cada pago: cuándo se cargó, cuándo se aprobó y cuándo se pagó (día en hora de Santo Domingo).
@@ -261,7 +269,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
       const c = cuentaDe(f);
       const dep = f.dependienteId ? U.get(f.dependienteId) : null; const med = f.medicoId ? M.get(f.medicoId) : null;
       return {
-        id: f.id, tipo: f.tipo, tipoNombre: f.tipo === 'medico' ? NOM[f.modalidad] ?? 'Aporte' : f.tipo === 'farmacia' ? 'Reporte de farmacia' : 'Comisión de dependiente',
+        id: f.id, beneficiarioClave: claveBeneficiario(f), tipo: f.tipo, tipoNombre: f.tipo === 'medico' ? NOM[f.modalidad] ?? 'Aporte' : f.tipo === 'farmacia' ? 'Reporte de farmacia' : 'Comisión de dependiente',
         beneficiario: f.beneficiario, detalle: f.detalle ?? (dep ? `Dependiente: ${dep.fullName}` : null), periodo: f.concepto,
         banco: c ? BANCOS_MEDICO[c.banco] ?? c.banco : null, tipoCuenta: c ? TIPOS_CUENTA[c.tipo] ?? c.tipo : null, numero: c?.numero ?? null, titular: c?.titular ?? null,
         identificacion: c?.identificacion ?? null, correo: c?.correo ?? med?.correo ?? null,
@@ -278,7 +286,8 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     await store.addAudit({ actorId: actor.id, action: 'finanzas_reporte_bancario', entity: 'reporte', entityId: `${estado}:${tipo}:${mes ?? 'todo'}`, after: { filas: items.length, neto: suma(items, 'neto') } });
     // Resumen del mismo filtro (tipo y mes), haya o no pagos: volumen aprobado, comisiones generadas, pagado y pendiente.
     const resumen = await resumenComisiones(actor, { tipo, mes });
-    return { estado, tipo, mes, items, resumen, totales: { cantidad: items.length, monto: suma(items, 'monto'), isr: suma(items, 'isr'), neto: suma(items, 'neto'), sinCuenta: items.filter((x) => !x.conCuenta).length }, porTipo, porBanco };
+    const excluidos = estado === 'pagado' ? [] : (await excl.leer()).items.map(({ por, ...x }) => x);
+    return { estado, tipo, mes, items, resumen, excluidos, totales: { cantidad: items.length, monto: suma(items, 'monto'), isr: suma(items, 'isr'), neto: suma(items, 'neto'), sinCuenta: items.filter((x) => !x.conCuenta).length }, porTipo, porBanco };
   }
 
   /**
@@ -388,5 +397,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     return { ok: true };
   }
 
-  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte };
+  async function excluirDelPago(actor, body) { permitir(actor); return excl.excluir(actor, body); }
+  async function devolverAlPago(actor, clave) { permitir(actor); return excl.devolver(actor, clave); }
+  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte, excluirDelPago, devolverAlPago };
 }

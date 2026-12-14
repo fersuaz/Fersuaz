@@ -1,3 +1,4 @@
+import { createPagosExcluidos } from './pagos-excluidos.js';
 // Aportes a médicos (anual, mensual y rango): configuración con versiones, participación de cada médico,
 // cierre de meses (congela lo calculado), ciclos anuales y pagos únicos. Todo cálculo se hace aquí, en el servidor.
 import { AuthError as HttpError } from './auth.js';
@@ -400,6 +401,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     if (!p) throw new HttpError(404, 'Esa participación no existe.');
     // Suspendido: no se paga. Cerrado (por ejemplo, cambió de modalidad): se paga lo que ya estaba listo.
     if (p.estadoManual === 'suspendido') throw new HttpError(409, 'El aporte está suspendido: no se paga.');
+    await createPagosExcluidos({ data, audit: async () => {} }).exigirIncluido('medico', p.medicoId);
     const cfgs = await cfgsTodas();
     const periodos = await data.list('aportePeriodos', { participacionId: p.id });
     const pagos = await data.list('aportePagos', { participacionId: p.id });

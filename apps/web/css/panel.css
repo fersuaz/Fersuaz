@@ -2934,3 +2934,4 @@ select.campo-falta { border-color: #C0462C; }
 .mk-red { display: grid; grid-template-columns: 48px 1fr; gap: .9rem; align-items: end; margin-bottom: .9rem; }
 .mk-red-ico { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #003463; color: #fff; }
 .mk-legales { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+.fr-sel { align-items: center; margin: .5rem 0; } .fr-elegir { width: 20px; height: 20px; } .fr-excluidos summary { cursor: pointer; font-weight: 600; color: #003463; }
