@@ -44,6 +44,19 @@ export function diasCruzados(a, b) {
   return ini <= fin ? dias(ini, fin) : 0;
 }
 
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const fechaTxt = (f) => `${Number(f.slice(8, 10))} de ${MESES[Number(f.slice(5, 7)) - 1]} de ${f.slice(0, 4)}`;
+const diaSiguiente = (f) => new Date(Date.parse(`${f}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+/** Pura. Primer reporte vigente (no rechazado ni anulado) de la misma farmacia que comparte algún día con `r`, o null. */
+export function reporteQueSeCruza(r, reportes) {
+  return reportes.filter((x) => x.id !== r.id && x.farmaciaId === r.farmaciaId && !['rechazado', 'anulado'].includes(x.estado) && diasCruzados(x, r) > 0)
+    .sort((a, b) => (a.estado === 'aprobado' ? 0 : 1) - (b.estado === 'aprobado' ? 0 : 1) || b.hasta.localeCompare(a.hasta))[0] ?? null;
+}
+/** Texto para quien carga o revisa: qué reporte ya cubre esos días y desde cuándo puede empezar el nuevo. */
+export function textoCruce(x) {
+  return `Ya hay un reporte de esta farmacia del ${fechaTxt(x.desde)} al ${fechaTxt(x.hasta)} (${x.estado === 'aprobado' ? 'aprobado' : 'por revisar'}). Los mismos días no se pueden pagar dos veces: este reporte debe empezar el ${fechaTxt(diaSiguiente(x.hasta))} o después.`;
+}
+
 /** % de comisión que se paga a la farmacia sobre lo que reporta (si la gestión no lo cambia, 10 %). */
 export const COMISION_FARMACIA_INICIAL = 10;
 export const CLAVE_COMISION_FARMACIA = 'comision_reportes_farmacia';
@@ -98,6 +111,9 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     else if (pags.length > MAX_PAGINAS) e.paginas = `Sube como máximo ${MAX_PAGINAS} páginas.`;
     const nota = normalizeName(input.nota).slice(0, 500) || null;
     if (Object.keys(e).length) invalido(e);
+    // Fechas que se cruzan con otro reporte de la misma farmacia: no se aceptan (se pagaría dos veces).
+    const cruce = reporteQueSeCruza({ farmaciaId: f.id, desde: input.desde, hasta: input.hasta }, (await data.list('reportesFarmacia')).filter((x) => x.farmaciaId === f.id));
+    if (cruce) throw new HttpError(409, textoCruce(cruce), { desde: 'Estas fechas se cruzan con otro reporte de la farmacia.' });
     // Huellas de cada página, para no aceptar la misma foto dos veces.
     const huellas = pags.map((p) => {
       const huella = esHuella(p?.huella) ? p.huella : createHash('sha256').update(Buffer.from(String(p?.foto?.base64 ?? ''), 'base64')).digest('hex');
@@ -222,6 +238,9 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     const m = normalizeName(motivo).slice(0, 500);
     let patch;
     if (aprobar) {
+      // Los reportes cargados antes de esta regla: no se aprueba uno que comparte días con otro ya aprobado.
+      const cruce = reporteQueSeCruza(r, (await data.list('reportesFarmacia')).filter((x) => x.farmaciaId === r.farmaciaId && x.estado === 'aprobado'));
+      if (cruce) throw new HttpError(409, `${textoCruce(cruce).replace('este reporte debe empezar', 'para aprobarlo, el reporte debería empezar')} Recházalo o pide uno nuevo con las fechas correctas.`);
       const aprobado = monto === undefined || monto === null || monto === '' ? Number(r.montoDeclarado) : leerMonto(monto);
       if (aprobado == null) invalido({ monto: 'Escribe el monto aprobado (mayor que cero).' });
       const cambia = aprobado !== Number(r.montoDeclarado);
