@@ -2156,15 +2156,31 @@ function seccionPorAsignar(items, recargar, quitados = []) {
   const crearFicha = async (m) => {
     try { await api('POST', `/api/aportes/por-asignar/cuenta/${m.usuarioId}/ficha`); cache.catMed = null; aviso(`Listo. ${m.nombre} ya tiene su ficha: ahora puedes unirla o asignarle el aporte.`, 'ok'); recargar(); } catch (e) { aviso(e.message, 'error'); }
   };
+  // Tipo de aporte: si el médico no lo eligió (o se equivocó), la gestión lo pone aquí. Sin ficha, se crea primero.
+  const selTipo = (m) => {
+    const sel = h('select', { 'aria-label': `Tipo de aporte de ${m.nombre}`, class: m.elegido ? '' : 'campo-falta' }, h('option', { value: '' }, 'Sin elegir: elige uno'),
+      ...Object.entries(NOM).map(([v, t]) => h('option', { value: v, selected: v === m.elegido }, t)));
+    sel.addEventListener('change', async () => {
+      if (!sel.value) return;
+      sel.disabled = true;
+      try {
+        const id = m.sinFicha ? (await api('POST', `/api/aportes/por-asignar/cuenta/${m.usuarioId}/ficha`)).id : m.id;
+        await api('POST', `/api/aportes/por-asignar/${id}/tipo`, { tipo: sel.value });
+        cache.catMed = null; aviso(`Listo. ${m.nombre}: aporte ${NOM[sel.value].toLowerCase()}.`, 'ok'); recargar();
+      } catch (e) { sel.disabled = false; aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+    });
+    return sel;
+  };
   const asignar = async (m) => {
-    const t = m.elegido ?? 'anual';
+    if (!m.elegido) return aviso(`Primero elige el tipo de aporte de ${m.nombre} en la columna "Aporte que eligió".`, 'error');
+    const t = m.elegido;
     if (await editarParticipacion(t, null, m.id)) { aviso(`Listo. ${m.nombre} quedó en el ${APORTE_NOMBRE[t].toLowerCase()}.`, 'ok'); irA('aportes', { tipo: t }); }
   };
   return [
     h('p', { class: 'hint' }, 'Médicos que crearon su cuenta en el portal y todavía no están en ningún aporte. Si ya estaba en los aportes (por ejemplo, del Excel), únelo con su ficha para no duplicarlo. Si es nuevo, asígnale el aporte.'),
     tabla([
       { t: 'Médico registrado', v: (m) => [m.nombre, sub([m.especialidad, m.lugar].filter(Boolean).join(' · ')), m.lugares.length ? sub(m.lugares.join(', ')) : null, m.cuentaPorAprobar ? h('span', { class: 'chip pendiente' }, 'Cuenta por aprobar') : null] },
-      { t: 'Aporte que eligió', v: (m) => [m.elegido ? h('span', { class: 'chip' }, NOM[m.elegido]) : 'Sin elegir', m.solicitud ? sub(`Pidió cambiar a ${NOM[m.solicitud.tipo].toLowerCase()}`) : null] },
+      { t: 'Aporte que eligió', v: (m) => [gestiona ? selTipo(m) : m.elegido ? h('span', { class: 'chip' }, NOM[m.elegido]) : 'Sin elegir', m.solicitud ? sub(`Pidió cambiar a ${NOM[m.solicitud.tipo].toLowerCase()}`) : null] },
       { t: '¿Ya estaba registrado?', v: (m) => (m.parecidos.length ? h('ul', { class: 'pa-parecidos' }, ...m.parecidos.map((x) => h('li', {},
         h('div', {}, h('strong', {}, x.nombre), sub([x.especialidad, x.lugar, x.aportes.length ? `Aporte ${x.aportes.map((t) => NOM[t].toLowerCase()).join(', ')}` : 'Sin aporte', x.conCuenta ? 'Ya tiene cuenta' : null].filter(Boolean).join(' · '))),
         gestiona && !m.sinFicha ? h('span', { class: 'acciones', style: 'margin:.35rem 0 0;gap:.4rem' },
