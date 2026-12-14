@@ -157,3 +157,36 @@ test('reporte de farmacia en PDF con texto: el sistema propone los medicamentos'
     assert.equal(g.body.item.itemsTotal, 287.65);
   } finally { server.close(); }
 });
+
+test('reporte de farmacia: no se aceptan fechas que se cruzan con otro reporte de la misma farmacia', async () => {
+  const { reporteQueSeCruza, textoCruce } = await import('../src/reportes-farmacia.js');
+  const a = { id: 'a', farmaciaId: 'f1', desde: '2026-12-01', hasta: '2026-12-10', estado: 'aprobado' };
+  assert.equal(reporteQueSeCruza({ farmaciaId: 'f1', desde: '2026-12-05', hasta: '2026-12-15' }, [a]).id, 'a');
+  assert.equal(reporteQueSeCruza({ farmaciaId: 'f1', desde: '2026-12-11', hasta: '2026-12-20' }, [a]), null, 'empieza el día siguiente');
+  assert.equal(reporteQueSeCruza({ farmaciaId: 'f2', desde: '2026-12-05', hasta: '2026-12-15' }, [a]), null, 'otra farmacia');
+  assert.equal(reporteQueSeCruza({ farmaciaId: 'f1', desde: '2026-12-05', hasta: '2026-12-15' }, [{ ...a, estado: 'rechazado' }]), null, 'rechazado no cuenta');
+  assert.match(textoCruce(a), /del 1 de diciembre de 2026 al 10 de diciembre de 2026 \(aprobado\).*empezar el 11 de diciembre de 2026/);
+
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-21T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  try {
+    const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
+    const mk = async (k, role, extra = {}) => { await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token; };
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor');
+    const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `p-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n, n]).toString('base64') });
+    const sube = (desde, hasta, n) => call('POST', '/api/reportes-farmacia', { desde, hasta, monto: '1,000', paginas: [{ foto: jpg(n) }] }, dep);
+    assert.equal((await sube('2026-12-01', '2026-12-10', 1)).status, 201);
+    const cruz = await sube('2026-12-05', '2026-12-15', 2);
+    assert.equal(cruz.status, 409); assert.match(cruz.body.error, /empezar el 11 de diciembre/);
+    assert.equal((await sube('2026-12-11', '2026-12-20', 3)).status, 201, 'sin días repetidos sí se acepta');
+    // Un reporte viejo (cargado antes de la regla) que se cruza con uno aprobado no se puede aprobar
+    const viejo = await data.insert('reportesFarmacia', { farmaciaId: f.id, cargadoPor: 'x', desde: '2026-12-08', hasta: '2026-12-12', paginas: [], montoDeclarado: 500, estado: 'pendiente' });
+    const prim = (await data.list('reportesFarmacia')).find((x) => x.desde === '2026-12-01');
+    assert.equal((await call('POST', `/api/reportes-farmacia/${prim.id}/aprobar`, {}, sup)).status, 200);
+    const ap = await call('POST', `/api/reportes-farmacia/${viejo.id}/aprobar`, {}, sup);
+    assert.equal(ap.status, 409); assert.match(ap.body.error, /Recházalo/);
+    assert.equal((await call('POST', `/api/reportes-farmacia/${viejo.id}/rechazar`, { motivo: 'Fechas repetidas' }, sup)).status, 200);
+  } finally { server.close(); }
+});
