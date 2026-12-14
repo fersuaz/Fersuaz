@@ -507,6 +507,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Médicos registrados sin aporte, y unir su cuenta con la ficha que ya existía (la del Excel) para no duplicar.
   ruta('GET', '/api/aportes/por-asignar', async ({ me }) => aportes.porAsignar(me));
   ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/no-es-el-mismo$/, async ({ me, p, body }) => aportes.noEsElMismo(me, p[1], body?.otroId));
+  ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/tipo$/, async ({ me, p, body }) => aportes.elegirAportePorAsignar(me, p[1], body?.tipo));
   ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/quitar$/, async ({ me, p, body }) => aportes.quitarDePorAsignar(me, p[1], body?.motivo));
   ruta('POST', /^\/api\/aportes\/por-asignar\/([\w-]+)\/devolver$/, async ({ me, p }) => aportes.devolverAPorAsignar(me, p[1]));
   ruta('POST', /^\/api\/aportes\/por-asignar\/cuenta\/([\w-]+)\/ficha$/, async ({ me, p }) => aportes.crearFichaDeCuenta(me, p[1]));

@@ -492,6 +492,15 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { enlazado: part ? { id: part.id, tipo: part.tipo } : null };
   }
   /** Quitar de "Por asignar" (por ejemplo, un registro de prueba). No borra la cuenta ni la ficha; se puede devolver. */
+  /** La gestión pone (o corrige) el tipo de aporte de un médico registrado que no lo eligió. */
+  async function elegirAportePorAsignar(actor, id, tipo) {
+    const m = await registradoPorAsignar(actor, id);
+    const t = String(tipo ?? '').trim().toLowerCase();
+    if (!['anual', 'mensual', 'rango'].includes(t)) invalido({ tipo: 'Elige el tipo de aporte: anual, mensual o por rango.' });
+    await data.update('medicos', m.id, { aporteSolicitado: t });
+    await audit({ actorId: actor.id, action: 'medico_aporte_elegido_por_gestion', entity: 'medico', entityId: m.id, before: { aporteSolicitado: m.aporteSolicitado ?? null }, after: { aporteSolicitado: t } });
+    return { ok: true, tipo: t };
+  }
   async function quitarDePorAsignar(actor, id, motivo) {
     const m = await registradoPorAsignar(actor, id);
     const mot = String(motivo ?? '').trim().slice(0, 300);
@@ -759,5 +768,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { noEsElMismo, quitarDePorAsignar, devolverAPorAsignar, crearFichaDeCuenta, verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
+  return { noEsElMismo, elegirAportePorAsignar, quitarDePorAsignar, devolverAPorAsignar, crearFichaDeCuenta, verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
 }
