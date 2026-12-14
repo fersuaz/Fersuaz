@@ -56,3 +56,28 @@ export function repartir(general, pesos, paso = 100) {
 }
 
 export const mesAnterior = (p) => { const [y, m] = p.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
+
+/** Campos de una línea del reporte que se acumulan en el mes (se restan para sacar un rango de días). */
+export const CAMPOS_VENTA = Object.freeze(['ventaBruta', 'generico', 'populares', 'suministro', 'notaCredito', 'netaEtica', 'netaVendedor']);
+/**
+ * Venta de un rango de días de un mes a partir de los reportes diarios, que son acumulados del mes.
+ * `cortes`: [{ dia: 'YYYY-MM-DD', porTerritorio: Map(territorioId → línea) }]. `desde`/`hasta`: días del mes (1–31).
+ * Venta del rango = acumulado al último corte hasta el día `hasta` − acumulado al último corte antes del día `desde`.
+ * Devuelve null si no hay corte hasta ese día. `desdeReal`/`hastaReal` dicen qué días cubre de verdad (según las cargas).
+ */
+export function ventaEnRango(cortes, desde, hasta) {
+  const d = Math.max(1, Number(desde) || 1); const h = Math.max(d, Number(hasta) || 31);
+  const diaDe = (c) => Number(String(c.dia).slice(8, 10));
+  const orden = [...cortes].filter((c) => c?.dia).sort((a, b) => a.dia.localeCompare(b.dia));
+  const fin = orden.filter((c) => diaDe(c) <= h).at(-1);
+  if (!fin) return null;
+  const ini = d > 1 ? orden.filter((c) => diaDe(c) <= d - 1).at(-1) ?? null : null;
+  if (ini && ini.dia === fin.dia) return { desdeReal: diaDe(ini) + 1, hastaReal: diaDe(fin), exacto: false, sinVenta: true, porTerritorio: new Map() };
+  const porTerritorio = new Map();
+  for (const [id, l] of fin.porTerritorio) {
+    const a = ini?.porTerritorio.get(id);
+    porTerritorio.set(id, { ...l, ...Object.fromEntries(CAMPOS_VENTA.map((k) => [k, r2((Number(l[k]) || 0) - (Number(a?.[k]) || 0))])) });
+  }
+  const desdeReal = ini ? diaDe(ini) + 1 : 1;
+  return { desdeReal, hastaReal: diaDe(fin), exacto: desdeReal === d && diaDe(fin) === h, porTerritorio };
+}

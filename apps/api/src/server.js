@@ -771,7 +771,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/metas-etapas/reglas', async ({ me, body }) => metasEtapas.guardarConfig(me, body ?? {}));
   ruta('POST', /^\/api\/metas-etapas\/representante\/([\w-]+)$/, async ({ me, p, body }) => metasEtapas.guardarRepresentante(me, p[1], body ?? {}));
   ruta('GET', '/api/metas-etapas/vista', async ({ me, q }) => metasEtapas.vista(me, { representanteId: q.get('representante') || undefined, periodo: q.get('periodo') || undefined }));
-  ruta('GET', '/api/desempeno/resultados', async ({ me, q }) => desRes.resultados(me, { periodo: q.get('periodo') || undefined, anterior: q.get('anterior') || undefined, modo: q.get('modo') || undefined }));
+  ruta('GET', '/api/desempeno/resultados', async ({ me, q }) => desRes.resultados(me, { periodo: q.get('periodo') || undefined, anterior: q.get('anterior') || undefined, modo: q.get('modo') || undefined, desde: q.get('desde') || undefined, hasta: q.get('hasta') || undefined }));
   // Inventario de la zona: lo cuentan la promotora, el visitador, el vendedor y el PVC de la zona; lo bajan los vouchers.
   ruta('GET', '/api/inventario/zona', async ({ me, q }) => invZona.vista(me, { mes: q.get('mes') || undefined, provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('POST', '/api/inventario/conteo', async ({ me, body }) => [201, await invZona.contar(me, body ?? {})]);

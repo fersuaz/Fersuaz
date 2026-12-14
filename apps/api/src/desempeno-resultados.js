@@ -4,7 +4,7 @@
 // Un representante recibe la venta neta de SU posición: vendedor = bruta − NC; visitador y promotor = solo éticos.
 import { AuthError as HttpError } from './auth.js';
 import { EDITAN, CONSULTAN, ordenTerritorio } from './desempeno-territorios.js';
-import { indicadores, resumenComparacion, netaSegun, deduccionesSegun, modoDe, repartir, mesAnterior, MODOS } from './desempeno-calculo.js';
+import { indicadores, resumenComparacion, netaSegun, deduccionesSegun, modoDe, repartir, mesAnterior, MODOS, ventaEnRango } from './desempeno-calculo.js';
 import { recetaCuenta } from './comercial.js';
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -25,6 +25,14 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     return g ? { meta: g.meta, fuente: 'configurada', motivo: g.motivo ?? null } : METAS_GENERALES_INICIALES[periodo] ? { meta: METAS_GENERALES_INICIALES[periodo], fuente: 'oficial' } : { meta: null, fuente: null };
   }
   /** Reporte publicado de un período (la versión vigente) y sus líneas por territorio. */
+  /** Cortes diarios del mes: cada carga diaria (publicada, reemplazada o en revisión sin errores), la última por día. */
+  async function cortesDe(periodo) {
+    const reps = (await data.list('reportesVentas', { periodo })).filter((r) => r.resumen?.fecha?.dia && (['publicado', 'reemplazado'].includes(r.estado) || (r.estado === 'borrador' && !r.resumen?.validaciones?.errores?.length)))
+      .sort((a, b) => a.version - b.version);
+    const porDia = new Map(); for (const r of reps) porDia.set(r.resumen.fecha.dia, r);
+    return Promise.all([...porDia.values()].map(async (r) => ({ dia: r.resumen.fecha.dia, reporte: r,
+      porTerritorio: new Map((await data.list('reportesVentasLineas', { reporteId: r.id })).filter((l) => l.territorioId).map((l) => [l.territorioId, l])) })));
+  }
   async function publicado(periodo) {
     const r = (await data.list('reportesVentas', { periodo, estado: 'publicado' }))[0];
     if (!r) return null;
@@ -117,7 +125,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
    * Resultados de un período para el actor. modo: el del representante (por su posición) o, para la gestión,
    * el que pida ('vendedor' | 'etica'). anterior: período a comparar (por defecto, el mes anterior).
    */
-  async function resultados(actor, { periodo, anterior, modo } = {}) {
+  async function resultados(actor, { periodo, anterior, modo, desde, hasta } = {}) {
     const vis = await territorios.visiblesPara(actor);
     const gestion = vis === null;
     const m = gestion ? (modo === 'vendedor' ? 'vendedor' : 'etica') : modoDe(actor.position);
@@ -127,7 +135,18 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     const ts = (await data.list('territorios')).filter((t) => (vis === null || vis.has(t.id))).sort(ordenTerritorio);
     if (!p) return { ...base, publicado: null, territorios: [], consolidado: null, evolucion: [], comparacion: null };
     const ant = anterior ? periodoValido(anterior) : mesAnterior(p);
-    const [pubA, pubB, metas, gen] = await Promise.all([publicado(p), publicado(ant), metasDe(p), metaGeneral(p)]);
+    const [pubAMes, pubBMes, metas, gen] = await Promise.all([publicado(p), publicado(ant), metasDe(p), metaGeneral(p)]);
+    let pubA = pubAMes; let pubB = pubBMes; let rango = null;
+    // Comparar un rango de días (p. ej. del 1 al 11) de los dos meses, con las cargas diarias de cada uno.
+    if (desde != null || hasta != null) {
+      const d = Number(desde) || 1; const h = Number(hasta) || 31;
+      if (!Number.isInteger(d) || !Number.isInteger(h) || d < 1 || h > 31 || d > h) invalido({ desde: 'Elige los días: desde el 1 hasta el 31, y "desde" no puede pasar de "hasta".' });
+      const [ra, rb] = await Promise.all([cortesDe(p).then((c) => ventaEnRango(c, d, h)), cortesDe(ant).then((c) => ventaEnRango(c, d, h))]);
+      const info = (x) => (x ? { desde: x.desdeReal, hasta: x.hastaReal, exacto: x.exacto, sinVenta: Boolean(x.sinVenta) } : null);
+      rango = { desde: d, hasta: h, actual: info(ra), anterior: info(rb) };
+      pubA = ra ? { reporte: pubAMes?.reporte, porTerritorio: ra.porTerritorio } : null;
+      pubB = rb ? { reporte: pubBMes?.reporte, porTerritorio: rb.porTerritorio } : null;
+    }
     const fila = (t) => {
       const l = pubA?.porTerritorio.get(t.id); const lb = pubB?.porTerritorio.get(t.id); const mt = metas.get(t.id);
       const meta = mt ? r2(mt.metaBase + (mt.reajuste ?? 0)) : null;
@@ -145,7 +164,7 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     // Evolución: últimos 6 meses publicados, solo con los territorios visibles.
     const evolucion = [];
     for (const q of publicados.filter((x) => x <= p).slice(-6)) {
-      const pq = q === p ? pubA : await publicado(q); const mq = q === p ? metas : await metasDe(q);
+      const pq = q === p ? pubAMes : await publicado(q); const mq = q === p ? metas : await metasDe(q);
       const neta = r2(filas.reduce((s, f) => { const l = pq?.porTerritorio.get(f.territorioId); return s + (l ? netaSegun(l, m) : 0); }, 0));
       const metaQ = filas.reduce((s, f) => { const x = mq.get(f.territorioId); return x ? s + x.metaBase + (x.reajuste ?? 0) : s; }, 0);
       evolucion.push({ periodo: q, neta, meta: metaQ ? r2(metaQ) : null });
@@ -154,9 +173,9 @@ export function createDesempenoResultados({ data, users, audit, territorios, hoy
     if (!gestion && actor.position === 'Promotora') {
       recetas = (await data.list('recetas')).filter((r) => r.promotoraId === actor.id && recetaCuenta(r) && String(r.fecha).startsWith(p)).length;
     }
-    return { ...base, periodo: p, anterior: ant, anteriorPublicado: Boolean(pubB),
-      publicado: pubA ? { version: pubA.reporte.version, fecha: pubA.reporte.publicadoAt, alDia: pubA.reporte.resumen?.fecha?.dia ?? null, cierre: pubA.reporte.resumen?.fecha?.fuente === 'cierre' } : null,
-      territorios: filas, consolidado, evolucion, comparacion: pubB ? resumenComparacion(filas) : null, recetasAprobadas: recetas };
+    return { ...base, periodo: p, anterior: ant, anteriorPublicado: Boolean(pubB), rango,
+      publicado: pubAMes ? { version: pubAMes.reporte.version, fecha: pubAMes.reporte.publicadoAt, alDia: pubAMes.reporte.resumen?.fecha?.dia ?? null, cierre: pubAMes.reporte.resumen?.fecha?.fuente === 'cierre' } : null,
+      territorios: filas, consolidado, evolucion, comparacion: pubB && (!rango || pubA) ? resumenComparacion(filas) : null, recetasAprobadas: recetas };
   }
 
   return { verMetas, guardarMetas, resultados };

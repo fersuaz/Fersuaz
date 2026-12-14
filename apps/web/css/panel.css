@@ -2886,3 +2886,4 @@ body.graf-abierta { overflow: hidden; }
 .graf-capa [data-a="cerrar"] { background: #F5F8FB; color: #003463; }
 .me-marca.der span { transform: translateX(-100%); text-align: right; }
 .me-marca.izq span { transform: none; text-align: left; }
+.dc-rango h2 { margin: 0 0 .25rem; } .dc-rango .form-fila { align-items: end; } .dc-veredicto { margin: 1rem 0; }
