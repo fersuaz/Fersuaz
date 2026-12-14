@@ -188,7 +188,7 @@ export function validarConfig(body, catalogo) {
   }
   if (!e.medicamentos) {
     if (!out.medicamentos.length) e.medicamentos = 'Elige al menos un medicamento.';
-    else if (out.medicamentos.length > 12) e.medicamentos = 'Como máximo 12 medicamentos.';
+    else if (out.medicamentos.length > 100) e.medicamentos = 'Como máximo 100 medicamentos.';
     else if (Math.abs(out.medicamentos.reduce((s, m) => s + m.pct, 0) - 100) > 0.01) e.medicamentos = 'Los porcentajes deben sumar 100 %.';
   }
   if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
