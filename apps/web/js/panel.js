@@ -6524,15 +6524,42 @@ V.metasEtapas = async () => {
   const suma = () => { const t = meds.reduce((a, m) => a + n(m.pct), 0); const ok = Math.abs(t - 100) < 0.01;
     sumaP.className = `me-suma ${ok ? 'ok' : 'mal'}`; sumaP.textContent = ok ? 'Los porcentajes suman 100 %.' : `Los porcentajes suman ${fmtN.format(t)} %: deben sumar 100 % para guardar.`; };
   pintarMeds();
+  // Máximo por medicamento de cada categoría: se edita aquí y se guarda en la configuración de Aportes (anual).
+  const maximos = new Map(r.categorias.map((c) => [c.id, Number(c.monto) || 0]));
+  const listas = new Map();
+  const rangosLista = (c) => { const ol = h('ol', { class: 'me-rangos' }); listas.set(c.id, ol); pintarRangos(c.id); return ol; };
+  function pintarRangos(id) { const ol = listas.get(id); const max = maximos.get(id) ?? 0; if (!ol) return;
+    ol.replaceChildren(...[25, 50, 75, 100].map((p) => h('li', {}, h('span', {}, `Con ${p} %`), h('strong', {}, R((max * p) / 100)), h('small', {}, `${p} % del máximo`)))); }
+  const puedeMax = ['administrador', 'gerencia'].includes(yo?.role);
+  const maxInput = (c) => {
+    if (!puedeMax) return h('span', {}, `Máximo por medicamento: ${R(c.monto)}`);
+    const id = `me-max-${c.id}`;
+    const x = h('input', { id, type: 'text', inputmode: 'decimal', value: fmtN.format(Number(c.monto) || 0), autocomplete: 'off', class: 'me-max-inp' });
+    x.addEventListener('input', () => { maximos.set(c.id, n(x.value)); pintarRangos(c.id); estadoMax(); });
+    return h('label', { class: 'me-max', for: id }, h('span', {}, 'Máximo por medicamento (RD$)'), x);
+  };
+  const btnMax = h('button', { class: 'btn-sec', type: 'button', hidden: true }, 'Guardar máximos');
+  const estadoMax = () => { btnMax.hidden = !r.categorias.some((c) => (maximos.get(c.id) ?? 0) !== (Number(c.monto) || 0)); };
+  btnMax.addEventListener('click', async () => {
+    btnMax.disabled = true;
+    try {
+      const v = (await api('GET', '/api/aportes/config/anual')).vigente;
+      if (!v) throw new Error('No hay configuración de Aportes anual: créala primero en Aportes a médicos › Configuración.');
+      const categorias = v.config.categorias.map((c) => (maximos.has(c.id) ? { ...c, monto: maximos.get(c.id) } : c));
+      await api('POST', '/api/aportes/config/anual', { ...v.config, categorias, nota: 'Máximos por medicamento cambiados desde Metas por etapas' });
+      aviso('Máximos guardados. También cambian en Close Up y Aportes a médicos.'); router();
+    } catch (e) { btnMax.disabled = false; aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+  });
   const fr = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Reglas para todos'),
     h('div', { class: 'me-reglas' }, inp('me-pe', cfg.factorEquilibrio, 'Factor punto de equilibrio (%)'), inp('me-nom', cfg.nomina, 'Retorno: nómina máxima sobre ventas (%)')),
     h('h3', { style: 'margin:1rem 0 .3rem' }, 'Categorías de Close Up: monto según el % de prescripción'),
     r.categorias.length ? h('div', { class: 'me-cats' }, ...r.categorias.map((c) => h('div', { class: 'me-cat' },
-      h('div', { class: 'me-cat-cab' }, h('strong', {}, c.etiqueta && c.etiqueta !== c.id ? `${c.id} · ${c.etiqueta}` : c.id), h('span', {}, `Máximo por medicamento: ${R(c.monto)}`)),
-      h('ol', { class: 'me-rangos' }, ...c.rangos.map((x) => h('li', {}, h('span', {}, `Con ${fmtN.format(x.pct)} %`), h('strong', {}, R(x.monto)), h('small', {}, `${fmtN.format(x.pct)} % del máximo`)))),
+      h('div', { class: 'me-cat-cab' }, h('strong', {}, c.etiqueta && c.etiqueta !== c.id ? `${c.id} · ${c.etiqueta}` : c.id), maxInput(c)),
+      rangosLista(c),
       c.pctMinimo ? h('small', { class: 'hint' }, `Debajo de ${fmtN.format(c.pctMinimo)} % no suma.`) : null)))
       : h('div', { class: 'aviso' }, 'Todavía no hay categorías en la configuración de Aportes a médicos.'),
-    h('p', { class: 'hint' }, 'Las categorías y su monto máximo son las mismas de Close Up y Aportes a médicos: se cambian en ', h('a', { href: '#aportes?tipo=anual&sec=config' }, 'Aportes a médicos › Configuración'), '. 1ra etapa = paquete salarial + lo que vale cada medicamento de cada médico de aporte activo: su % de prescripción (último Close Up) del máximo de su categoría; 2da y 3ra etapa: ese aporte × 2 y × 3. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno.'),
+    puedeMax && r.categorias.length ? h('div', { class: 'acciones' }, btnMax) : null,
+    h('p', { class: 'hint' }, 'Las categorías y su monto máximo son las mismas de Close Up y Aportes a médicos: al guardar los máximos aquí también cambian allá (o en ', h('a', { href: '#aportes?tipo=anual&sec=config' }, 'Aportes a médicos › Configuración'), '). 1ra etapa = paquete salarial + lo que vale cada medicamento de cada médico de aporte activo: su % de prescripción (último Close Up) del máximo de su categoría; 2da y 3ra etapa: ese aporte × 2 y × 3. Punto de equilibrio = paquete ÷ factor. Mínimo recomendado = paquete ÷ % de retorno.'),
     h('h3', { style: 'margin:1rem 0 .3rem' }, 'Medicamentos priorizados'),
     h('p', { class: 'hint' }, 'Del catálogo cargado, con su precio. Meta en unidades = % del medicamento × meta ÷ precio. Unidades por médico = esas unidades ÷ médicos de aporte.'),
     listaMeds, sumaP, r.guardada ? null : h('p', { class: 'hint' }, 'Estas reglas son las del Excel y todavía no se han guardado.'),
@@ -6606,9 +6633,10 @@ V.metasEtapas = async () => {
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay visitadores ni PVC activos'), 'Aparecen aquí los representantes con posición Visitador o PVC.');
   const reglas = h('details', { class: 'tarjeta me-reglas-caja', open: !r.guardada }, h('summary', {}, h('h2', {}, 'Reglas para todos'), h('small', { class: 'hint' }, r.guardada ? 'RD$ por médico, factores y medicamentos priorizados' : 'Todavía no se han guardado')), fr);
   fr.classList.remove('tarjeta'); fr.querySelector('h2')?.remove();
-  return vista('Metas por etapas', 'Solo visitadores y PVC. Cambia los médicos de aporte, el paquete salarial o la etapa y el cálculo se ve al momento; guarda cada representante. Las promotoras y los vendedores toman la meta de los visitadores y PVC de sus territorios.',
-    kpis, h('div', { class: 'mv-graficos' }, grafReps, grafMeds), reglas,
-    h('section', { class: 'tarjeta me-reps-caja' }, h('h2', {}, 'Meta mensual por representante'), h('p', { class: 'hint' }, '"Revisar" sale cuando el mínimo recomendado es mayor que la meta de la 1ra etapa. El paquete salarial solo lo ven la administración y la gerencia.'), listaReps));
+  reglas.open = true;
+  return vistaS('metasEtapas', ['resumen', 'reglas', 'reps'], 'Metas por etapas', 'Solo visitadores y PVC. Cambia los médicos de aporte, el paquete salarial o la etapa y el cálculo se ve al momento; guarda cada representante. Las promotoras y los vendedores toman la meta de los visitadores y PVC de sus territorios.',
+    S('resumen', 'Resumen', kpis, h('div', { class: 'mv-graficos' }, grafReps, grafMeds)), S('reglas', 'Reglas para todos', reglas),
+    S('reps', 'Meta por representante', h('section', { class: 'tarjeta me-reps-caja' }, h('h2', {}, 'Meta mensual por representante'), h('p', { class: 'hint' }, '"Revisar" sale cuando el mínimo recomendado es mayor que la meta de la 1ra etapa. El paquete salarial solo lo ven la administración y la gerencia.'), listaReps)));
 };
 
 /** Marcas con el mismo monto (o casi) van juntas en una sola etiqueta para que no se encimen. */

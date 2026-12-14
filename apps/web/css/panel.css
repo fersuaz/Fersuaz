@@ -2887,3 +2887,5 @@ body.graf-abierta { overflow: hidden; }
 .me-marca.der span { transform: translateX(-100%); text-align: right; }
 .me-marca.izq span { transform: none; text-align: left; }
 .dc-rango h2 { margin: 0 0 .25rem; } .dc-rango .form-fila { align-items: end; } .dc-veredicto { margin: 1rem 0; }
+.me-max { display: grid; gap: .2rem; justify-items: end; font-size: .8rem; color: #52677A; }
+.me-max-inp { width: 9rem; text-align: right; padding: .35rem .5rem; }
