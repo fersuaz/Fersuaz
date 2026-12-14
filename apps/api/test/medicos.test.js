@@ -13,6 +13,9 @@ test('nombre, especialidad y redes', () => {
   assert.deepEqual(limpiarNombre('Dra. Ana Pérez - Pediatra'), { nombre: 'Ana Pérez', especialidad: 'Pediatría' });
   assert.deepEqual(limpiarNombre('Dr. Luis Gómez, Cardiólogo'), { nombre: 'Luis Gómez', especialidad: 'Cardiología' });
   assert.equal(especialidadDe('ginecologa'), 'Ginecología y obstetricia');
+  assert.equal(especialidadDe('Emergenciólogo'), 'Emergenciología');
+  assert.equal(especialidadDe('emergenciologa'), 'Emergenciología');
+  assert.deepEqual(limpiarNombre('Dr. Luis Ejemplo - Emergenciólogo'), { nombre: 'Luis Ejemplo', especialidad: 'Emergenciología' });
   assert.equal(pareceMedico('Dr. Juan Ejemplo'), true);
   assert.equal(pareceMedico('Clínica Pediátrica Ejemplo'), false, 'una clínica no es un médico');
   assert.equal(pareceMedico('Farmacia Ejemplo'), false);
