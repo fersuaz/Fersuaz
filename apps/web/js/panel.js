@@ -8800,13 +8800,14 @@ async function perfilBeneficiario(x) {
   if (p.id && p.tipo === 'farmacia') botones.push(btn(x.conCuenta ? 'Cambiar la cuenta' : 'Agregar la cuenta', () => editarBancoFarmacia(p.id, p.nombre)));
   if (p.id && p.tipo === 'dependiente') {
     botones.push(btn(p.cuentaPropia ? 'Cambiar su cuenta' : 'Agregar su cuenta', () => editarBancoDependiente(p.id, p.nombre)));
+    if (yo?.role === 'administrador' && p.correo) botones.push(h('button', { class: 'btn-sec', type: 'button', onclick: () => { $('#dialogo').close('otro'); irA('solicitudes', { sec: 'prueba', correo: p.correo }); } }, 'Eliminar cuenta de prueba'));
     if (p.farmacia) botones.push(btn(p.cuentaFarmacia ? 'Cambiar la cuenta de la farmacia' : 'Agregar la cuenta de la farmacia', () => editarBancoFarmacia(p.farmacia.id, p.farmacia.nombre)));
   }
   const d = $('#dialogo'); $('#dialogo-titulo').textContent = p.nombre;
   $('#dialogo-cuerpo').replaceChildren(
     h('p', { class: 'hint' }, [TIPO[p.tipo], p.especialidad].filter(Boolean).join(', ')),
     h('dl', { class: 'rf-cuenta' }, fila('Teléfono', tel(p.telefono)), fila('Correo', p.correo), fila('Centro', p.centro), fila('Dirección', p.direccion), fila('Ubicación', p.ubicacion),
-      p.farmacia ? fila('Farmacia', [p.farmacia.nombre, p.farmacia.telefono ? [', ', ...tel(p.farmacia.telefono)] : null]) : null,
+      p.farmacia ? fila('Farmacia', [p.farmacia.nombre, ...(p.farmacia.telefono ? [', ', ...[tel(p.farmacia.telefono)].flat()] : [])]) : null,
       fila('Cuenta de banco', cuenta), fila('Este pago', `${x.periodo}: ${RD(x.neto)}`)),
     botones.length ? h('div', { class: 'acciones' }, ...botones) : null);
   $('#dialogo-ok').textContent = 'Cerrar';
