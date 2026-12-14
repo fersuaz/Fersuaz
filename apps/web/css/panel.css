@@ -2890,3 +2890,29 @@ body.graf-abierta { overflow: hidden; }
 .me-max { display: grid; gap: .2rem; justify-items: end; font-size: .8rem; color: #52677A; }
 .me-max-inp { width: 9rem; text-align: right; padding: .35rem .5rem; }
 select.campo-falta { border-color: #C0462C; }
+
+/* Meta lograda en verde (aprobado por FERSUAZ el 13/12/2026). Solo para indicar logro, no para decorar.
+   #1F7A4D: 5.4:1 sobre blanco y con texto blanco (AA). Fondo suave #E3F2EA. */
+:root { --logrado: #1F7A4D; --logrado-suave: #E3F2EA; }
+.ciclo-mes.logrado { background: var(--logrado); border-color: var(--logrado); }
+.cd-mes.logrado .cd-mes-marca, .cd-ley.logrado { background: var(--logrado); border-color: var(--logrado); }
+.cd-mes.logrado .cd-mes-nom { color: var(--logrado); }
+.dc-bv.ok { background: var(--logrado); }
+.rc-dia.cumplido, .rc-m.cumplido { background: var(--logrado-suave); border-color: #9CCDB2; }
+.rc-dia.cumplido::after { color: var(--logrado); }
+.mz-marca.ok { background: var(--logrado); border-color: var(--logrado); }
+.me-marca.logrado b, .mz-av-t b.ok, .mz-venta small.ok { color: var(--logrado); }
+.me-marca.logrado { border-left-color: var(--logrado); }
+.mz-pista span.ok { background: var(--logrado); }
+.me-tile.ok { background: var(--logrado); }
+.me-suma.ok { background: var(--logrado-suave); color: var(--logrado); }
+.av-fill.bien { background: var(--logrado); }
+.chip.logrado { background: var(--logrado-suave); color: var(--logrado); }
+.acu-progs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.acu-prog { display: grid; gap: .3rem; text-decoration: none; color: #0F2A44; }
+.acu-prog strong { font: 600 1.15rem/1.2 Poppins, system-ui, sans-serif; color: #003463; }
+.acu-prog:hover { border-color: #3085AC; }
+.acu-prog:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.cu-fila .cu-vale { grid-column: 1 / -1; margin-top: -.25rem; }
+.cu-vale { color: #246C8E; font-weight: 500; }
+.cu-total { font: 600 1.05rem/1.3 Poppins, system-ui, sans-serif; color: #003463; margin: .5rem 0; }
