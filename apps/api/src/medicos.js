@@ -14,12 +14,12 @@ export const ESPECIALIDADES = Object.freeze([
   'Medicina general', 'Medicina familiar', 'Medicina interna', 'Pediatría', 'Ginecología y obstetricia', 'Cardiología', 'Neumología',
   'Gastroenterología', 'Endocrinología', 'Neurología', 'Psiquiatría', 'Dermatología', 'Otorrinolaringología', 'Oftalmología',
   'Urología', 'Nefrología', 'Ortopedia y traumatología', 'Reumatología', 'Alergología e inmunología', 'Infectología',
-  'Geriatría', 'Cirugía general', 'Oncología', 'Hematología', 'Odontología', 'Fisiatría',
+  'Geriatría', 'Cirugía general', 'Oncología', 'Hematología', 'Odontología', 'Fisiatría', 'Emergenciología',
 ]);
 export const TIPOS_APORTE = Object.freeze(['anual', 'mensual', 'rango']);
 /** Palabra en el nombre de Google o del documento → especialidad. */
 const PISTAS = [
-  [/pediatr/i, 'Pediatría'], [/ginec|obstet/i, 'Ginecología y obstetricia'], [/cardi[oó]/i, 'Cardiología'], [/neum[oó]|pulmon/i, 'Neumología'],
+  [/emergenci[oó]log|medicina de emergencia/i, 'Emergenciología'], [/pediatr/i, 'Pediatría'], [/ginec|obstet/i, 'Ginecología y obstetricia'], [/cardi[oó]/i, 'Cardiología'], [/neum[oó]|pulmon/i, 'Neumología'],
   [/gastro/i, 'Gastroenterología'], [/endocrin|diabet/i, 'Endocrinología'], [/neur[oó]l/i, 'Neurología'], [/psiquiatr/i, 'Psiquiatría'],
   [/dermat/i, 'Dermatología'], [/otorrino|\borl\b/i, 'Otorrinolaringología'], [/oftalm/i, 'Oftalmología'], [/urol[oó]/i, 'Urología'],
   [/nefr[oó]/i, 'Nefrología'], [/ortoped|traumat/i, 'Ortopedia y traumatología'], [/reumat/i, 'Reumatología'], [/alerg/i, 'Alergología e inmunología'],
