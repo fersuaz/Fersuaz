@@ -6591,6 +6591,23 @@ V.metasEtapas = async () => {
     h('section', { class: 'tarjeta me-reps-caja' }, h('h2', {}, 'Meta mensual por representante'), h('p', { class: 'hint' }, '"Revisar" sale cuando el mínimo recomendado es mayor que la meta de la 1ra etapa. El paquete salarial solo lo ven la administración y la gerencia.'), listaReps));
 };
 
+/** Marcas con el mismo monto (o casi) van juntas en una sola etiqueta para que no se encimen. */
+function gruposMarcas(marcas, tope) {
+  const out = [];
+  for (const [txt, v, tipo, ok] of marcas) {
+    const g = out.at(-1);
+    if (g && Math.abs(v - g.v) <= tope * 0.015) { g.nombres.push(txt); if (tipo === 'etapa') g.tipo = 'etapa'; }
+    else out.push({ nombres: [txt], v, tipo, ok });
+  }
+  return out;
+}
+/** "1ra etapa", "2da etapa" → "1ra y 2da etapa"; otras se unen con " · ". */
+function unirMarcas(nombres) {
+  const et = nombres.filter((x) => / etapa$/.test(x)).map((x) => x.replace(/ etapa$/, ''));
+  const otras = nombres.filter((x) => !/ etapa$/.test(x));
+  const y = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}` : xs[0]);
+  return [...otras, ...(et.length ? [`${y(et)} etapa`] : [])].join(' · ');
+}
 /** Mi meta por etapas (representante) o "como lo ve" (gestión, con ?representante=). */
 V.miMetaEtapa = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
@@ -6611,8 +6628,9 @@ V.miMetaEtapa = async () => {
   const pct = (v) => `${Math.min(100, (v / tope) * 100).toFixed(2)}%`;
   const barra = h('div', { class: 'me-barra', role: 'img', 'aria-label': `Vendido ${R(venta)} de una meta de ${R(meta)}` },
     h('div', { class: 'me-pista' }, h('div', { class: 'me-lleno', style: `width:${pct(venta)}` })),
-    ...marcas.map(([txt, v, tipo, ok], k) => { const actual = etapaN && txt.startsWith(String(etapaN));
-      return h('div', { class: `me-marca ${tipo}${k % 2 ? ' arriba' : ''}${actual ? ' actual' : ''}${ok == null ? '' : ok ? ' logrado' : ' pendiente'}`, style: `left:${pct(v)}` }, h('span', {}, h('b', {}, `${ok == null ? '' : ok ? '✓ ' : '✗ '}${actual ? `Tu meta: ${txt}` : txt}`), h('br'), R(v))); }));
+    ...gruposMarcas(marcas, tope).map(({ nombres, v, tipo, ok }, k) => { const actual = etapaN && nombres.some((x) => x.startsWith(String(etapaN)));
+      const lado = (v / tope) > 0.85 ? ' der' : (v / tope) < 0.12 ? ' izq' : '';
+      return h('div', { class: `me-marca ${tipo}${k % 2 ? ' arriba' : ''}${lado}${actual ? ' actual' : ''}${ok == null ? '' : ok ? ' logrado' : ' pendiente'}`, style: `left:${pct(v)}` }, h('span', {}, h('b', {}, `${ok == null ? '' : ok ? '✓ ' : '✗ '}${actual ? 'Tu meta: ' : ''}${unirMarcas(nombres)}`), h('br'), R(v))); }));
   let txtAviso; let clase = 'info';
   if (!r.publicado) txtAviso = `Todavía no hay reporte de ventas publicado de ${nombreMesRep(r.periodo)}: el avance sale cuando se publique.`;
   else if (venta >= meta) txtAviso = 'Llegaste a la meta de este mes. Lo que vendas de más te acerca a la siguiente etapa.';
