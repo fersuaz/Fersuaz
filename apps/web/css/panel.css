@@ -2916,3 +2916,21 @@ select.campo-falta { border-color: #C0462C; }
 .cu-fila .cu-vale { grid-column: 1 / -1; margin-top: -.25rem; }
 .cu-vale { color: #246C8E; font-weight: 500; }
 .cu-total { font: 600 1.05rem/1.3 Poppins, system-ui, sans-serif; color: #003463; margin: .5rem 0; }
+
+/* Marketing */
+.mk-banner { position: relative; margin: 0 0 1.25rem; border-radius: 14px; overflow: hidden; border: 1px solid #C7D6E3; background: #E9F0F6; }
+.mk-banner-enlace { display: block; }
+.mk-banner-enlace:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.mk-banner-img { display: block; width: 100%; max-height: 240px; object-fit: cover; }
+.mk-banner-x { position: absolute; top: .5rem; right: .5rem; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(0,52,99,.85); color: #fff; font-size: 1.3rem; line-height: 1; cursor: pointer; }
+.mk-banner-x:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.mk-campana-img { display: block; width: 100%; border-radius: 12px; margin-bottom: 1rem; }
+.mk-campana p { font-size: 1.05rem; line-height: 1.6; max-width: 70ch; }
+.mk-form { display: grid; gap: 1rem; }
+.mk-grupos { border: 1px solid #C7D6E3; border-radius: 12px; padding: .9rem 1rem; display: grid; gap: .5rem; }
+.mk-grupos legend { font-weight: 600; color: #003463; padding: 0 .3rem; }
+.mk-grupo span { display: block; }
+.mk-banner-vista { max-width: 640px; }
+.mk-red { display: grid; grid-template-columns: 48px 1fr; gap: .9rem; align-items: end; margin-bottom: .9rem; }
+.mk-red-ico { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #003463; color: #fff; }
+.mk-legales { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
