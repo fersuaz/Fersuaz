@@ -2,6 +2,7 @@
 import { apiBase } from './api.js';
 import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
+import { activarGraficas } from './graficas.js';
 import { verImagen, verGaleria } from './visor.js';
 import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml } from './exportar.js';
 import { instalarApp, instalada } from './pwa.js';
@@ -10521,6 +10522,7 @@ $('#salir').addEventListener('click', salir);
 
 activarDesplegables();
 activarNumeros();
+activarGraficas();
 
 // Aviso de versión nueva: el panel no se recarga al cambiar de sección, así que una pestaña abierta
 // antes de publicar seguiría con la versión anterior. Se compara la versión publicada y se ofrece actualizar.

@@ -2853,3 +2853,34 @@ dialog .cm-extras label input[readonly] { background: var(--panel); }
 .kpi-deficit { color: #C0462C; font-weight: 600; }
 .cifra.kpi-alerta dd { color: #C0462C; }
 .cifra.kpi-alerta { border-color: #C0462C; }
+
+/* Gráficas vivas: botón "Presentar en grande", resaltado de filas y presentación 3D */
+.graf-vivo { position: relative; }
+.graf-grande { position: absolute; top: .75rem; right: .75rem; z-index: 2; display: inline-flex; align-items: center; gap: .35rem; padding: .35rem .6rem; border: 1px solid #C7D6E3; border-radius: 999px; background: #fff; color: #003463; font: 500 .8rem/1 Figtree, system-ui, sans-serif; cursor: pointer; }
+.graf-grande span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.graf-grande:hover span, .graf-grande:focus-visible span { position: static; width: auto; height: auto; clip: auto; }
+.graf-grande:hover { background: #E9F0F6; }
+.graf-grande:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.graf-vivo li, .graf-vivo [class*="fila"] { transition: background-color .15s, transform .15s; border-radius: 8px; }
+.graf-vivo li:hover, .graf-vivo [class*="barras-fila"]:hover { background: #F5F8FB; cursor: zoom-in; }
+body.graf-abierta { overflow: hidden; }
+.graf-capa { position: fixed; inset: 0; z-index: 1000; display: grid; grid-template-rows: auto 1fr auto; background: radial-gradient(120% 90% at 50% 10%, #0F2A44 0%, #003463 55%, #021d38 100%); color: #F5F8FB; }
+.graf-barra-sup { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .9rem 1.25rem; }
+.graf-tit { font: 600 1.25rem/1.2 Poppins, system-ui, sans-serif; margin-right: auto; }
+.graf-ayuda { font-size: .85rem; color: #C7D6E3; }
+.graf-capa .btn-sec { background: transparent; color: #F5F8FB; border-color: #C7D6E3; }
+.graf-capa .btn-sec[aria-pressed="true"] { background: #F5F8FB; color: #003463; }
+.graf-escenario { position: relative; perspective: 1400px; display: grid; place-items: center; overflow: auto; padding: 1rem 1.5rem 3rem; }
+.graf-escena { --rx: 0deg; --ry: 0deg; transform-style: preserve-3d; transform: rotateX(calc(6deg + var(--rx))) rotateY(var(--ry)); transition: transform .25s ease-out; width: min(860px, 66vw); position: relative; z-index: 1; }
+.graf-plano .graf-escena { transform: none; }
+.graf-piso { position: absolute; left: 0; right: 0; bottom: 0; height: 40%; background: repeating-linear-gradient(90deg, rgba(48,133,172,.25) 0 1px, transparent 1px 60px), repeating-linear-gradient(0deg, rgba(48,133,172,.25) 0 1px, transparent 1px 60px); transform: perspective(600px) rotateX(62deg); transform-origin: bottom; mask-image: linear-gradient(to top, #000, transparent); pointer-events: none; }
+.graf-plano .graf-piso { display: none; }
+.graf-clon { margin: 0 !important; zoom: 1.4; box-shadow: 0 40px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(199,214,227,.4); transform-style: preserve-3d; color: #0F2A44; }
+.graf-clon li, .graf-clon [class*="fila"] { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .25s, box-shadow .35s; cursor: pointer; }
+.graf-clon .graf-tenue { opacity: .35; }
+.graf-clon .graf-foco { transform: translateZ(70px) scale(1.04); background: #fff; box-shadow: 0 18px 40px rgba(0,52,99,.35); position: relative; z-index: 2; opacity: 1; }
+.graf-detalle { margin: 0 auto 1.2rem; max-width: min(900px, 92vw); padding: .8rem 1.1rem; border-radius: 12px; background: #F5F8FB; color: #0F2A44; font: 500 1.05rem/1.4 Figtree, system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.graf-capa:fullscreen { background: radial-gradient(120% 90% at 50% 10%, #0F2A44 0%, #003463 55%, #021d38 100%); }
+@media (prefers-reduced-motion: reduce) { .graf-escena, .graf-clon li, .graf-clon [class*="fila"] { transition: none; } }
+@media (max-width: 700px) { .graf-ayuda { display: none; } .graf-escena { width: 92vw; } .graf-clon { zoom: 1; } }
+.graf-capa [data-a="cerrar"] { background: #F5F8FB; color: #003463; }
