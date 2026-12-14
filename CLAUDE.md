@@ -34,7 +34,7 @@ La especificación funcional completa está en `docs/PROMPT-MAESTRO-TERRITORIOS.
   - Celeste `#3085AC` (FER): acentos gráficos, líneas, títulos grandes. No usarlo en texto pequeño (contraste 3.9:1).
   - Celeste texto `#246C8E`: enlaces y texto pequeño en celeste (5.5:1).
   - Blanco clínico `#F5F8FB` (fondo), Panel `#E9F0F6`, Línea `#C7D6E3`, Tinta `#0F2A44`, Texto secundario `#52677A`, Alerta `#C0462C`.
-- Prohibido el verde u otros colores ajenos a la marca en páginas, imágenes o video.
+- Prohibido el verde u otros colores ajenos a la marca en páginas, imágenes o video. Única excepción aprobada (13/12/2026): verde `#1F7A4D` (fondo suave `#E3F2EA`) solo para indicar "meta lograda" en el panel.
 - Tipografía: **Poppins** 500/600 (títulos, geométrica como el logo) y **Figtree** 400/500/600 (texto e interfaz).
 - Un solo momento de movimiento memorable por página. Nada de animar cada tarjeta.
 
