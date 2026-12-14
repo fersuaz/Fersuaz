@@ -2884,3 +2884,5 @@ body.graf-abierta { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .graf-escena, .graf-clon li, .graf-clon [class*="fila"] { transition: none; } }
 @media (max-width: 700px) { .graf-ayuda { display: none; } .graf-escena { width: 92vw; } .graf-clon { zoom: 1; } }
 .graf-capa [data-a="cerrar"] { background: #F5F8FB; color: #003463; }
+.me-marca.der span { transform: translateX(-100%); text-align: right; }
+.me-marca.izq span { transform: none; text-align: left; }
