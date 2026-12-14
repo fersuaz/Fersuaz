@@ -227,13 +227,13 @@ function textoCelda(v) {
   return String(v);
 }
 /** Botones de exportar (Excel y PDF) para una tabla; exporta las filas que se están viendo. */
-function barraExportar(cols, filasVisibles, { nombre, titulo }) {
+function barraExportar(cols, filasVisibles, { nombre, titulo, resumen = null }) {
   const usar = cols.filter((c) => typeof c.t === 'string' && c.t);
-  const datos = () => { const fs = filasVisibles(); return [usar.map((c) => c.t), fs.map((f) => usar.map((c) => { try { return textoCelda(c.v(f)); } catch { return ''; } }))]; };
+  const datos = () => { const fs = filasVisibles(); return [usar.map((c) => c.t), fs.map((f) => usar.map((c) => { try { return textoCelda(c.v(f)); } catch { return ''; } })), resumen ? resumen(fs) : null]; };
   const archivo = `${nombre}-${hoy()}`;
   return h('div', { class: 'exportar' },
-    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f] = datos(); descargarXlsx(archivo, titulo, e, f); aviso(`Exportado a Excel: ${fmtN.format(f.length)} registro(s).`); } }, 'Exportar a Excel'),
-    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f] = datos(); imprimirPdf(titulo, e, f); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Exportar a PDF'));
+    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f, t] = datos(); descargarXlsx(archivo, titulo, e, f, { totales: t }); aviso(`Exportado a Excel: ${fmtN.format(f.length)} registro(s).`); } }, 'Exportar a Excel'),
+    h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => { const [e, f, t] = datos(); imprimirPdf(titulo, e, f, { totales: t }); aviso('Elige "Guardar como PDF" en la ventana de impresión.', 'info'); } }, 'Exportar a PDF'));
 }
 // Columnas que se filtran solas por su título (con 2 a 30 valores distintos). `filtro: false` lo apaga; `filtro: true` lo fuerza;
 // `f(fila)` da el valor del filtro cuando la celda trae más que texto.
@@ -9049,7 +9049,7 @@ V.finReporte = async () => {
     h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
       segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
     cifras, porBanco,
-    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch }, porPagina: 10 }),
+    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch , resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
     filtros, comisiones, transferir);

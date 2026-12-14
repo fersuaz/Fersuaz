@@ -36,7 +36,7 @@ function comoNumero(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-export function descargarXlsx(nombre, titulo, encabezados, filas) {
+export function descargarXlsx(nombre, titulo, encabezados, filas, { totales = null } = {}) {
   const anchos = encabezados.map((e, i) => Math.min(60, Math.max(10, String(e).length + 2, ...filas.slice(0, 300).map((f) => String(f[i] ?? '').length + 2))));
   const celda = (v, r, c, estilo) => {
     const ref = `${col(c)}${r}`; const n = estilo ? null : comoNumero(v);
@@ -46,6 +46,7 @@ export function descargarXlsx(nombre, titulo, encabezados, filas) {
     `<row r="1">${celda(titulo, 1, 0, 3)}</row>`,
     `<row r="2">${encabezados.map((e, c) => celda(e, 2, c, 1)).join('')}</row>`,
     ...filas.map((f, i) => `<row r="${i + 3}">${f.map((v, c) => celda(v, i + 3, c)).join('')}</row>`),
+    ...(totales ?? []).map(([k, v], i) => `<row r="${filas.length + 4 + i}">${celda(k, filas.length + 4 + i, 0, 1)}${celda(v, filas.length + 4 + i, 1)}</row>`),
   ].join('');
   const hoja = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${anchos.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${filasXml}</sheetData><autoFilter ref="A2:${col(Math.max(0, encabezados.length - 1))}${filas.length + 2}"/></worksheet>`;
   const estilos = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;RD$&quot;\\ #,##0.00"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF003463"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF003463"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf fontId="2" applyFont="1"/></cellXfs></styleSheet>';
@@ -63,7 +64,7 @@ export function descargarXlsx(nombre, titulo, encabezados, filas) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-export function imprimirPdf(titulo, encabezados, filas, { subtitulo = '' } = {}) {
+export function imprimirPdf(titulo, encabezados, filas, { subtitulo = '', totales = null } = {}) {
   const fecha = new Date().toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Santo_Domingo' });
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${xml(titulo)}</title><style>
     @page { size: ${encabezados.length > 6 ? 'landscape' : 'portrait'}; margin: 14mm; }
@@ -72,8 +73,10 @@ export function imprimirPdf(titulo, encabezados, filas, { subtitulo = '' } = {})
     header img { height: 30px; } h1 { font: 600 15pt Poppins, Arial, sans-serif; color: #003463; margin: 0 0 2px; } p { margin: 0; color: #52677A; }
     table { width: 100%; border-collapse: collapse; } th { background: #003463; color: #fff; text-align: left; padding: 5px 6px; font-weight: 600; }
     td { padding: 4px 6px; border-bottom: 1px solid #C7D6E3; vertical-align: top; } tr:nth-child(even) td { background: #F5F8FB; }
+    .totales { display: flex; gap: 10px; margin: 0 0 10px; } .totales div { flex: 1; border: 1px solid #C7D6E3; border-radius: 6px; padding: 6px 10px; } .totales span { display: block; color: #52677A; font-size: 8.5pt; } .totales strong { font: 600 12pt Poppins, Arial, sans-serif; color: #003463; }
     thead { display: table-header-group; } tr { page-break-inside: avoid; } footer { margin-top: 8px; color: #52677A; font-size: 8.5pt; }
   </style></head><body><header><div><h1>${xml(titulo)}</h1><p>${xml(subtitulo || `${filas.length} registro(s)`)} · ${xml(fecha)}</p></div><img src="${location.origin}/assets/brand/fersuaz-logo-color.svg" alt="FERSUAZ"></header>
+  ${totales?.length ? `<section class="totales">${totales.map(([k, v]) => `<div><span>${xml(k)}</span><strong>${xml(v)}</strong></div>`).join('')}</section>` : ''}
   <table><thead><tr>${encabezados.map((e) => `<th>${xml(e)}</th>`).join('')}</tr></thead><tbody>${filas.map((f) => `<tr>${f.map((v) => `<td>${xml(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   <footer>Generado desde la plataforma FERSUAZ.</footer></body></html>`;
   const marco = document.createElement('iframe');
