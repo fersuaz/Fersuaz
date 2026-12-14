@@ -172,3 +172,11 @@ test('API: la gestión configura; el visitador ve su meta; promotora y vendedor 
     assert.equal((await call('GET', `/api/metas-etapas/vista?representante=${ven.u.id}`, null, ger.t)).body.meta, 132000);
   } finally { server.close(); }
 });
+
+test('reglas: se aceptan más de 12 medicamentos si suman 100 %', async () => {
+  const { validarConfig } = await import('../src/metas-etapas.js');
+  const cat = Array.from({ length: 15 }, (_, i) => ({ id: `m${i}`, nombre: `Ejemplo ${i}`, activo: true, precio: 100 }));
+  const medicamentos = cat.map((m, i) => ({ medicamentoId: m.id, pct: i < 10 ? 7 : 6 }));
+  const r = validarConfig({ porMedico: [40000, 80000, 120000], factorEquilibrio: 36, nomina: 10, medicamentos }, cat);
+  assert.equal(r.medicamentos.length, 15);
+});
