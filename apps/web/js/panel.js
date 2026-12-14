@@ -228,7 +228,7 @@ function textoCelda(v) {
 }
 /** Botones de exportar (Excel y PDF) para una tabla; exporta las filas que se están viendo. */
 function barraExportar(cols, filasVisibles, { nombre, titulo, resumen = null }) {
-  const usar = cols.filter((c) => typeof c.t === 'string' && c.t);
+  const usar = cols.filter((c) => typeof c.t === 'string' && c.t && c.exportar !== false);
   const datos = () => { const fs = filasVisibles(); return [usar.map((c) => c.t), fs.map((f) => usar.map((c) => { try { return textoCelda(c.v(f)); } catch { return ''; } })), resumen ? resumen(fs) : null]; };
   const archivo = `${nombre}-${hoy()}`;
   return h('div', { class: 'exportar' },
@@ -9024,7 +9024,34 @@ V.finReporte = async () => {
   const porBanco = r.items.length ? h('details', { class: 'fr-banco' }, h('summary', {}, 'Ver totales por banco'),
     tabla([{ t: 'Banco', v: (x) => x.banco }, { t: 'Pagos', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Neto', num: true, v: (x) => h('strong', {}, RD(x.neto)) }], r.porBanco, ['', ''])) : null;
   const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
+  // Excluir del pago: se eligen beneficiarios; salen del reporte con motivo y no se borra nada (se pueden devolver).
+  const puedeExcluir = estado !== 'pagado' && r.excluidos !== undefined;
+  const elegidos = new Map();
+  const btnExcluir = h('button', { class: 'btn-sec', type: 'button', disabled: true }, 'Excluir del pago (0)');
+  const pintarSel = () => { btnExcluir.textContent = `Excluir del pago (${elegidos.size})`; btnExcluir.disabled = !elegidos.size; };
+  btnExcluir.addEventListener('click', async () => {
+    const nombres = [...elegidos.values()].map((b) => b.nombre);
+    const motivo = await confirmar(`¿Excluir del pago a ${fmtN.format(nombres.length)} beneficiario(s)?`, `${nombres.slice(0, 6).join(', ')}${nombres.length > 6 ? '…' : ''}. Salen de este reporte y de Por pagar, y no se les puede pagar hasta que los devuelvas. No se borra ningún voucher, reporte ni aporte.`, { okTexto: 'Excluir del pago', pedirMotivo: true, etiquetaMotivo: 'Motivo (obligatorio)' });
+    if (motivo == null) return;
+    if (!String(motivo).trim()) return aviso('Escribe el motivo para excluirlos.', 'error');
+    try { const x = await api('POST', '/api/finanzas/excluidos', { beneficiarios: [...elegidos.values()], motivo }); aviso(`${fmtN.format(x.excluidos)} beneficiario(s) excluido(s) del pago.`); router(); }
+    catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+  });
+  const casilla = (x) => {
+    if (!x.beneficiarioClave) return '';
+    const [tipoB, idB] = [x.beneficiarioClave.split(':')[0], x.beneficiarioClave.slice(x.beneficiarioClave.indexOf(':') + 1)];
+    const c = h('input', { type: 'checkbox', class: 'fr-elegir', 'aria-label': `Elegir a ${x.beneficiario}`, checked: elegidos.has(x.beneficiarioClave) });
+    c.addEventListener('change', () => { if (c.checked) elegidos.set(x.beneficiarioClave, { tipo: tipoB, id: idB, nombre: x.beneficiario }); else elegidos.delete(x.beneficiarioClave);
+      document.querySelectorAll('.fr-elegir').forEach((o) => { if (o !== c && o.dataset.clave === x.beneficiarioClave) o.checked = c.checked; }); pintarSel(); });
+    c.dataset.clave = x.beneficiarioClave; return c;
+  };
+  const excluidosCaja = puedeExcluir && r.excluidos.length ? h('details', { class: 'tarjeta fr-excluidos' }, h('summary', {}, `Excluidos del pago (${fmtN.format(r.excluidos.length)})`),
+    tabla([{ t: 'Beneficiario', v: (x) => x.nombre }, { t: 'Tipo', v: (x) => ({ dependiente: 'Dependiente', farmacia: 'Farmacia', medico: 'Médico' }[x.tipo]) }, { t: 'Motivo', v: (x) => x.motivo },
+      { t: 'Excluyó', v: (x) => [x.porNombre ?? '—', sub(fecha(String(x.fecha).slice(0, 10)))] },
+      { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (!(await confirmar(`¿Devolver a ${x.nombre} al pago?`, 'Vuelve a salir en el reporte y en Por pagar con todo lo que se le debe.', { okTexto: 'Devolver al pago' }))) return; await api('POST', `/api/finanzas/excluidos/${x.clave}/devolver`); aviso(`${x.nombre} volvió al reporte de pagos.`); router(); } }, 'Devolver al pago') }],
+    r.excluidos, ['', '']), h('p', { class: 'hint' }, 'Lo que se les debe sigue guardado: al devolverlos vuelve a aparecer completo.')) : null;
   const cols = [
+    ...(puedeExcluir ? [{ t: 'Elegir', v: casilla, exportar: false }] : []),
     { t: 'Tipo', v: (x) => x.tipoNombre },
     { t: 'Beneficiario', v: (x) => [h('button', { type: 'button', class: 'btn-enlace fr-benef', title: 'Ver perfil, teléfono y cuenta', onclick: () => perfilBeneficiario(x) }, x.beneficiario), sub(x.detalle)] },
     { t: 'Período', v: (x) => x.periodo },
@@ -9049,10 +9076,11 @@ V.finReporte = async () => {
     h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
       segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
     cifras, porBanco,
+    puedeExcluir && r.items.length ? h('div', { class: 'acciones fr-sel' }, btnExcluir, h('small', { class: 'hint' }, 'Marca la casilla de cada beneficiario que no se debe pagar.')) : null,
     tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch , resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para registrar cada pago, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
-    filtros, comisiones, transferir);
+    filtros, comisiones, transferir, excluidosCaja);
 };
 V.finPendientes = async () => {
   const d = await api('GET', '/api/finanzas/panel');

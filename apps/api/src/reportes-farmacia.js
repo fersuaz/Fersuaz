@@ -1,3 +1,4 @@
+import { createPagosExcluidos } from './pagos-excluidos.js';
 // Reportes de ventas de farmacia. Una dependiente ligada a una farmacia del catálogo sube las páginas del reporte
 // de un período (desde y hasta) con el monto total de medicamentos FERSUAZ. La revisión (supervisión, finanzas,
 // gerencia o administración) lo aprueba con ese monto o con uno corregido (con motivo), o lo rechaza con motivo.
@@ -278,6 +279,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (!r) throw new HttpError(404, 'El reporte no existe.');
     if (r.estado !== 'aprobado') throw new HttpError(409, 'Solo se pagan reportes aprobados.');
     if (r.pagadoAt) throw new HttpError(409, 'Este reporte ya está pagado.');
+    await createPagosExcluidos({ data, audit: async () => {} }).exigirIncluido('farmacia', r.farmaciaId);
     const c = await cuentaFarmacia(r.farmaciaId);
     if (!c) throw new HttpError(409, 'La farmacia no tiene cuenta de banco registrada. Regístrala antes de pagar.');
     const ref = normalizeName(referencia).slice(0, 120) || null;
