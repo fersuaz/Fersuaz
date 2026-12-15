@@ -6064,30 +6064,36 @@ async function seccionesMedicos() {
   const fprov = param('provincia') || ''; const fesp = param('especialidad') || ''; const fq = param('q') || '';
   const fp = campo('fprov', 'Provincia', { options: div.provincias.map((p) => ({ value: p, label: p })), value: fprov, placeholder: 'Todas las provincias' });
   const fe = campo('fesp', 'Especialidad', { options: [...new Set([...mds.especialidades, ...mds.items.map((m) => m.especialidad)])].sort((a, b) => a.localeCompare(b, 'es')).map((x) => ({ value: x, label: x })), value: fesp, placeholder: 'Todas' });
-  const fb = campo('fq', 'Buscar', { type: 'search', value: fq, placeholder: 'Nombre, centro o teléfono' });
-  const aplicar = () => irA('catalogo', Object.fromEntries(Object.entries({ ver: 'medicos', provincia: fp.querySelector('select').value, especialidad: fe.querySelector('select').value, q: fb.querySelector('input').value.trim() }).filter(([, v]) => v)));
-  fp.querySelector('select').addEventListener('change', aplicar); fe.querySelector('select').addEventListener('change', aplicar);
+  const fb = campo('fq', 'Buscar', { type: 'search', value: fq, placeholder: 'Nombre, centro, teléfono o matrícula' });
+  const fmat = param('matricula') || '';
+  const fm = campo('fmat', 'Matrícula', { options: [{ value: 'sin', label: 'Sin matrícula' }, { value: 'con', label: 'Con matrícula' }], value: fmat, placeholder: 'Todas' });
+  const aplicar = () => irA('catalogo', Object.fromEntries(Object.entries({ ver: 'medicos', provincia: fp.querySelector('select').value, especialidad: fe.querySelector('select').value, matricula: fm.querySelector('select').value, q: fb.querySelector('input').value.trim() }).filter(([, v]) => v)));
+  fp.querySelector('select').addEventListener('change', aplicar); fe.querySelector('select').addEventListener('change', aplicar); fm.querySelector('select').addEventListener('change', aplicar);
   fb.querySelector('input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
   const k = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const vis = mds.items.filter((m) => m.estado !== 'inactivo' && (!fprov || m.provincia === fprov) && (!fesp || m.especialidad === fesp) && (!fq || k(`${m.nombre} ${m.centro ?? ''} ${m.telefono ?? ''}`).includes(k(fq.replace(/-/g, '')))));
+  const vis = mds.items.filter((m) => m.estado !== 'inactivo' && (!fprov || m.provincia === fprov) && (!fesp || m.especialidad === fesp) && (!fmat || (fmat === 'sin' ? !m.matricula : Boolean(m.matricula))) && (!fq || k(`${m.nombre} ${m.centro ?? ''} ${m.telefono ?? ''}`).includes(k(fq.replace(/-/g, ''))) || (m.matricula && fq.replace(/\s+/g, '').replace(/^0+(?=\d)/, '') === m.matricula)));
+  const activos = mds.items.filter((m) => m.estado !== 'inactivo'); const sinMat = activos.filter((m) => !m.matricula).length;
   const editar = async (m) => {
     const d = $('#dialogo'); $('#dialogo-titulo').textContent = m.nombre;
     const esp = campoEspecialidad(mds.especialidades, m.especialidad); const cen = campoCentro(lista, div, m.establecimientoId ?? '');
     const tel = campo('telefono', 'Teléfono', { inputmode: 'tel', value: telMed(m.telefono) });
     const ig = campo('instagram', 'Instagram', { value: m.redes?.instagram ?? '', placeholder: '@usuario' }); const fbk = campo('facebook', 'Facebook', { value: m.redes?.facebook ?? '' }); const web = campo('web', 'Página web', { value: m.redes?.web ?? '' });
+    const mat = campo('matricula', 'Matrícula (exequátur)', { inputmode: 'numeric', value: m.matricula ?? '', placeholder: 'Ej.: 0000000206-91', autocomplete: 'off' }, 'Como aparece en Close-Up. Sirve para cruzar sus recetas sin buscarlo por nombre.');
     const trat = campo('tratamiento', 'Saludo en los correos', { options: [{ value: 'Dr.', label: 'Dr.' }, { value: 'Dra.', label: 'Dra.' }], value: m.tratamiento ?? '', placeholder: 'Según su nombre' });
-    $('#dialogo-cuerpo').replaceChildren(trat, ...esp.nodos, ...cen.nodos, tel, ig, fbk, web);
+    $('#dialogo-cuerpo').replaceChildren(trat, mat, ...esp.nodos, ...cen.nodos, tel, ig, fbk, web);
     $('#dialogo-ok').textContent = 'Guardar'; d.showModal();
     const ok = await new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
     if (!ok) return;
     accionPendiente = 'guardar médico';
     const c = cen.valor();
-    try { await api('POST', `/api/catalogo/medicos/${m.id}`, { tratamiento: trat.querySelector('select').value, especialidad: esp.valor(), ...(c.establecimientoId ? { establecimientoId: c.establecimientoId } : {}), telefono: tel.querySelector('input').value, instagram: ig.querySelector('input').value, facebook: fbk.querySelector('input').value, web: web.querySelector('input').value }); } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
+    try { await api('POST', `/api/catalogo/medicos/${m.id}`, { tratamiento: trat.querySelector('select').value, matricula: mat.querySelector('input').value, especialidad: esp.valor(), ...(c.establecimientoId ? { establecimientoId: c.establecimientoId } : {}), telefono: tel.querySelector('input').value, instagram: ig.querySelector('input').value, facebook: fbk.querySelector('input').value, web: web.querySelector('input').value }); } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
     router();
   };
   const validarMed = async (m) => { accionPendiente = 'validar médico'; try { await api('POST', `/api/catalogo/medicos/${m.id}/validar`); } catch (e) { alert(e.message); } router(); };
-  out.push(S('lista', `Médicos (${fmtN.format(vis.length)})`, h('div', { class: 'form-fila' }, fp, fe, fb),
+  out.push(S('lista', `Médicos (${fmtN.format(vis.length)})`, h('div', { class: 'form-fila' }, fp, fe, fm, fb),
+    sinMat ? h('p', { class: 'hint' }, `${fmtN.format(activos.length - sinMat)} de ${fmtN.format(activos.length)} médicos ya tienen matrícula. Agrégala poco a poco con "Editar": así Close-Up se cruza solo, sin buscar por nombre.`) : null,
     tabla([{ t: 'Médico', v: (m) => [m.nombre, m.telefono ? h('small', { style: 'display:block;color:var(--texto-2)' }, telMed(m.telefono)) : null] },
+      { t: 'Matrícula', v: (m) => m.matricula ?? h('span', { style: 'color:var(--texto-2)' }, 'Sin matrícula') },
       { t: 'Especialidad', v: (m) => (m.especialidad === 'Por confirmar' ? h('span', { class: 'chip pendiente' }, 'Por confirmar') : m.especialidad) },
       { t: 'Establecimiento', v: (m) => m.centro ?? '' }, { t: 'Zona', v: (m) => `${m.municipio}, ${m.provincia}` },
       { t: 'Redes', v: (m) => redesCelda(m.redes) }, { t: 'Estado', v: (m) => chip(m.estado) },
