@@ -114,3 +114,37 @@ test('Google Maps: registro automático de médicos; descarta clínicas; liga el
     assert.deepEqual([mario.especialidad, mario.estado, mario.centro], ['Por confirmar', 'pendiente', null]);
   } finally { server.close(); }
 });
+
+test('matrícula: se normaliza como en Close-Up', async () => {
+  const { normalizarMatricula } = await import('../src/medicos.js');
+  assert.equal(normalizarMatricula('0000000206-91'), '206-91');
+  assert.equal(normalizarMatricula('0000000057305'), '57305');
+  assert.equal(normalizarMatricula(' 206 - 91 '), '206-91');
+  assert.equal(normalizarMatricula(''), null);
+  assert.equal(normalizarMatricula(null), null);
+  assert.equal(normalizarMatricula('ABC-12'), false);
+  assert.equal(normalizarMatricula('12'), false, 'muy corta');
+  assert.equal(normalizarMatricula('206--91'), false);
+});
+
+test('matrícula: la gerencia la agrega poco a poco, sin repetirla entre médicos', async () => {
+  const { server, call, tok, data } = await arrancar();
+  try {
+    const a = await data.insert('medicos', { nombre: 'Ana Ejemplo', especialidad: 'Pediatría', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'manual' });
+    const b = await data.insert('medicos', { nombre: 'Luis Ejemplo', especialidad: 'Pediatría', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'manual' });
+    let r = await call('POST', `/api/catalogo/medicos/${a.id}`, { matricula: '0000000206-91' }, tok.ger);
+    assert.equal(r.status, 200); assert.equal(r.body.item.matricula, '206-91');
+    r = await call('POST', `/api/catalogo/medicos/${b.id}`, { matricula: '206-91' }, tok.ger);
+    assert.equal(r.status, 422); assert.match(r.body.fields.matricula, /Ana Ejemplo/);
+    r = await call('POST', `/api/catalogo/medicos/${b.id}`, { matricula: 'abc' }, tok.ger);
+    assert.equal(r.status, 422); assert.ok(r.body.fields.matricula);
+    r = await call('POST', `/api/catalogo/medicos/${b.id}`, { matricula: '0000000323-09' }, tok.promo);
+    assert.equal(r.status, 403, 'solo administración o gerencia');
+    r = await call('POST', `/api/catalogo/medicos/${a.id}`, { matricula: '' }, tok.ger);
+    assert.equal(r.status, 200); assert.equal(r.body.item.matricula ?? null, null, 'se puede quitar');
+    r = await call('POST', `/api/catalogo/medicos/${a.id}`, { especialidad: 'Pediatría' }, tok.ger);
+    assert.equal(r.status, 200, 'editar otra cosa no toca la matrícula');
+    const lista = (await call('GET', '/api/catalogo/medicos', null, tok.ger)).body.items;
+    assert.ok(lista.every((m) => 'nombre' in m));
+  } finally { server.close(); }
+});

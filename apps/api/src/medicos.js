@@ -49,6 +49,17 @@ export function pareceMedico(nombre) {
   if (NO_PERSONA.test(t)) return false;
   return /^(dr|dra|doctor|doctora)\.?\s/i.test(t) || Boolean(especialidadDe(t)) || /\b(md|m\.d\.)\b/i.test(t);
 }
+/**
+ * Matrícula (exequátur) en una sola forma para comparar: sin espacios ni ceros a la izquierda.
+ * "0000000206-91" → "206-91"; "000078126" → "78126". Devuelve null si está vacía y false si no es válida.
+ */
+export function normalizarMatricula(texto) {
+  const t = String(texto ?? '').replace(/\s+/g, '').replace(/[‐-―]/g, '-');
+  if (!t) return null;
+  if (!/^\d[\d-]*\d$|^\d$/.test(t) || /--/.test(t)) return false;
+  const n = t.replace(/^0+(?=\d)/, '');
+  return n.replace(/\D/g, '').length >= 3 && n.length <= 20 ? n : false;
+}
 /** Redes en forma de enlace. Acepta "@usuario", "instagram.com/usuario" o el enlace completo. */
 export function redesDe({ instagram, facebook, web } = {}) {
   const out = {};
@@ -352,6 +363,15 @@ export function createMedicos({ data, audit, lector, users }) {
     if (input.instagram !== undefined || input.facebook !== undefined || input.web !== undefined) patch.redes = redesDe({ instagram: input.instagram, facebook: input.facebook, web: input.web });
     if (input.tratamiento !== undefined) { if (!['Dr.', 'Dra.', '', null].includes(input.tratamiento)) e.tratamiento = 'Elige Dr. o Dra.'; else patch.tratamiento = input.tratamiento || null; }
     if (input.estado !== undefined) { if (!['pendiente', 'validado', 'inactivo'].includes(input.estado)) e.estado = 'Estado no válido.'; else patch.estado = input.estado; }
+    if (input.matricula !== undefined) {
+      const mat = normalizarMatricula(input.matricula);
+      if (mat === false) e.matricula = 'Escribe la matrícula con números y guion, como aparece en Close-Up (ej.: 0000000206-91).';
+      else if (mat) {
+        const otro = (await data.list('medicos')).find((x) => x.id !== id && x.estado !== 'inactivo' && x.matricula === mat);
+        if (otro) e.matricula = `Esa matrícula ya la tiene ${otro.nombre}. Si es la misma persona, únelos en "Repetidos".`;
+        else patch.matricula = mat;
+      } else patch.matricula = null;
+    }
     if (Object.keys(e).length) invalido(e);
     const out = await data.update('medicos', id, patch);
     await audit({ actorId: actor.id, action: 'medico_editado', entity: 'medico', entityId: id, before: Object.fromEntries(Object.keys(patch).map((k) => [k, m[k] ?? null])), after: patch });
