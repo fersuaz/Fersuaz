@@ -777,6 +777,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/visible$/, async ({ me, p, body }) => ({ item: await crTrab.cambiarVisible(me, p[1], body?.visible) }));
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/archivar$/, async ({ me, p, body }) => ({ item: await crTrab.archivar(me, p[1], body?.archivado !== false) }));
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/notificar$/, async ({ me, p }) => ({ item: await crTrab.notificar(me, p[1]) }));
+  ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)\/documento$/, async ({ me, p }) => ({ raw: await crTrab.documento(me, p[1]) }));
   ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)\/(flyer|pdf)$/, async ({ me, p }) => ({ raw: await crTrab.archivo(me, p[1], p[2]) }));
   const desArt = createDesempenoArticulos({ data, files, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/desempeno/articulos', async ({ me }) => desArt.listar(me));

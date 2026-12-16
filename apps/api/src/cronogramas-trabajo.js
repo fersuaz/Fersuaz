@@ -12,6 +12,7 @@
  */
 import { AuthError as HttpError } from './auth.js';
 import { normalizeName } from './validation.js';
+import { pdfCronograma, nombrePdf } from './pdf-cronograma.js';
 
 const GESTION = ['administrador', 'gerencia'];
 const EQUIPO = ['representante', 'supervisor', 'gerencia', 'administrador', 'finanzas'];
@@ -249,15 +250,17 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   /** Manda el aviso (campana, correo del equipo y correos externos) y lo registra. `por`: usuario o 'sistema'. */
   async function enviarAviso(c, por, prefijo = '') {
     const dest = c.destinatarios ?? []; const ext = c.correosExtra ?? [];
-    const m0 = mensaje(c); const m = { titulo: `${prefijo}${m0.titulo}`, texto: m0.texto }; const activos = new Set((await equipo()).map((u) => u.id));
+    const m0 = mensaje(c); const m = { titulo: `${prefijo}${m0.titulo}`, texto: `${m0.texto}\n\nVa adjunto el cronograma en PDF.` }; const activos = new Set((await equipo()).map((u) => u.id));
+    // PDF con la identidad del laboratorio, adjunto en cada correo (al equipo y a los externos).
+    const adjuntos = [{ nombre: nombrePdf(c.titulo), tipo: 'application/pdf', buf: pdfCronograma(vistaDe(c, { role: 'administrador', status: 'activo' }), { generado: now() }) }];
     let campana = 0; let correos = 0; let externos = 0; let externosFallidos = 0;
     for (const d of dest) {
       if (!activos.has(d.usuarioId)) continue;
-      await notificaciones.notificar(d.usuarioId, { tipo: 'cronograma_trabajo', titulo: m.titulo, texto: m.texto, enlace: `#cronogramasEquipo?id=${c.id}` }, { conCorreo: Boolean(d.correo) });
+      await notificaciones.notificar(d.usuarioId, { tipo: 'cronograma_trabajo', titulo: m.titulo, texto: m.texto, enlace: `#cronogramasEquipo?id=${c.id}` }, { conCorreo: Boolean(d.correo), adjuntos });
       campana++; if (d.correo) correos++;
     }
     for (const x of ext) {
-      const r = await notificaciones.correoA(x.email, x.nombre ?? '', { titulo: m.titulo, texto: m.texto });
+      const r = await notificaciones.correoA(x.email, x.nombre ?? '', { titulo: m.titulo, texto: m.texto, adjuntos });
       if (r.enviado) externos++; else externosFallidos++;
     }
     const envio = { fecha: now().toISOString(), por, campana, correos, externos, externosFallidos, ...(prefijo ? { recordatorio: prefijo.trim() } : {}) };
@@ -302,6 +305,11 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     return { enviados };
   }
 
+  /** El cronograma en PDF con la identidad del laboratorio (quien puede verlo, lo descarga). */
+  async function documento(actor, id) {
+    const c = await data.get('cronogramasTrabajo', String(id)); if (!c || !puedeVer(actor, c)) noExiste();
+    return { buf: pdfCronograma(vistaDe(c, actor), { generado: now() }), tipo: 'application/pdf', nombre: nombrePdf(c.titulo), cache: 'private, no-store' };
+  }
   async function archivo(actor, id, cual) {
     const c = await data.get('cronogramasTrabajo', String(id)); if (!c || !puedeVer(actor, c)) noExiste();
     const a = cual === 'flyer' ? c.flyer : c.pdf; if (!a) throw new HttpError(404, 'Este cronograma no tiene ese archivo.');
@@ -309,5 +317,5 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     return { buf: f.buf, tipo: a.tipo, nombre: a.nombre, cache: 'private, max-age=300' };
   }
 
-  return { listar, personas, ver, guardar, cambiarVisible, archivar, notificar, archivo, planificarCierres, avisosCierre };
+  return { listar, personas, ver, guardar, cambiarVisible, archivar, notificar, archivo, documento, planificarCierres, avisosCierre };
 }

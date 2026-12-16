@@ -6859,7 +6859,7 @@ async function ctArchivo(id, cual) {
   const k = `${id}:${cual}`; if (ctCache.has(k)) return ctCache.get(k);
   const res = await fetch(`${API}/api/cronogramas-trabajo/${id}/${cual}`, { headers: { authorization: `Bearer ${token()}` } });
   if (!res.ok) throw new Error('No se pudo abrir el archivo.');
-  const u = URL.createObjectURL(await res.blob()); ctCache.set(k, u); return u;
+  const u = URL.createObjectURL(await res.blob()); if (cual !== 'documento') ctCache.set(k, u); return u;
 }
 const ctFlyer = (c, clase) => {
   const img = h('img', { class: clase, alt: `Flyer: ${c.titulo}` });
@@ -7060,7 +7060,7 @@ V.cronogramaTrabajo = async () => {
     h('section', { class: 'tarjeta ct-adjs' }, adjunto('flyer', 'Flyer (opcional)', 'image/png,image/jpeg,image/webp', 'Imagen JPG, PNG o WEBP de hasta 5 MB. Es lo primero que ve el equipo.'),
       adjunto('pdf', 'Documento PDF (opcional)', 'application/pdf', 'Hasta 10 MB. El equipo lo abre con el botón Ver documento.')),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'A quién notificar'),
-      h('p', { class: 'hint' }, 'A cada persona le llega a la campana. Si tiene correo en su cuenta, también le llega por correo (puedes desmarcarlo).'),
+      h('p', { class: 'hint' }, 'A cada persona le llega a la campana. Si tiene correo en su cuenta, también le llega por correo con el cronograma en PDF con la identidad de FERSUAZ (puedes desmarcarlo).'),
       h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => todos(true) }, 'Elegir a todos los representantes'),
         h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => todos(false) }, 'Elegir a todo el equipo'),
         h('button', { type: 'button', class: 'btn-enlace', onclick: () => { elegidos.clear(); pintarEq(buscarEq.value); contar(); } }, 'Quitar todos'), cuenta),
@@ -7068,6 +7068,7 @@ V.cronogramaTrabajo = async () => {
       h('h3', { style: 'margin-top:1.2rem' }, 'Correos de fuera de la plataforma'),
       h('p', { class: 'hint' }, 'Personas sin cuenta en FERSUAZ: les llega el cronograma directo a su correo.'), listaExt),
     h('div', { class: 'acciones' }, bG, bN, c ? h('a', { class: 'btn-sec', href: `#cronogramasEquipo?id=${c.id}` }, 'Ver como lo ve el equipo') : null,
+      c ? h('button', { type: 'button', class: 'btn-sec', onclick: async () => { try { window.open(await ctArchivo(c.id, 'documento'), '_blank', 'noopener'); } catch (e) { aviso(e.message, 'error'); } } }, 'Ver el PDF que se envía') : null,
       c ? h('button', { type: 'button', class: 'btn-enlace', onclick: async () => { const arch = c.estado !== 'archivado';
         if (await confirmar(arch ? 'Archivar el cronograma' : 'Restaurar el cronograma', arch ? 'El equipo deja de verlo. No se borra: queda en la lista como archivado.' : 'Vuelve a estar activo.', { okTexto: arch ? 'Archivar' : 'Restaurar' })) {
           await api('POST', `/api/cronogramas-trabajo/${c.id}/archivar`, { archivado: arch }); router(); } } }, c.estado === 'archivado' ? 'Restaurar' : 'Archivar') : null),
@@ -7088,12 +7089,13 @@ V.cronogramasEquipo = async () => {
     const tabla = h('div', { hidden: true }, ctTabla(c));
     const bVer = h('button', { type: 'button', class: 'btn', 'aria-expanded': 'false', onclick: () => { if (tabla.hidden) marcarVisto(c.id); tabla.hidden = !tabla.hidden; bVer.setAttribute('aria-expanded', String(!tabla.hidden)); bVer.textContent = tabla.hidden ? 'Ver cronograma' : 'Ocultar cronograma'; } }, 'Ver cronograma');
     const bPdf = c.pdf ? h('button', { type: 'button', class: 'btn-sec', onclick: async () => { try { window.open(await ctArchivo(c.id, 'pdf'), '_blank', 'noopener'); } catch (e) { aviso(e.message, 'error'); } } }, 'Ver documento (PDF)') : null;
+    const bCron = h('button', { type: 'button', class: 'btn-sec', onclick: async () => { try { marcarVisto(c.id); window.open(await ctArchivo(c.id, 'documento'), '_blank', 'noopener'); } catch (e) { aviso(e.message, 'error'); } } }, 'Descargar cronograma en PDF');
     if (id === c.id || !c.flyer) { tabla.hidden = false; bVer.textContent = 'Ocultar cronograma'; bVer.setAttribute('aria-expanded', 'true'); }
     if (c.flyer && id !== c.id) { tabla.hidden = true; bVer.textContent = 'Ver cronograma'; bVer.setAttribute('aria-expanded', 'false'); }
     return h('article', { class: 'tarjeta', id: `ct-${c.id}` }, h('div', { class: 'ct-equipo' }, c.flyer ? ctFlyer(c, 'ct-flyer') : null,
       h('div', { class: 'ct-info' }, h('p', { class: 'ct-per' }, `${c.tipo === 'semanal' ? 'Semanal' : 'Mensual'} · ${c.periodoTxt}`), h('h2', {}, c.titulo),
         c.diaTxt ? h('p', {}, `${c.diaTxt}${c.inicio ? `, de ${c.inicio} a ${c.fin}` : ''}`) : null, c.lugar ? h('p', {}, `Lugar: ${c.lugar}`) : null,
-        h('div', { class: 'acciones' }, bVer, bPdf))), tabla);
+        h('div', { class: 'acciones' }, bVer, bCron, bPdf))), tabla);
   };
   return vista('Cronogramas del equipo', 'Reuniones, capacitaciones y planes de trabajo.',
     items.length ? h('div', { class: 'ct-lista' }, ...items.map(tarjeta)) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay cronogramas por ahora'), 'Cuando la administración publique uno, aparece aquí.'));

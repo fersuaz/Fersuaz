@@ -8,7 +8,7 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
   const activo = (u) => u && u.status === STATUS.ACTIVO;
 
   /** Crea la notificación y envía el correo en segundo plano (si falla, queda marcado; la campana no se pierde). */
-  async function notificar(usuarioId, { tipo, titulo, texto, enlace = null, saludo = null }, { conCorreo = true } = {}) {
+  async function notificar(usuarioId, { tipo, titulo, texto, enlace = null, saludo = null }, { conCorreo = true, adjuntos = [] } = {}) {
     const n = await data.insert('notificaciones', { usuarioId, tipo, titulo, texto, enlace, leida: false, correo: conCorreo && correo?.activo ? 'pendiente' : 'no' });
     if (n.correo === 'pendiente') {
       (async () => {
@@ -17,7 +17,7 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
         // Saludo: el que se pasa (médicos: "Dra. Ana Pérez"); si no, Sr./Sra. (o Dr./Dra.) y el nombre según su sexo.
         const t = tratamientoPorSexo(u.sexo, u.role === 'medico');
         const p = plantilla({ nombre: saludo ?? (t ? `${t} ${u.fullName}` : u.fullName.split(' ')[0]), titulo, texto, enlace, sitio });
-        try { await correo.enviar({ para: u.email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); await data.update('notificaciones', n.id, { correo: 'enviado' }); }
+        try { await correo.enviar({ para: u.email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html, ...(adjuntos.length ? { adjuntos } : {}) }); await data.update('notificaciones', n.id, { correo: 'enviado' }); }
         catch (e) { log.error?.(`Correo no enviado (${tipo}):`, e.message); await data.update('notificaciones', n.id, { correo: 'error' }); }
       })().catch(() => {});
     }
@@ -46,10 +46,10 @@ export function createNotificaciones({ data, users, correo, sitio = 'https://fer
     return { marcadas: xs.length };
   }
   /** Correo directo a una dirección (por ejemplo, el médico que aún no tiene cuenta en el portal). Sin campana. */
-  async function correoA(email, nombre, { titulo, texto, enlace = null }) {
+  async function correoA(email, nombre, { titulo, texto, enlace = null, adjuntos = [] }) {
     if (!correo?.activo || !email) return { enviado: false };
     const p = plantilla({ nombre: String(nombre ?? '').split(' ')[0] || 'doctor(a)', titulo, texto, enlace, sitio });
-    try { await correo.enviar({ para: email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html }); return { enviado: true }; }
+    try { await correo.enviar({ para: email, asunto: `FERSUAZ · ${titulo}`, texto: p.texto, html: p.html, ...(adjuntos.length ? { adjuntos } : {}) }); return { enviado: true }; }
     catch (e) { log.error?.('Correo no enviado (directo):', e.message); return { enviado: false }; }
   }
   /** Estado del correo para la administración (sin claves). */
