@@ -6,6 +6,7 @@ import { activarGraficas } from './graficas.js';
 import { verImagen, verGaleria } from './visor.js';
 import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml } from './exportar.js';
 import { instalarApp, instalada } from './pwa.js';
+import { pasosTour, VERSION_TOUR } from './tour-pasos.js';
 
 // ---------------------------------------------------------------- utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -10959,6 +10960,107 @@ function aplicarBusquedaGeneral(cont) {
   setTimeout(() => el.classList.remove('buscado'), 4000);
 }
 
+// ---------------------------------------------------------------- tour guiado
+// Sale al entrar (una vez por sesión) hasta que la persona lo pausa. Se vuelve a ver en Tu cuenta → Ver el tour.
+// La preferencia se guarda en el servidor por usuario. Resalta la pantalla en el menú y deja abrirla.
+let tourActivo = null;
+function menuVisible() {
+  const m = new Map();
+  for (const [, items] of secciones ?? []) for (const [id, label] of items) if (label && !m.has(id)) m.set(id, label);
+  return m;
+}
+async function abrirTour({ automatico = false } = {}) {
+  if (tourActivo) return;
+  let pausado = false;
+  try { pausado = (await api('GET', '/api/tour')).pausado; } catch { /* sin preferencia: se muestra */ }
+  if (automatico && pausado) return;
+  const pasos = pasosTour(yo.role, menuVisible());
+  if (pasos.length < 3) return; // rol sin pantallas propias todavía
+  let i = 0;
+  const previo = document.activeElement;
+  const reducir = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const foco = h('div', { class: 'tour-foco', 'aria-hidden': 'true' });
+  const prog = h('span', { class: 'tour-prog-relleno' });
+  const cuenta = h('p', { class: 'tour-cuenta' });
+  const titulo = h('h2', { id: 'tour-titulo', tabindex: '-1' });
+  const donde = h('p', { class: 'tour-donde' });
+  const cuerpo = h('div', { class: 'tour-cuerpo', id: 'tour-cuerpo' });
+  const btnAbrir = h('button', { type: 'button', class: 'btn-enlace tour-abrir' }, 'Abrir esta pantalla');
+  const btnAtras = h('button', { type: 'button', class: 'btn-sec' }, 'Anterior');
+  const btnSig = h('button', { type: 'button', class: 'btn' }, 'Siguiente');
+  const casilla = h('input', { type: 'checkbox', id: 'tour-no-mostrar', checked: pausado });
+  const btnCerrar = h('button', { type: 'button', class: 'tour-cerrar', 'aria-label': 'Cerrar el tour' }, '×');
+  const tarjeta = h('div', { class: 'tour-tarjeta', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tour-titulo', 'aria-describedby': 'tour-cuerpo' },
+    btnCerrar, h('div', { class: 'tour-prog', role: 'progressbar', 'aria-label': 'Avance del tour', 'aria-valuemin': '1' }, prog), cuenta, titulo, donde, cuerpo,
+    h('div', { class: 'tour-botones' }, h('span', { class: 'tour-esp' }), btnAtras, btnSig),
+    h('label', { class: 'check tour-pausa', for: 'tour-no-mostrar' }, casilla, h('span', {}, 'No mostrar al entrar (pausar el tour)')));
+  const capa = h('div', { class: `tour-capa${reducir ? ' sin-mov' : ''}` }, foco, tarjeta);
+  document.body.append(capa);
+  document.body.classList.add('con-tour');
+  const objetivo = (p) => {
+    if (!p.id) return null;
+    const a = document.querySelector(`#menu a[href="#${p.id}"], #menu-pie a[href="#${p.id}"]`);
+    if (!a) return null;
+    const g = a.closest('.menu-grupo.cerrado'); if (g) g.querySelector('.menu-plegar')?.click();
+    const r = a.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth ? a : null;
+  };
+  const colocar = () => {
+    const p = pasos[i]; const a = objetivo(p);
+    const movil = MQ_MOVIL.matches;
+    if (!a || movil) { foco.hidden = true; tarjeta.classList.add('centrada'); tarjeta.style.left = tarjeta.style.top = ''; return; }
+    a.scrollIntoView({ block: 'nearest' });
+    const r = a.getBoundingClientRect();
+    foco.hidden = false; Object.assign(foco.style, { left: `${r.left - 6}px`, top: `${r.top - 4}px`, width: `${r.width + 12}px`, height: `${r.height + 8}px` });
+    tarjeta.classList.remove('centrada');
+    const tw = tarjeta.offsetWidth; const th = tarjeta.offsetHeight;
+    const left = Math.min(r.right + 20, innerWidth - tw - 16);
+    tarjeta.style.left = `${Math.max(16, left)}px`;
+    tarjeta.style.top = `${Math.max(16, Math.min(r.top - 24, innerHeight - th - 16))}px`;
+  };
+  const pintar = () => {
+    const p = pasos[i]; const ultimo = i === pasos.length - 1;
+    cuenta.textContent = `Paso ${i + 1} de ${pasos.length}`;
+    tarjeta.querySelector('.tour-prog').setAttribute('aria-valuemax', String(pasos.length)); tarjeta.querySelector('.tour-prog').setAttribute('aria-valuenow', String(i + 1));
+    prog.style.width = `${Math.round(((i + 1) / pasos.length) * 100)}%`;
+    titulo.textContent = p.titulo;
+    donde.replaceChildren(...(p.etiqueta ? [h('span', { class: 'tour-chip' }, `Menú: ${p.etiqueta}`), btnAbrir] : []));
+    cuerpo.replaceChildren(h('p', {}, p.texto), ...(p.pasos?.length ? [h('ol', { class: 'tour-lista' }, ...p.pasos.map((x) => h('li', {}, x)))] : []));
+    btnAbrir.hidden = !p.id; btnAtras.disabled = i === 0;
+    btnSig.textContent = ultimo ? 'Terminar' : 'Siguiente';
+    if (ultimo && !pausado) casilla.checked = true;
+    requestAnimationFrame(colocar);
+    titulo.focus({ preventScroll: true });
+  };
+  const cerrar = async () => {
+    capa.remove(); document.body.classList.remove('con-tour'); tourActivo = null;
+    removeEventListener('resize', colocar); removeEventListener('keydown', teclas, true);
+    if (casilla.checked !== pausado) {
+      try { await api('POST', '/api/tour', { pausado: casilla.checked, version: VERSION_TOUR }); aviso(casilla.checked ? 'Tour pausado. Lo vuelves a ver en Tu cuenta → Ver el tour.' : 'Listo. El tour saldrá cada vez que entres.', 'ok'); }
+      catch { aviso('No pudimos guardar tu preferencia del tour. Intenta de nuevo.', 'error'); }
+    }
+    if (previo?.focus) previo.focus({ preventScroll: true });
+  };
+  const ir = (d) => { const n = i + d; if (n < 0) return; if (n >= pasos.length) return cerrar(); i = n; pintar(); };
+  function teclas(e) {
+    if (e.key === 'Escape') { e.preventDefault(); cerrar(); return; }
+    if (e.key === 'ArrowRight' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); ir(1); return; }
+    if (e.key === 'ArrowLeft' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); ir(-1); return; }
+    if (e.key === 'Tab') { // el foco no sale de la tarjeta
+      const fs = [...tarjeta.querySelectorAll('button:not([disabled]):not([hidden]), input, [tabindex="-1"]')].filter((x) => x.offsetParent !== null);
+      const k = fs.indexOf(document.activeElement);
+      if (e.shiftKey && k <= 0) { e.preventDefault(); fs[fs.length - 1].focus(); } else if (!e.shiftKey && k === fs.length - 1) { e.preventDefault(); fs[0].focus(); }
+    }
+  }
+  btnSig.addEventListener('click', () => ir(1));
+  btnAtras.addEventListener('click', () => ir(-1));
+  btnCerrar.addEventListener('click', cerrar);
+  btnAbrir.addEventListener('click', () => { const p = pasos[i]; if (p.id) { location.hash = `#${p.id}`; setTimeout(colocar, 300); } });
+  addEventListener('resize', colocar); addEventListener('keydown', teclas, true);
+  tourActivo = { cerrar };
+  pintar();
+}
+
 // ---------------------------------------------------------------- arranque
 $('#salir').addEventListener('click', salir);
 (async () => {
@@ -10982,6 +11084,10 @@ $('#salir').addEventListener('click', salir);
   iniciarBuscador();
   iniciarSoporte();
   abrirSoporteDesdeEnlace();
+  $('#ver-tour')?.addEventListener('click', () => { $('#perfil-menu').hidden = true; $('#perfil')?.setAttribute('aria-expanded', 'false'); abrirTour(); });
+  // Una vez por sesión (no en cada pantalla), salvo que la persona lo haya pausado.
+  let vistoSesion = false; try { vistoSesion = sessionStorage.getItem('fz-tour') === '1'; sessionStorage.setItem('fz-tour', '1'); } catch { /* sin almacenamiento */ }
+  if (!vistoSesion) setTimeout(() => abrirTour({ automatico: true }), 900);
 })();
 
 activarDesplegables();

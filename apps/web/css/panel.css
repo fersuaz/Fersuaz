@@ -2935,3 +2935,33 @@ select.campo-falta { border-color: #C0462C; }
 .mk-red-ico { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #003463; color: #fff; }
 .mk-legales { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
 .fr-sel { align-items: center; margin: .5rem 0; } .fr-elegir { width: 20px; height: 20px; } .fr-excluidos summary { cursor: pointer; font-weight: 600; color: #003463; }
+
+/* ---------------------------------------------------------------- tour guiado */
+.tour-capa { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 30, 60, .28); }
+.tour-foco { position: fixed; border-radius: 12px; box-shadow: 0 0 0 3px var(--celeste), 0 0 0 9999px rgba(0, 30, 60, .38); pointer-events: none; transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
+.tour-capa:has(.tour-foco:not([hidden])) { background: transparent; }
+.tour-tarjeta { position: fixed; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; background: #fff; color: var(--tinta); border-radius: 18px; padding: 1.25rem 1.25rem 1rem; box-shadow: 0 30px 60px -20px rgba(0, 30, 60, .45); border: 1px solid var(--linea); transition: left .25s ease, top .25s ease; }
+.tour-tarjeta.centrada { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); }
+.tour-prog { height: 4px; background: var(--panel); border-radius: 4px; overflow: hidden; margin: 0 2rem .75rem 0; }
+.tour-prog-relleno { display: block; height: 100%; background: var(--celeste); transition: width .25s ease; }
+.tour-cuenta { margin: 0; font-size: .82rem; color: var(--texto-2); }
+.tour-tarjeta h2 { font-family: var(--serif); font-weight: 600; font-size: 1.25rem; color: var(--marino); margin: .2rem 0 .4rem; outline: none; }
+.tour-donde { margin: 0 0 .5rem; display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.tour-abrir { font-size: .9rem; color: var(--celeste-texto); }
+.tour-tarjeta h2:focus, .tour-tarjeta h2:focus-visible { outline: none; }
+.tour-chip { display: inline-block; font-size: .8rem; font-weight: 600; color: var(--celeste-texto); background: var(--panel); border-radius: 999px; padding: .15rem .6rem; }
+.tour-cuerpo p { margin: 0 0 .5rem; line-height: 1.5; }
+.tour-lista { margin: .25rem 0 .5rem; padding-left: 1.2rem; line-height: 1.5; }
+.tour-lista li { margin-bottom: .3rem; }
+.tour-botones { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .75rem; }
+.tour-esp { flex: 1; }
+.tour-pausa { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--linea); font-size: .9rem; color: var(--texto-2); }
+.tour-cerrar { position: absolute; top: .6rem; right: .6rem; width: 2.25rem; height: 2.25rem; border: 0; border-radius: 50%; background: transparent; color: var(--texto-2); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.tour-cerrar:hover { background: var(--panel); color: var(--marino); }
+.tour-tarjeta :focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
+button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-align: left; font: inherit; cursor: pointer; }
+@media (max-width: 767px) {
+  .tour-tarjeta.centrada { left: 0 !important; right: 0; top: auto !important; bottom: 0; transform: none; width: 100%; border-radius: 18px 18px 0 0; max-height: 80dvh; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .tour-foco, .tour-tarjeta, .tour-prog-relleno { transition: none; } }
+.tour-capa.sin-mov .tour-foco, .tour-capa.sin-mov .tour-tarjeta { transition: none; }
