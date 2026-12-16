@@ -37,6 +37,7 @@ import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico, POR_CONFIRMAR } from './medicos.js';
 import { createTour } from './tour.js';
 import { createVacaciones } from './vacaciones.js';
+import { createBannerVentas } from './banner-ventas.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
@@ -794,6 +795,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/notificar$/, async ({ me, p }) => ({ item: await crTrab.notificar(me, p[1]) }));
   ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)\/documento$/, async ({ me, p }) => ({ raw: await crTrab.documento(me, p[1]) }));
   ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)\/(flyer|pdf)$/, async ({ me, p }) => ({ raw: await crTrab.archivo(me, p[1], p[2]) }));
+  // Banner de ventas para directivos: reporte de territorios publicado (bruta − nota de crédito) + pedidos pendientes.
+  const banner = createBannerVentas({ data, users: store, files, notificaciones: n, correoActivo: Boolean(correo?.activo), audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
+  ruta('GET', '/api/banner-ventas', async ({ me, q }) => banner.estado(me, { periodo: q.get('periodo') || undefined }));
+  ruta('POST', '/api/banner-ventas', async ({ me, body }) => [201, await banner.actualizar(me, body ?? {})], { limite: 8 * 1024 * 1024 });
+  ruta('POST', '/api/banner-ventas/correos', async ({ me, body }) => banner.guardarCorreos(me, body ?? {}));
+  ruta('POST', /^\/api\/banner-ventas\/([\w-]+)\/enviar$/, async ({ me, p }) => banner.reenviar(me, p[1]));
+  ruta('GET', /^\/api\/banner-ventas\/([\w-]+)\/imagen$/, async ({ me, p }) => ({ raw: await banner.imagen(me, p[1]) }));
   const desArt = createDesempenoArticulos({ data, files, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/desempeno/articulos', async ({ me }) => desArt.listar(me));
   ruta('POST', '/api/desempeno/articulos', async ({ me, body }) => [201, { item: await desArt.cargar(me, body ?? {}) }], { limite: 15 * 1024 * 1024 });

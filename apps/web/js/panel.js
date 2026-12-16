@@ -9291,6 +9291,7 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  bannerVentas: '<rect x="3" y="4.5" width="18" height="13" rx="2"/><path d="M7 14l3-3 2.5 2L17 8.5"/><path d="M9 20.5h6"/>',
   vacacionesEquipo: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   cumpleanos: '<path d="M5 11.5h14v8.5H5z"/><path d="M3.5 8h17v3.5h-17z"/><path d="M12 8v12"/><path d="M12 8c-1.5-3-5-3.2-5-1.2C7 8 9.5 8 12 8Zm0 0c1.5-3 5-3.2 5-1.2C17 8 14.5 8 12 8Z"/>',
   misMeses: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><path d="m9 14.5 2 2 4-4"/>',
@@ -10160,7 +10161,7 @@ function menuPara(u) {
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
-    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
+    ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
@@ -11120,6 +11121,197 @@ V.vacacionesEquipo = async () => {
       h('aside', { class: 'tarjeta vac-regresan', 'aria-labelledby': 'vac-reg-t' }, h('h2', { id: 'vac-reg-t' }, 'Regresan esta semana'),
         regresan.length ? h('ul', {}, ...regresan.map((p) => h('li', {}, h('span', {}, h('strong', {}, p.nombre), h('small', {}, [GN[p.grupo], p.provincia].filter(Boolean).join(', '))), h('span', { class: 'vac-dia' }, fecha(p.hasta)))))
           : h('p', { class: 'hint' }, 'Nadie regresa en los próximos 7 días.'))));
+};
+
+// ---------------------------------------------------------------- Banner de ventas para directivos
+// Ventas del reporte de territorios publicado (venta bruta − nota de crédito) + pedidos pendientes escritos a mano.
+// El banner se dibuja aquí con la identidad de FERSUAZ y se guarda en el servidor; se envía por correo a la lista
+// y se comparte por WhatsApp. Los pedidos pendientes solo alimentan este banner.
+const BV_MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const bvFecha = (iso) => { const [y, m, d] = String(iso).split('-').map(Number); return `${d} de ${BV_MESES[m - 1]} de ${y}`; };
+const bvMonto = (v) => { const t = String(v ?? '').replace(/RD\$|\s/gi, '').replace(/,/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : null; };
+const bvRD = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const bvImg = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+let bvRecursos = null;
+async function bvCargarRecursos() {
+  bvRecursos ??= Promise.all([bvImg('assets/banner/equipo-ventas.jpg'), bvImg('assets/brand/fersuaz-logo-blanco.svg'),
+    document.fonts?.load ? Promise.all(['700 112px Poppins', '600 30px Poppins', '500 26px Figtree', '600 26px Figtree'].map((f) => document.fonts.load(f))).catch(() => null) : null])
+    .then(([foto, logo]) => ({ foto, logo }));
+  return bvRecursos;
+}
+
+/** Dibuja el banner (1920×1080) en el lienzo. d: { ventas, pendientes, total, meta, falta, pct, fecha, titulo, pie }. */
+function bvDibujar(cv, d, { foto, logo }) {
+  const W = 1920; const H = 1080; const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = '#003463'; ctx.fillRect(0, 0, W, H);
+  if (foto) { const s = Math.max(W / foto.naturalWidth, H / foto.naturalHeight); const iw = foto.naturalWidth * s; const ih = foto.naturalHeight * s; ctx.drawImage(foto, W - iw, (H - ih) / 2, iw, ih); }
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  g.addColorStop(0, 'rgba(0,38,74,.97)'); g.addColorStop(0.34, 'rgba(0,45,88,.93)'); g.addColorStop(0.5, 'rgba(0,52,99,.55)'); g.addColorStop(0.62, 'rgba(0,52,99,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const X = 110; const o = d.meta ? -60 : 0;
+  const espaciado = (t, x, y, sp) => { for (const c of t) { ctx.fillText(c, x, y); x += ctx.measureText(c).width + sp; } };
+  if (logo) ctx.drawImage(logo, X, 110 + o, 360, 360 * 151 / 537);
+  // Píldora
+  ctx.font = '600 21px Poppins, sans-serif'; const pt = 'INFORME A DIRECTIVOS'; const pw = ctx.measureText(pt).width + 48;
+  ctx.fillStyle = '#3085AC'; ctx.beginPath(); ctx.roundRect(X, 270 + o, pw, 48, 24); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(pt, X + 24, 295 + o); ctx.textBaseline = 'alphabetic';
+  // Título en una o dos líneas
+  ctx.font = '700 64px Poppins, sans-serif';
+  const lineas = ['']; for (const p of (d.titulo || '¡Seguimos creciendo juntos!').split(' ')) { const t = `${lineas.at(-1)} ${p}`.trim(); if (ctx.measureText(t).width > 820 && lineas.at(-1)) lineas.push(p); else lineas[lineas.length - 1] = t; }
+  lineas.slice(0, 2).forEach((l, i) => { let x = X; for (const w of l.split(' ')) { ctx.fillStyle = /crec/i.test(w) ? '#8FD0F0' : '#fff'; ctx.fillText(w, x, 400 + o + i * 74); x += ctx.measureText(`${w} `).width; } });
+  const yb = lineas.length > 1 ? 0 : -74;
+  ctx.font = '600 25px Poppins, sans-serif'; ctx.fillStyle = '#A9D4EC'; espaciado('VENTAS NETAS ACTUALES', X, 555 + o + yb, 3);
+  const vt = bvRD(d.total); let fs = 112; ctx.font = `700 ${fs}px Poppins, sans-serif`;
+  while (ctx.measureText(vt).width > 760 && fs > 60) { fs -= 4; ctx.font = `700 ${fs}px Poppins, sans-serif`; }
+  ctx.font = '700 52px Poppins, sans-serif'; const cw = ctx.measureText('RD$').width; ctx.fillStyle = '#8FD0F0'; ctx.fillText('RD$', X, 652 + o + yb);
+  ctx.font = `700 ${fs}px Poppins, sans-serif`; ctx.fillStyle = '#fff'; ctx.fillText(vt, X + cw + 14, 600 + o + yb + fs * 0.92);
+  let y = 600 + o + yb + fs + 60;
+  ctx.fillStyle = '#3085AC'; ctx.beginPath(); ctx.arc(X + 6, y - 9, 6, 0, 7); ctx.fill();
+  let x = X + 26; for (const [t, fuerte] of [['Incluye ', false], ['pedidos pendientes', true], [` · Corte al ${bvFecha(d.fecha)}`, false]]) { ctx.font = `${fuerte ? 600 : 500} 25px Figtree, sans-serif`; ctx.fillStyle = fuerte ? '#fff' : '#D3E3F0'; ctx.fillText(t, x, y); x += ctx.measureText(t).width; }
+  if (d.meta) {
+    const bw = 780; const by = y + 82; const pct = Math.min(d.total / d.meta, 1);
+    ctx.font = '600 24px Poppins, sans-serif'; ctx.fillStyle = '#A9D4EC'; espaciado(`META RD$ ${bvRD(d.meta)}`, X, y + 62, 2);
+    ctx.font = '700 30px Poppins, sans-serif'; ctx.fillStyle = '#fff'; const pc = `${d.pct.toLocaleString('en-US', { maximumFractionDigits: 1 })} %`; ctx.fillText(pc, X + bw - ctx.measureText(pc).width, y + 62);
+    ctx.fillStyle = 'rgba(169,212,236,.22)'; ctx.beginPath(); ctx.roundRect(X, by, bw, 24, 12); ctx.fill();
+    const gg = ctx.createLinearGradient(X, 0, X + bw, 0); gg.addColorStop(0, '#3085AC'); gg.addColorStop(1, '#8FD0F0'); ctx.fillStyle = gg; ctx.beginPath(); ctx.roundRect(X, by, Math.max(bw * pct, 24), 24, 12); ctx.fill();
+    if (d.falta > 0) { ctx.font = '500 26px Figtree, sans-serif'; ctx.fillStyle = '#D3E3F0'; const a = 'Pendiente para la meta: '; ctx.fillText(a, X, by + 70); const aw = ctx.measureText(a).width; ctx.font = '700 30px Poppins, sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText(`RD$ ${bvRD(d.falta)}`, X + aw, by + 71); }
+    else { ctx.font = '700 28px Poppins, sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText('¡Meta alcanzada!', X, by + 70); }
+    y = by + 90;
+  }
+  y += 70;
+  const gp = ctx.createLinearGradient(X, 0, X + 180, 0); gp.addColorStop(0, '#3085AC'); gp.addColorStop(1, '#8FD0F0'); ctx.fillStyle = gp; ctx.beginPath(); ctx.roundRect(X, y, 180, 5, 3); ctx.fill();
+  const pie = d.pie || 'Gracias a cada territorio y a todo el equipo: ¡vamos por más!'; const k = pie.indexOf(':');
+  ctx.font = '600 25px Figtree, sans-serif'; ctx.fillStyle = '#fff';
+  if (k > 0) { const a = pie.slice(0, k + 1); ctx.fillText(a, X, y + 50); const aw = ctx.measureText(a).width; ctx.font = '500 25px Figtree, sans-serif'; ctx.fillStyle = '#A9D4EC'; ctx.fillText(pie.slice(k + 1), X + aw, y + 50); }
+  else ctx.fillText(pie, X, y + 50);
+}
+const bvTexto = (d) => [`Ventas netas FERSUAZ al ${bvFecha(d.fecha)}: RD$ ${bvRD(d.total)}.`, `Reporte de territorios: RD$ ${bvRD(d.ventas)}. Pedidos pendientes: RD$ ${bvRD(d.pendientes)}.`,
+  ...(d.meta ? [d.falta > 0 ? `Meta: RD$ ${bvRD(d.meta)} (${d.pct} % cumplido). Pendiente para la meta: RD$ ${bvRD(d.falta)}.` : `Meta de RD$ ${bvRD(d.meta)} alcanzada (${d.pct} %).`] : [])].join('\n');
+const bvBlob = (cv) => new Promise((ok) => cv.toBlob(ok, 'image/png'));
+function bvBajar(blob, nombre) { const u = URL.createObjectURL(blob); const a = h('a', { href: u, download: nombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+/** WhatsApp: en el celular se comparte la imagen con el texto; en la computadora se descarga la imagen y se abre WhatsApp con el texto. */
+async function bvWhatsapp(blob, d) {
+  const nombre = `Banner ventas FERSUAZ ${d.fecha}.png`; const texto = bvTexto(d);
+  const file = new File([blob], nombre, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], text: texto }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  bvBajar(blob, nombre);
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  aviso('Se descargó el banner y se abrió WhatsApp con el texto: adjunta la imagen en el chat.', 'info');
+}
+
+V.bannerVentas = async () => {
+  const periodo = param('mes') || undefined;
+  const [r, rec] = await Promise.all([api('GET', `/api/banner-ventas${periodo ? `?periodo=${periodo}` : ''}`), bvCargarRecursos()]);
+  const nomMes = (p) => `${BV_MESES[Number(p.slice(5)) - 1]} ${p.slice(0, 4)}`;
+  const selMes = h('select', { id: 'bv-mes' }, ...[...new Set([r.periodo, ...r.meses])].sort().reverse().map((p) => h('option', { value: p, selected: p === r.periodo }, nomMes(p))));
+  selMes.addEventListener('change', () => irA('bannerVentas', { mes: selMes.value }));
+  const cabMes = h('div', { class: 'field bv-mes' }, h('label', { for: 'bv-mes' }, 'Mes'), selMes);
+  if (!r.reporte) {
+    return vista('Banner de ventas', 'El banner para directivos con las ventas hasta el momento, la meta y lo que falta.', cabMes,
+      h('div', { class: 'tarjeta vacio' }, h('strong', {}, `Aún no hay reporte de territorios publicado de ${nomMes(r.periodo)}`),
+        'Las ventas del banner salen del reporte de territorios publicado (venta bruta menos nota de crédito). Súbelo y publícalo, y vuelve aquí.',
+        h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#desReportes' }, 'Ir a Carga de reportes'))));
+  }
+  const rep = r.reporte; const sg = r.sugerido;
+  const cv = h('canvas', { width: 1920, height: 1080, class: 'bv-lienzo', role: 'img', 'aria-label': 'Vista previa del banner de ventas' });
+  const fPend = campo('pendientes', 'Pedidos pendientes (RD$)', { inputmode: 'decimal', autocomplete: 'off', value: bvRD(sg.pendientes ?? 0) }, 'Solo alimentan este banner.');
+  const fMeta = campo('meta', 'Meta del mes (RD$)', { inputmode: 'decimal', autocomplete: 'off', value: sg.meta ? bvRD(sg.meta) : '', placeholder: 'Opcional' }, sg.metaFuente === 'general' ? 'Sugerida: la meta general del mes.' : '');
+  const fTit = campo('titulo', 'Mensaje principal', { value: sg.titulo ?? '¡Seguimos creciendo juntos!', maxlength: 40 });
+  const fPie = campo('pie', 'Frase de cierre', { value: sg.pie ?? 'Gracias a cada territorio y a todo el equipo: ¡vamos por más!', maxlength: 90 });
+  const inp = (f) => f.querySelector('input');
+  const chkEnviar = h('input', { type: 'checkbox', id: 'bv-enviar', checked: r.enviarAlActualizar && r.correos.length > 0, disabled: !r.correos.length });
+  const resumen = h('dl', { class: 'bv-resumen', 'aria-live': 'polite' });
+  const datos = () => {
+    const pendientes = bvMonto(inp(fPend).value) ?? 0; const meta = bvMonto(inp(fMeta).value);
+    const total = Math.round((rep.ventas + pendientes) * 100) / 100;
+    const falta = meta ? Math.max(Math.round((meta - total) * 100) / 100, 0) : null;
+    return { ventas: rep.ventas, pendientes, total, meta: meta || null, falta, pct: meta ? Math.round((total / meta) * 1000) / 10 : null, fecha: r.hoy, titulo: inp(fTit).value.trim(), pie: inp(fPie).value.trim() };
+  };
+  const pintar = () => {
+    const d = datos(); bvDibujar(cv, d, rec);
+    const fila = (t, v, clase) => [h('dt', {}, t), h('dd', { class: clase || null }, v)];
+    resumen.replaceChildren(...fila('Venta bruta', `RD$ ${bvRD(rep.bruta)}`), ...fila('Nota de crédito', `− RD$ ${bvRD(rep.notaCredito)}`), ...fila('Ventas del reporte', `RD$ ${bvRD(rep.ventas)}`),
+      ...fila('Pedidos pendientes', `+ RD$ ${bvRD(d.pendientes)}`), ...fila('Ventas netas actuales', `RD$ ${bvRD(d.total)}`, 'bv-total'),
+      ...(d.meta ? [...fila('Cumplido', `${d.pct} %`, d.falta > 0 ? '' : 'bv-lograda'), ...fila(d.falta > 0 ? 'Pendiente para la meta' : 'Meta', d.falta > 0 ? `RD$ ${bvRD(d.falta)}` : 'Alcanzada', d.falta > 0 ? 'bv-falta' : 'bv-lograda')] : []));
+  };
+  [fPend, fMeta, fTit, fPie].forEach((f) => inp(f).addEventListener('input', pintar));
+  [fPend, fMeta].forEach((f) => inp(f).addEventListener('change', () => { const v = bvMonto(inp(f).value); if (v != null) inp(f).value = bvRD(v); pintar(); }));
+  pintar();
+
+  const form = h('form', { class: 'tarjeta bv-form', novalidate: true },
+    h('h2', {}, 'Actualizar'),
+    h('p', { class: 'hint' }, `Ventas del reporte publicado de ${nomMes(r.periodo)}, versión ${rep.version}${rep.fecha ? `, con datos al ${bvFecha(rep.fecha)}` : ''}.`),
+    fPend, fMeta, resumen,
+    h('details', { class: 'bv-textos' }, h('summary', {}, 'Textos del banner'), fTit, fPie),
+    h('label', { class: 'check', for: 'bv-enviar' }, chkEnviar, h('span', {}, r.correos.length ? `Enviar por correo a la lista (${r.correos.length}) al actualizar` : 'Enviar por correo (agrega correos a la lista primero)')),
+    h('p', { class: 'error', dataset: { for: 'imagen' } }),
+    h('div', { class: 'acciones' },
+      h('button', { class: 'btn', type: 'submit' }, 'Actualizar banner'),
+      h('button', { class: 'btn-sec', type: 'button', onclick: async () => bvBajar(await bvBlob(cv), `Banner ventas FERSUAZ ${r.hoy}.png`) }, 'Descargar PNG'),
+      h('button', { class: 'btn-sec bv-wa', type: 'button', onclick: async () => bvWhatsapp(await bvBlob(cv), datos()) }, 'Compartir por WhatsApp')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = datos(); const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      const base64 = await archivoB64(await bvBlob(cv));
+      accionPendiente = null; avisosEnPausa = true;
+      const x = await api('POST', '/api/banner-ventas', { periodo: r.periodo, pendientes: d.pendientes, meta: d.meta, titulo: d.titulo, pie: d.pie, ventasVistas: rep.ventas, enviar: chkEnviar.checked, imagen: { base64 } });
+      avisosEnPausa = false;
+      aviso(x.envio ? `Listo: banner actualizado y enviado a ${x.envio.enviados} correo(s)${x.envio.fallidos.length ? `. No se pudo enviar a: ${x.envio.fallidos.join(', ')}` : ''}.` : 'Listo: banner actualizado.', x.envio?.fallidos.length ? 'info' : 'ok');
+      router();
+    } catch (err) { avisosEnPausa = false; mostrarErrores(form, err); aviso(err.message, 'error'); btn.disabled = false; }
+  });
+
+  // Lista de correos
+  const filas = h('div', { class: 'bv-correos' }); const lista = r.correos.map((c) => ({ ...c }));
+  const pintarCorreos = () => filas.replaceChildren(...lista.map((c, i) => h('div', { class: 'bv-correo' },
+    h('input', { 'aria-label': `Nombre ${i + 1}`, placeholder: 'Nombre (opcional)', value: c.nombre ?? '', oninput: (e) => { c.nombre = e.target.value; } }),
+    h('input', { type: 'email', 'aria-label': `Correo ${i + 1}`, placeholder: 'correo@ejemplo.com', value: c.email ?? '', oninput: (e) => { c.email = e.target.value; } }),
+    h('button', { type: 'button', class: 'btn-sec btn-peq', 'aria-label': `Quitar correo ${i + 1}`, onclick: () => { lista.splice(i, 1); pintarCorreos(); } }, 'Quitar'))),
+  !lista.length ? h('p', { class: 'hint' }, 'Todavía no hay correos en la lista.') : '');
+  pintarCorreos();
+  const chkAuto = h('input', { type: 'checkbox', id: 'bv-auto', checked: r.enviarAlActualizar });
+  const formCorreos = h('form', { class: 'tarjeta bv-lista', novalidate: true },
+    h('h2', {}, 'Lista de envío por correo'),
+    !r.correoActivo ? h('div', { class: 'aviso info' }, 'El envío de correos no está activo en el servidor. La lista se guarda, pero no saldrán correos hasta activarlo.') : null,
+    filas, h('p', { class: 'error', dataset: { for: 'correos' } }),
+    h('label', { class: 'check', for: 'bv-auto' }, chkAuto, h('span', {}, 'Enviar automáticamente cada vez que se actualice el banner')),
+    h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn-sec', onclick: () => { lista.push({ nombre: '', email: '' }); pintarCorreos(); filas.querySelector('.bv-correo:last-child input')?.focus(); } }, '+ Agregar correo'),
+      h('button', { type: 'submit', class: 'btn' }, 'Guardar lista')));
+  formCorreos.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('POST', '/api/banner-ventas/correos', { correos: lista.filter((c) => String(c.email ?? '').trim()), enviarAlActualizar: chkAuto.checked }); router(); }
+    catch (err) { mostrarErrores(formCorreos, err); aviso(err.message, 'error'); }
+  });
+
+  // Historial
+  const bajarGuardado = async (b) => {
+    try { const res = await fetch(`${API}/api/banner-ventas/${b.id}/imagen`, { headers: { authorization: `Bearer ${token()}` } }); if (!res.ok) throw new Error('No se pudo descargar el banner.'); bvBajar(await res.blob(), `Banner ventas FERSUAZ ${b.fecha}.png`); }
+    catch (e) { aviso(e.message, 'error'); }
+  };
+  const cols = [
+    { t: 'Fecha', v: (b) => [bvFecha(b.fecha), h('small', { style: 'display:block;color:var(--texto-2)' }, b.por ?? '')] },
+    { t: 'Ventas netas', v: (b) => h('strong', {}, `RD$ ${bvRD(b.total)}`) },
+    { t: 'Pedidos pendientes', v: (b) => `RD$ ${bvRD(b.pendientes)}` },
+    { t: 'Meta', v: (b) => (b.meta ? [`RD$ ${bvRD(b.meta)}`, h('small', { style: 'display:block;color:var(--texto-2)' }, b.falta > 0 ? `Faltan RD$ ${bvRD(b.falta)}` : 'Alcanzada')] : '—') },
+    { t: 'Correos', v: (b) => (b.envios.length ? `${b.envios.at(-1).enviados} enviado(s)${b.envios.length > 1 ? `, ${b.envios.length} veces` : ''}` : 'No enviado') },
+    { t: '', exportar: false, v: (b) => h('div', { class: 'acciones' },
+      b.conImagen ? h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => bajarGuardado(b) }, 'Descargar') : null,
+      b.conImagen && r.correos.length ? h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => {
+        if (!(await confirmar('Reenviar este banner', `Se envía a los ${r.correos.length} correo(s) de la lista.`, { okTexto: 'Reenviar' }))) return;
+        try { accionPendiente = null; avisosEnPausa = true; const x = await api('POST', `/api/banner-ventas/${b.id}/enviar`); avisosEnPausa = false; aviso(`Listo: enviado a ${x.envio.enviados} correo(s).`, 'ok'); router(); } catch (e) { avisosEnPausa = false; aviso(e.message, 'error'); }
+      } }, 'Reenviar') : null) },
+  ];
+
+  return vista('Banner de ventas', 'El banner para directivos: ventas del reporte de territorios publicado (venta bruta menos nota de crédito) más los pedidos pendientes, con la meta y lo que falta.',
+    cabMes,
+    r.reporteNuevo ? h('div', { class: 'aviso info' }, `Se publicó una versión nueva del reporte (versión ${rep.version}) después del último banner. Revisa los pedidos pendientes y actualiza.`) : null,
+    h('div', { class: 'bv-grid' }, h('div', { class: 'bv-prev' }, cv), form),
+    formCorreos,
+    h('section', { class: 'tarjeta', 'aria-labelledby': 'bv-hist-t' }, h('h2', { id: 'bv-hist-t' }, 'Actualizaciones de este mes'),
+      tabla(cols, r.historial, ['Todavía no se ha actualizado el banner este mes', 'Escribe los pedidos pendientes y pulsa Actualizar banner.'], { porPagina: 15 })));
 };
 
 // ---------------------------------------------------------------- tour guiado
