@@ -756,7 +756,9 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         if (!ficha) throw new HttpError(409, 'Tu cuenta de médico no tiene ficha. Pide a la gerencia que la revise.');
         const lugares = ficha.lugares ?? [];
         lugar = (input.establecimientoId ? lugares.find((l) => l.establecimientoId === input.establecimientoId) : lugares[0]) ?? null;
-        if (!lugar) e.establecimientoId = 'Elige uno de tus lugares de trabajo.';
+        if (!lugar && input.establecimientoId) e.establecimientoId = 'Elige uno de tus lugares de trabajo.';
+        // Sin lugares registrados todavía: la receta se recibe igual (la gerencia completa la ficha después).
+        else if (!lugar) lugar = { establecimientoId: null, provincia: ficha.provincia || 'Por confirmar', municipio: ficha.municipio || 'Por confirmar' };
         fecha = input.fecha ?? hoy();
         if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha de la receta.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.';
         // Mes calendario cerrado: el médico ya no carga recetas de ese mes (cuentan para el mes en curso).

@@ -34,7 +34,7 @@ import { createLectorIA } from './lector-ia.js';
 import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
-import { createMedicos, pareceMedico } from './medicos.js';
+import { createMedicos, pareceMedico, POR_CONFIRMAR } from './medicos.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
@@ -1010,6 +1010,20 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { raw: f };
   });
 
+  // Todo médico activo trabaja sin esperar su ficha: si no tiene, se le crea una provisional (datos "Por confirmar")
+  // la primera vez que entra, y se avisa a la gerencia para completarla o unirla a una ficha que ya exista.
+  const conFicha = new Set();
+  async function asegurarFichaMedico(me) {
+    if (me?.role !== 'medico' || me.status !== 'activo' || conFicha.has(me.id)) return;
+    const ya = (await data.list('medicos')).some((m) => m.usuarioId === me.id);
+    if (!ya) {
+      const m = await data.insert('medicos', { nombre: me.fullName, usuarioId: me.id, especialidad: POR_CONFIRMAR, provincia: POR_CONFIRMAR, municipio: POR_CONFIRMAR, estado: 'validado', fuente: 'registro', lugares: [] });
+      await store.addAudit({ actorId: me.id, action: 'medico_ficha_automatica', entity: 'medico', entityId: m.id, after: { usuarioId: me.id, nombre: me.fullName } });
+      try { await n.notificarRoles(['administrador', 'gerencia'], { tipo: 'medico', titulo: 'Ficha de médico creada automáticamente', texto: `${me.fullName} entró sin ficha y se le creó una provisional para que pueda trabajar. Complétala (especialidad y lugar) o únela a su ficha si ya existía.`, enlace: `#catalogo?ver=medicos&q=${encodeURIComponent(me.fullName)}` }, { conCorreo: false }); } catch (e) { console.error('Aviso de ficha automática:', e.message); }
+    }
+    conFicha.add(me.id);
+  }
+
   const manejador = async (req, res) => {
     const origin = req.headers.origin;
     const url = new URL(req.url, 'http://localhost');
@@ -1031,6 +1045,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
         if (me.debeCambiarClave && !['/api/auth/me', '/api/auth/cambiar-clave'].includes(url.pathname)) return send(res, 403, { error: 'Cambia tu contraseña temporal para continuar.', cambiarClave: true }, origin);
         // Correo sin verificar (si la administración lo activó): solo puede pedir el código, escribirlo o corregir su correo.
         else if (!['/api/auth/me', '/api/auth/verificar-correo', '/api/auth/verificar-correo/enviar', '/api/auth/mis-datos', '/api/auth/cambiar-clave'].includes(url.pathname) && await verifCorreo.requiere(me)) return send(res, 403, { error: 'Verifica tu correo para continuar.', verificarCorreo: true }, origin);
+        // Un fallo al crear la ficha nunca bloquea al médico.
+        else await asegurarFichaMedico(me).catch((e) => console.error('Ficha automática:', e.message));
       }
       const body = req.method === 'POST' ? await readJson(req, o.limite ?? MAX_BODY) : {};
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || null;
