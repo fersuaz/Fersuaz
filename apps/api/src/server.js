@@ -36,6 +36,7 @@ import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico, POR_CONFIRMAR } from './medicos.js';
 import { createTour } from './tour.js';
+import { createVacaciones } from './vacaciones.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
@@ -720,6 +721,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { hechos: r.hechos, errores: r.errores };
   }, { limite: 512 * 1024 });
   // Médico: su ficha (especialidad y lugares de trabajo)
+  // Vacaciones del equipo: cada persona las activa o desactiva; la gerencia ve el conteo por grupo.
+  const vacaciones = createVacaciones({ data, users: store, audit: (e) => store.addAudit(e), notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), now: now ?? (() => new Date()) });
+  ruta('GET', '/api/vacaciones/mia', async ({ me }) => vacaciones.mia(me));
+  ruta('POST', '/api/vacaciones', async ({ me, body }) => vacaciones.activar(me, body ?? {}));
+  ruta('POST', '/api/vacaciones/desactivar', async ({ me }) => vacaciones.desactivar(me));
+  ruta('GET', '/api/vacaciones/equipo', async ({ me }) => vacaciones.equipo(me));
+  ruta('POST', /^\/api\/vacaciones\/([\w-]+)\/recetas$/, async ({ me, p, body }) => vacaciones.permitirRecetas(me, p[1], body ?? {}));
+  ruta('POST', /^\/api\/vacaciones\/([\w-]+)\/recetas$/, async ({ me, p, body }) => vacaciones.permitirRecetas(me, p[1], body ?? {}));
   // Tour guiado: cada persona lo pausa o lo reactiva para sí misma.
   const tour = createTour({ data, now: now ?? (() => new Date()) });
   ruta('GET', '/api/tour', async ({ me }) => tour.ver(me));

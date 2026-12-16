@@ -1,7 +1,7 @@
 // Tour guiado del panel: los pasos de cada rol, en el orden en que se trabaja.
 // Cada paso apunta a una pantalla del menú (id). Si la persona no tiene esa pantalla en su menú, el paso no sale.
 // Solo texto: el recorrido lo arma panel.js. Para cambiar el contenido, se edita aquí y se sube VERSION_TOUR.
-export const VERSION_TOUR = 1;
+export const VERSION_TOUR = 2;
 
 const INICIO_COMUN = {
   titulo: 'Bienvenido a FERSUAZ.NET',
@@ -20,7 +20,7 @@ const FIN_COMUN = {
 };
 
 const MEDICO = [
-  { id: 'inicio', titulo: 'Inicio', texto: 'Tu resumen: cómo vas este mes con tus recetas y tu aporte, y lo que te falta.' },
+  { id: 'inicio', titulo: 'Inicio', texto: 'Tu resumen: cómo vas este mes con tus recetas y tu aporte, y lo que te falta.', pasos: ['Si te vas de vacaciones, actívalas en la tarjeta «Tu estado»: eliges el día en que sales y el día en que regresas. Arriba a la derecha siempre ves si estás «Activo» o de «Vacaciones».'] },
   { id: 'miApoyo', titulo: 'Mi apoyo', texto: 'El programa de apoyo de FERSUAZ contigo: tu modalidad de aporte y en qué estado está.', pasos: ['Revisa tu modalidad (anual, mensual o por rango).', 'Si quieres cambiarla, envía la solicitud desde aquí: la gerencia la revisa y te avisa por la campana.'] },
   { id: 'miAnual', titulo: 'Mi aporte anual', texto: 'Tus metas del año, tu categoría y lo que llevas ganado mes a mes.' },
   { id: 'miMensual', titulo: 'Mi aporte mensual', texto: 'Tu monto fijo de cada mes y si el mes ya está listo para pagarse.' },
@@ -39,7 +39,7 @@ const MEDICO = [
 ];
 
 const DEPENDIENTE = [
-  { id: 'inicio', titulo: 'Inicio', texto: 'Tu avance del mes: lo que llevas vendido y lo que te falta para tu meta.' },
+  { id: 'inicio', titulo: 'Inicio', texto: 'Tu avance del mes: lo que llevas vendido y lo que te falta para tu meta.', pasos: ['Si te vas de vacaciones, actívalas en la tarjeta «Tu estado»: eliges el día en que sales y el día en que regresas. Arriba a la derecha siempre ves si estás «Activo» o de «Vacaciones».'] },
   { id: 'voucher', titulo: 'Cargar vouchers', texto: 'Cada venta de un medicamento FERSUAZ se registra con la foto de su voucher.', pasos: [
     'Toma una foto clara del voucher o la factura, donde se lea la fecha y el total.',
     'Marca los medicamentos FERSUAZ que se vendieron y sus cantidades.',
@@ -52,7 +52,7 @@ const DEPENDIENTE = [
 ];
 
 const REPRESENTANTE = [
-  { id: 'inicio', titulo: 'Inicio', texto: 'Tu día: lo que tienes programado, tus avisos y cómo vas con tus metas.' },
+  { id: 'inicio', titulo: 'Inicio', texto: 'Tu día: lo que tienes programado, tus avisos y cómo vas con tus metas.', pasos: ['Si te vas de vacaciones, actívalas en la tarjeta «Tu estado»: eliges el día en que sales y el día en que regresas. Arriba a la derecha siempre ves si estás «Activo» o de «Vacaciones». Se avisa a tu supervisor y a la gerencia.'] },
   { id: 'miRuta', titulo: 'Mi ruta', texto: 'Tu plan del mes: dónde trabajas cada mañana y cada tarde. Lo programa la gerencia.', pasos: ['Revísala al empezar la semana.', 'Si un día no puedes cumplirla, avísale a tu supervisor antes.'] },
   { id: 'operativo', titulo: 'Operativo de hoy', texto: 'Registra cada centro donde trabajas hoy. Las recetas se cargan dentro de ese centro.', pasos: ['Al llegar al centro, ábrelo aquí.', 'Luego carga las recetas de ese centro.', 'Repite con cada centro del día.'] },
   { id: 'receta', titulo: 'Cargar recetas', texto: 'Sube la foto de cada prescripción con sus medicamentos.', pasos: [
@@ -107,6 +107,7 @@ const DIRECCION = [
   { id: 'viaticos', titulo: 'Presupuestos', texto: 'Los viáticos del mes de todo el equipo: solicitado, entregado y justificado. Siempre separados del salario.' },
   { id: 'revisionGlobal', titulo: 'Revisión global', texto: 'Las recetas, los vouchers y los reportes que esperan revisión, en un solo lugar.', pasos: ['Abre cada uno y compara la foto con lo registrado.', 'Aprueba, o rechaza con el motivo. Si se puede corregir, márcalo como corregible.'] },
   { id: 'representantes', titulo: 'Representantes', texto: 'El equipo: sus datos, su zona, su vehículo y su contraseña inicial.' },
+  { id: 'vacacionesEquipo', titulo: 'Vacaciones del equipo', texto: 'Cuántos médicos, representantes, dependientes y encargados de farmacia están activos y cuántos de vacaciones hoy.', pasos: ['Toca una tarjeta para ver solo ese grupo.', 'Usa el buscador y el botón Filtros (grupo, provincia, puesto, cuándo regresan).', 'Cada persona activa sus vacaciones en su panel; el día de su regreso vuelve a activo sola.'] },
   { id: 'establecimientos', titulo: 'Establecimientos', texto: 'Hospitales, clínicas y farmacias. Valida lo que agregan el equipo y los médicos.' },
   { id: 'catalogo', titulo: 'Catálogo', texto: 'Medicamentos, farmacias y médicos. En Médicos completas las fichas creadas automáticamente («Por confirmar») o las unes con la ficha que ya existía.' },
   { id: 'metas', titulo: 'Metas', texto: 'Las metas del mes por representante.' },

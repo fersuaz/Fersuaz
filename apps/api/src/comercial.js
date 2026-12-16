@@ -10,6 +10,7 @@ import { guardarAdjunto } from './adjuntos.js';
 import { claveMed, codigoMed, gruposRepetidos } from './medicamentos-dup.js';
 import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
 import { provinciaOficial, municipioOficial, dentroDeZona } from './territorio.js';
+import { vacacionesDelMedico, fechaCorta } from './vacaciones.js';
 
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
 export const esActivo = (u) => u && u.status === STATUS.ACTIVO;
@@ -787,6 +788,11 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (input.adjunto) huella = esHuella(input.fotoHuella) ? input.fotoHuella : createHash('sha256').update(Buffer.from(String(input.adjunto.base64 ?? ''), 'base64')).digest('hex');
       const dhash = input.adjunto && esDhash(input.fotoDhash) ? input.fotoDhash : null;
       if (medicoCuenta && !input.adjunto) e.adjunto = 'Sube la foto de la receta.';
+      // Médico de vacaciones: nadie más carga recetas a su nombre con fecha de esos días (salvo desbloqueo).
+      if (!medicoCuenta && med && !e.medicoId && !e.fecha) {
+        const vac = await vacacionesDelMedico(data, med, fecha);
+        if (vac) e.medicoId = `${med.nombre} está de vacaciones del ${fechaCorta(vac.desde)} al ${fechaCorta(vac.hasta)}: no se reciben recetas a su nombre con fecha de esos días. Si es un error, abre un ticket con el botón Ayuda.`;
+      }
       if (Object.keys(e).length) invalido(e);
       const repetida = (huella || dhash) && buscarRepetida((await data.list('recetas')).filter((r) => r.estado !== 'rechazada'), { huella, dhash });
       if (repetida) throw new HttpError(409, textoRepetida(repetida, 'receta', actor.id), { adjunto: 'Foto repetida.' });
