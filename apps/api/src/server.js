@@ -35,6 +35,7 @@ import { createAltaRepresentantes } from './representantes.js';
 import { createBanco, BANCOS, TIPOS_CUENTA, BANCOS_MEDICO } from './banco.js';
 import { createTienda } from './tienda.js';
 import { createMedicos, pareceMedico, POR_CONFIRMAR } from './medicos.js';
+import { createTour } from './tour.js';
 import { createMedicosDup } from './medicos-dup.js';
 import { createReportesFarmacia } from './reportes-farmacia.js';
 import { createFinanzas } from './finanzas.js';
@@ -719,6 +720,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { hechos: r.hechos, errores: r.errores };
   }, { limite: 512 * 1024 });
   // Médico: su ficha (especialidad y lugares de trabajo)
+  // Tour guiado: cada persona lo pausa o lo reactiva para sí misma.
+  const tour = createTour({ data, now: now ?? (() => new Date()) });
+  ruta('GET', '/api/tour', async ({ me }) => tour.ver(me));
+  ruta('POST', '/api/tour', async ({ me, body }) => tour.guardar(me, body ?? {}));
   ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.deCuenta(me.id); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
   ruta('POST', '/api/medico/perfil', async ({ me, body }) => {
     const item = await medicos.actualizarMiPerfil(me, body ?? {});
