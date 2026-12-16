@@ -2965,3 +2965,57 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 }
 @media (prefers-reduced-motion: reduce) { .tour-foco, .tour-tarjeta, .tour-prog-relleno { transition: none; } }
 .tour-capa.sin-mov .tour-foco, .tour-capa.sin-mov .tour-tarjeta { transition: none; }
+
+/* ---------------------------------------------------------------- vacaciones */
+.vac-etiqueta { display: inline-flex; align-items: center; min-height: 32px; padding: 0 .75rem; margin-right: .5rem; border-radius: 999px; font-size: .82rem; font-weight: 600; color: #fff; background: var(--marino); text-decoration: none; white-space: nowrap; align-self: center; }
+.vac-etiqueta.vacaciones { background: var(--celeste-texto); }
+.vac-etiqueta:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
+.vac-franja { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; background: var(--celeste-texto); color: #fff; border-radius: 14px; padding: .75rem 1rem; margin-bottom: 1.25rem; }
+.vac-franja a { color: #fff; font-weight: 600; }
+.vac-tarjeta { border: 2px solid var(--marino); }
+.vac-tarjeta.vacaciones { background: var(--marino); color: #fff; }
+.vac-tarjeta.vacaciones .vac-sub, .vac-tarjeta.vacaciones .vac-texto, .vac-tarjeta.vacaciones dt { color: #fff; }
+.vac-tarjeta.vacaciones .vac-estado { color: #fff; }
+.vac-tarjeta.programada { border-color: var(--celeste-texto); }
+.vac-sub { margin: 0; font-size: .9rem; color: var(--texto-2); }
+.vac-estado { margin: .1rem 0 0; font-family: var(--serif); font-weight: 600; font-size: 1.4rem; color: var(--marino); }
+.vac-texto { margin: .75rem 0; color: var(--texto-2); line-height: 1.5; }
+.vac-fechas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: .9rem 0; }
+.vac-fechas div { background: var(--panel); border-radius: 12px; padding: .6rem .8rem; }
+.vac-tarjeta.vacaciones .vac-fechas div { background: rgba(255,255,255,.14); }
+.vac-fechas dt { font-size: .82rem; color: var(--texto-2); }
+.vac-fechas dd { margin: .1rem 0 0; font-weight: 600; }
+.vac-btn { width: 100%; min-height: 48px; }
+.vac-tarjeta.vacaciones .vac-btn { background: #fff; color: var(--marino); border-color: #fff; }
+.vac-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.vac-tile { text-align: left; font: inherit; color: var(--tinta); background: #fff; border: 1px solid var(--linea); border-radius: 18px; padding: 1.1rem; display: flex; flex-direction: column; gap: .7rem; cursor: pointer; }
+.vac-tile.sel { border: 2px solid var(--marino); }
+.vac-tile:focus-visible { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
+.vac-tile-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; align-items: baseline; }
+.vac-tile-nom { font-family: var(--serif); font-weight: 600; font-size: 1.1rem; color: var(--marino); }
+.vac-tile-tot, .vac-tile-prog { font-size: .85rem; color: var(--texto-2); }
+.vac-tile-nums { display: flex; gap: 1.4rem; }
+.vac-tile-nums span { display: flex; flex-direction: column; }
+.vac-tile-nums b { font-family: var(--serif); font-weight: 600; font-size: 2rem; line-height: 1.1; }
+.vac-tile-nums b.act { color: var(--marino); } .vac-tile-nums b.vac { color: var(--celeste-texto); }
+.vac-tile-nums small { font-size: .85rem; color: var(--texto-2); }
+.vac-barra { display: flex; gap: 2px; height: 10px; border-radius: 6px; overflow: hidden; background: var(--panel); }
+.vac-barra .act { background: var(--marino); } .vac-barra .vac { background: var(--celeste); min-width: 6px; }
+.vac-cuerpo { display: flex; flex-wrap: wrap; gap: 1.25rem; align-items: flex-start; }
+.vac-lista { flex: 999 1 560px; min-width: 0; }
+.vac-regresan { flex: 1 1 260px; max-width: 360px; }
+.vac-regresan ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .8rem; }
+.vac-regresan li { display: flex; flex-direction: column; gap: .15rem; }
+.vac-regresan li > span:first-child { flex: 1; min-width: 0; }
+.vac-regresan small { display: block; color: var(--texto-2); }
+.vac-dia { color: var(--celeste-texto); font-weight: 600; white-space: nowrap; }
+.vac-lista-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .9rem; }
+.vac-lista-cab h2 { margin: 0; }
+.vac-busqueda { display: flex; gap: .6rem; flex-wrap: wrap; }
+.vac-buscar { flex: 1 1 260px; min-height: 46px; border: 1px solid var(--linea); border-radius: 12px; padding: 0 .9rem; font: inherit; }
+.vac-btn-filtros { min-height: 46px; }
+.vac-filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .75rem; align-items: end; background: var(--panel); border-radius: 14px; padding: 1rem; margin-top: .75rem; }
+.vac-filtros .field { margin: 0; }
+.vac-chip.vacaciones, .vac-chip.programada { background: var(--panel); color: var(--celeste-texto); }
+.vac-chip.activo { background: var(--marino); color: #fff; }
+@media (max-width: 767px) { .vac-etiqueta { font-size: .75rem; padding: 0 .6rem; min-height: 28px; margin-right: .35rem; } }

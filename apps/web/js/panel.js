@@ -6596,7 +6596,7 @@ V.cuenta = async () => {
     if (!fn.fechaNacimiento.value) { aviso('Elige tu fecha de nacimiento.', 'error'); fn.fechaNacimiento.focus(); return; }
     if (await enviar(fn, bn, () => api('POST', '/api/auth/mis-datos', { fechaNacimiento: fn.fechaNacimiento.value }))) router();
   });
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fn, fc);
+  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', yo.vacaciones?.puede ? tarjetaVacaciones() : null, ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fn, fc);
 };
 /** Metas por etapas (gestión): reglas para todos y la meta de cada visitador o PVC. Se recalcula al escribir. */
 V.metasEtapas = async () => {
@@ -8871,7 +8871,7 @@ const FIN_ACCION = {
   cuenta_banco_medico_registrada: 'Registró la cuenta de banco de un médico', cuenta_banco_medico_actualizada: 'Cambió la cuenta de banco de un médico',
   cuenta_banco_farmacia_registrada: 'Registró la cuenta de banco de una farmacia', cuenta_banco_farmacia_actualizada: 'Cambió la cuenta de banco de una farmacia',
   reporte_farmacia_aprobado: 'Aprobó un reporte de farmacia', reporte_farmacia_rechazado: 'Rechazó un reporte de farmacia', finanzas_cuenta_vista: 'Abrió la cuenta de banco para pagar',
-  comision_pagada: 'Registró el pago de una comisión', pagos_en_lote: 'Pagó de una vez lo marcado en el reporte de pagos', finanzas_reporte_bancario: 'Abrió el reporte de pagos con datos bancarios',
+  comision_pagada: 'Registró el pago de una comisión', vacaciones_activadas: 'Activó sus vacaciones', vacaciones_desactivadas: 'Desactivó sus vacaciones', vacaciones_recetas_permitidas: 'Permitió las recetas de un médico de vacaciones', vacaciones_recetas_bloqueadas: 'Bloqueó las recetas de un médico de vacaciones', pagos_en_lote: 'Pagó de una vez lo marcado en el reporte de pagos', finanzas_reporte_bancario: 'Abrió el reporte de pagos con datos bancarios',
   login: 'Entró al sistema', logout: 'Salió del sistema',
 };
 const accionFin = (a) => FIN_ACCION[a.action] ?? a.action.replace(/_/g, ' ');
@@ -9252,12 +9252,13 @@ V.finActividad = async () => {
 };
 
 V.inicio = async () => {
-  if (yo.role === 'finanzas') return [h('div', { class: 'inicio' }, inicioFinanzas(await api('GET', '/api/finanzas/panel')))];
+  if (yo.role === 'finanzas') { const pf = inicioFinanzas(await api('GET', '/api/finanzas/panel')); if (yo.vacaciones?.puede) pf.splice(2, 0, tarjetaVacaciones()); return [h('div', { class: 'inicio' }, pf)]; }
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
   // Tarea pendiente: datos por completar (recetas sin médico o lugar; vouchers sin medicamentos).
   const tarea = ['representante', 'dependiente'].includes(r.tipo) ? await tareaDatosPendientes() : null;
   if (tarea && Array.isArray(partes)) partes.splice(1, 0, tarea);
+  if (yo.vacaciones?.puede && Array.isArray(partes)) partes.splice(1, 0, tarjetaVacaciones());
   return [h('div', { class: 'inicio' }, partes)];
 };
 
@@ -9290,6 +9291,7 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  vacacionesEquipo: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   cumpleanos: '<path d="M5 11.5h14v8.5H5z"/><path d="M3.5 8h17v3.5h-17z"/><path d="M12 8v12"/><path d="M12 8c-1.5-3-5-3.2-5-1.2C7 8 9.5 8 12 8Zm0 0c1.5-3 5-3.2 5-1.2C17 8 14.5 8 12 8Z"/>',
   misMeses: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><path d="m9 14.5 2 2 4-4"/>',
   miApoyo: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/><path d="m9.5 11.5 1.8 1.8 3.3-3.6"/>',
@@ -10157,7 +10159,7 @@ function menuPara(u) {
   if (!G) return [[null, [['inicio', 'Inicio']]]];
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
-    ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
+    ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
@@ -10296,6 +10298,7 @@ async function router() {
   if (!nodos.length) return; // la vista redirigió a otra dirección
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
   cont.replaceChildren(...nodos);
+  franjaVacaciones(cont);
   pintarBanners(cont, id);
   aplicarBusquedaGeneral(cont);
   abrirSoporteDesdeEnlace();
@@ -10858,7 +10861,7 @@ V.soporte = async () => {
     h('div', { class: 'sop-filtros' }, segEstado, segRol, selPos ? h('div', { style: 'max-width:20rem' }, selPos) : null), filas);
 };
 /** Al llegar desde una notificación de respuesta (#inicio?soporte=id), abre ese ticket. */
-function abrirSoporteDesdeEnlace() { const id = param('soporte'); if (id && sopAbrir) sopAbrir(id); }
+function abrirSoporteDesdeEnlace() { const id = param('soporte'); if (id && sopAbrir) sopAbrir(id); else if (param('ayuda') === '1') document.querySelector('.soporte-flotante')?.click(); }
 
 // ---------------------------------------------------------------- buscador general del encabezado
 /**
@@ -10959,6 +10962,165 @@ function aplicarBusquedaGeneral(cont) {
   setTimeout(() => { el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); }, 60);
   setTimeout(() => el.classList.remove('buscado'), 4000);
 }
+
+// ---------------------------------------------------------------- vacaciones
+// Cada representante, médico o dependiente activa o desactiva sus vacaciones (tarjeta en Inicio y en Mi cuenta).
+// Su estado se ve siempre: etiqueta arriba a la derecha y, de vacaciones, una franja en cada pantalla.
+const ESTADO_VAC = { vacaciones: 'De vacaciones', programada: 'Vacaciones programadas', activo: 'Activo' };
+const fechaLarga = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
+async function cargarVacaciones() {
+  try { yo.vacaciones = await api('GET', '/api/vacaciones/mia'); } catch { yo.vacaciones = null; }
+  pintarEtiquetaVac();
+}
+function pintarEtiquetaVac() {
+  let el = $('#vac-etiqueta');
+  if (!yo.vacaciones?.puede) { el?.remove(); return; }
+  const e = yo.vacaciones.estado;
+  if (!el) { el = h('a', { id: 'vac-etiqueta', href: '#inicio' }); $('#topbar-campana')?.prepend(el); }
+  // Programada: hoy todavía trabaja, así que su etiqueta dice Activo (la tarjeta de Inicio muestra las fechas).
+  el.className = `vac-etiqueta ${e === 'vacaciones' ? 'vacaciones' : 'activo'}`;
+  el.textContent = e === 'vacaciones' ? 'Vacaciones' : 'Activo';
+  el.setAttribute('aria-label', `Tu estado: ${ESTADO_VAC[e]}. Cambiarlo en Inicio`);
+}
+function franjaVacaciones(cont) {
+  cont.querySelector('.vac-franja')?.remove();
+  const v = yo.vacaciones; if (!v?.puede || v.estado !== 'vacaciones') return;
+  cont.prepend(h('div', { class: 'vac-franja', role: 'status' }, h('strong', {}, `Estás de vacaciones hasta el ${fechaLarga(v.actual.hasta)}`), h('a', { href: '#inicio' }, 'Desactivar')));
+}
+function tarjetaVacaciones() {
+  const caja = h('section', { class: 'tarjeta vac-tarjeta', 'aria-labelledby': 'vac-t' });
+  const pintar = () => {
+    const v = yo.vacaciones; const e = v.estado; const a = v.actual;
+    caja.className = `tarjeta vac-tarjeta ${e}`;
+    const cab = h('div', { class: 'vac-cab' }, h('div', {}, h('p', { id: 'vac-t', class: 'vac-sub' }, 'Tu estado'), h('p', { class: 'vac-estado' }, ESTADO_VAC[e])));
+    if (e === 'activo') {
+      caja.replaceChildren(cab, h('p', { class: 'vac-texto' }, ['representante', 'supervisor'].includes(yo.role) ? '¿Te vas de vacaciones? Escribe desde y hasta cuándo: se avisa a tu supervisor y a la gerencia.' : '¿Te vas de vacaciones? Escribe desde y hasta cuándo para que FERSUAZ lo sepa.'),
+        h('button', { type: 'button', class: 'btn vac-btn', onclick: formulario }, 'Activar vacaciones'));
+    } else {
+      caja.replaceChildren(...[cab, h('dl', { class: 'vac-fechas' },
+        h('div', {}, h('dt', {}, e === 'vacaciones' ? 'Saliste el' : 'Sales el'), h('dd', {}, fecha(a.desde))),
+        h('div', {}, h('dt', {}, 'Regresas el'), h('dd', {}, fecha(a.hasta)))),
+        e === 'programada' ? h('p', { class: 'vac-texto' }, `Se activan solas el ${fechaLarga(a.desde)} y vuelves a «Activo» el ${fechaLarga(a.hasta)}.`) : null,
+        a.nota ? h('p', { class: 'vac-texto' }, `Nota: ${a.nota}`) : null,
+        h('button', { type: 'button', class: 'btn-sec vac-btn', onclick: desactivar }, e === 'vacaciones' ? 'Desactivar vacaciones' : 'Cancelar vacaciones')].filter(Boolean));
+    }
+  };
+  async function formulario() {
+    // Las dos fechas son obligatorias (día, mes y año): el sistema activa y desactiva las vacaciones solo en esas fechas.
+    let vals = { desde: '', hasta: '', nota: '' };
+    for (;;) {
+      const r = await confirmar('Activar vacaciones', `Escribe el día en que sales y el día en que regresas, con el año. Ese día de salida pasas a «De vacaciones» y el día de regreso vuelves a «Activo», sin hacer nada. ${['representante', 'supervisor'].includes(yo.role) ? 'Se avisa a tu supervisor y a la gerencia.' : 'Se avisa a la gerencia.'}`,
+        { okTexto: 'Confirmar vacaciones', campos: [{ name: 'desde', label: 'Salgo el (obligatorio)', type: 'date', value: vals.desde }, { name: 'hasta', label: 'Regreso el (obligatorio)', type: 'date', value: vals.hasta }, { name: 'nota', label: 'Nota (opcional)', value: vals.nota }] });
+      if (!r) return;
+      vals = r;
+      if (!r.desde || !r.hasta) { aviso('Escribe las dos fechas, con el año: el día en que sales y el día en que regresas.', 'error'); continue; }
+      try {
+        accionPendiente = null; yo.vacaciones = await api('POST', '/api/vacaciones', r);
+        const a = yo.vacaciones.actual;
+        aviso(yo.vacaciones.estado === 'vacaciones' ? `¡Felices vacaciones! Regresas el ${fechaLarga(a.hasta)}.` : `Listo. Del ${fechaLarga(a.desde)} al ${fechaLarga(a.hasta)}. Se activan y se desactivan solas.`, 'ok');
+        pintar(); pintarEtiquetaVac(); franjaVacaciones($('#vista')); return;
+      } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+    }
+  }
+  async function desactivar() {
+    const prog = yo.vacaciones.estado === 'programada';
+    if (!(await confirmar(prog ? '¿Cancelar tus vacaciones?' : '¿Desactivar tus vacaciones?', prog ? 'Se avisa que ya no saldrás en esas fechas.' : 'Vuelves a «Activo» desde hoy. Se avisa que regresaste.', { okTexto: prog ? 'Cancelar vacaciones' : 'Desactivar vacaciones' }))) return;
+    try { accionPendiente = null; yo.vacaciones = await api('POST', '/api/vacaciones/desactivar'); aviso('Listo. Tu estado es Activo.', 'ok'); pintar(); pintarEtiquetaVac(); franjaVacaciones($('#vista')); }
+    catch (e) { aviso(e.message, 'error'); }
+  }
+  pintar();
+  return caja;
+}
+
+/** Vacaciones del equipo (gerencia, administración, supervisores): conteo por grupo, buscador y filtros. */
+V.vacacionesEquipo = async () => {
+  const r = await api('GET', '/api/vacaciones/equipo');
+  const st = { q: param('q') || '', grupo: param('grupo') || '', estado: param('estado') || (param('q') ? 'todos' : 'vacaciones'), provincia: '', regresan: '', puesto: '' };
+  const GN = Object.fromEntries(r.grupos.map((g) => [g.id, g.nombre]));
+  const finSemana = (() => { const d = new Date(`${r.hoy}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 7); return d.toISOString().slice(0, 10); })();
+  const finMes = `${r.hoy.slice(0, 7)}-31`;
+  const tiles = h('div', { class: 'vac-tiles' });
+  const pintarTiles = () => tiles.replaceChildren(...r.grupos.map((g) => {
+    const sel = st.grupo === g.id;
+    return h('button', { type: 'button', class: `vac-tile${sel ? ' sel' : ''}`, 'aria-pressed': String(sel), onclick: () => { st.grupo = sel ? '' : g.id; selGrupo.value = st.grupo; pintarTodo(); } },
+      h('span', { class: 'vac-tile-cab' }, h('span', { class: 'vac-tile-nom' }, g.nombre), h('span', { class: 'vac-tile-tot' }, `${fmtN.format(g.total)} en total`)),
+      h('span', { class: 'vac-tile-nums' },
+        h('span', {}, h('b', { class: 'act' }, fmtN.format(g.activos)), h('small', {}, 'Activos')),
+        h('span', {}, h('b', { class: 'vac' }, fmtN.format(g.vacaciones)), h('small', {}, 'De vacaciones'))),
+      h('span', { class: 'vac-barra', role: 'img', 'aria-label': `${g.activos} activos y ${g.vacaciones} de vacaciones` },
+        h('span', { class: 'act', style: `flex:${g.activos} 1 0` }), g.vacaciones ? h('span', { class: 'vac', style: `flex:${g.vacaciones} 1 0` }) : null),
+      g.programadas ? h('small', { class: 'vac-tile-prog' }, `${fmtN.format(g.programadas)} con vacaciones programadas`) : null);
+  }));
+  // Buscador con filtro avanzado, en el mismo lugar que la lista.
+  const buscar = h('input', { type: 'search', id: 'vac-q', class: 'vac-buscar', value: st.q, placeholder: 'Buscar por nombre, correo, provincia o farmacia…', autocomplete: 'off', enterkeyhint: 'search' });
+  buscar.addEventListener('input', () => { st.q = buscar.value; pintarLista(); });
+  const sel = (id, etq, opciones, k) => { const x = h('select', { id }, ...opciones.map(([v, l]) => h('option', { value: v }, l))); x.value = st[k]; x.addEventListener('change', () => { st[k] = x.value; pintarTodo(); }); return [h('label', { for: id }, etq), x]; };
+  const [lGrupo, selGrupo] = sel('vac-f-grupo', 'Grupo', [['', 'Todos los grupos'], ...r.grupos.map((g) => [g.id, g.nombre])], 'grupo');
+  const [lProv, selProv] = sel('vac-f-prov', 'Provincia', [['', 'Todas las provincias'], ...r.provincias.map((p) => [p, p])], 'provincia');
+  const [lReg, selReg] = sel('vac-f-reg', 'Regresan', [['', 'Cualquier fecha'], ['semana', 'En los próximos 7 días'], ['mes', 'Este mes']], 'regresan');
+  const puestos = [...new Set(r.personas.map((p) => p.puesto).filter(Boolean))].sort();
+  const [lPuesto, selPuesto] = sel('vac-f-puesto', 'Puesto', [['', 'Todos los puestos'], ...puestos.map((p) => [p, p])], 'puesto');
+  const nFiltros = () => ['grupo', 'provincia', 'regresan', 'puesto'].filter((k) => st[k]).length;
+  const btnFiltros = h('button', { type: 'button', class: 'btn-sec vac-btn-filtros', 'aria-expanded': 'false', 'aria-controls': 'vac-filtros' });
+  const panel = h('div', { id: 'vac-filtros', class: 'vac-filtros', hidden: true },
+    h('div', { class: 'field' }, lGrupo, selGrupo), h('div', { class: 'field' }, lProv, selProv), h('div', { class: 'field' }, lReg, selReg), puestos.length ? h('div', { class: 'field' }, lPuesto, selPuesto) : null,
+    h('button', { type: 'button', class: 'btn-enlace', onclick: () => { Object.assign(st, { grupo: '', provincia: '', regresan: '', puesto: '', q: '' }); buscar.value = ''; [selGrupo, selProv, selReg, selPuesto].forEach((x) => { x.value = ''; }); pintarTodo(); } }, 'Quitar filtros'));
+  btnFiltros.addEventListener('click', () => { panel.hidden = !panel.hidden; btnFiltros.setAttribute('aria-expanded', String(!panel.hidden)); });
+  const estados = h('div');
+  const titulo = h('h2', { id: 'vac-lista-t' });
+  const resultado = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const cuerpo = h('div');
+  const zona = (p) => [p.farmacia, p.municipio, p.provincia].filter(Boolean).join(', ') || 'Sin zona registrada';
+  const chip = (p) => h('span', { class: `chip vac-chip ${p.estado}` }, ESTADO_VAC[p.estado]);
+  const fc = (iso) => h('span', { style: 'white-space:nowrap' }, new Date(`${iso}T12:00:00`).toLocaleDateString('es-DO', { day: 'numeric', month: 'short', year: 'numeric' }).replace(' de ', ' ').replace(' de ', ' '));
+  const permitir = (p) => h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => {
+    const si = !p.recetasPermitidas;
+    if (!(await confirmar(si ? `¿Permitir recetas de ${p.nombre}?` : `¿Bloquear otra vez las recetas de ${p.nombre}?`, si ? 'Úsalo solo si sus vacaciones fueron un error: los representantes podrán cargar recetas a su nombre en esas fechas.' : 'En sus días de vacaciones no se recibirán recetas a su nombre.', { okTexto: si ? 'Permitir recetas' : 'Bloquear recetas' }))) return;
+    try { accionPendiente = null; await api('POST', `/api/vacaciones/${p.vacacionId}/recetas`, { permitir: si }); aviso(si ? 'Listo. Se permiten sus recetas.' : 'Listo. Sus recetas quedan bloqueadas en esas fechas.', 'ok'); router(); }
+    catch (e) { aviso(e.message, 'error'); }
+  } }, p.recetasPermitidas ? 'Bloquear recetas' : 'Permitir recetas');
+  const cols = [
+    { t: 'Nombre', filtro: false, v: (p) => [h('strong', {}, p.nombre), p.correo ? h('small', { style: 'display:block;color:var(--texto-2)' }, p.correo) : null] },
+    { t: 'Estado', filtro: false, v: (p) => [chip(p), p.nota ? h('small', { style: 'display:block;color:var(--texto-2);margin-top:.25rem' }, p.nota) : null,
+      p.grupo === 'medicos' && p.vacacionId ? h('small', { style: 'display:block;color:var(--texto-2);margin-top:.25rem' }, p.recetasPermitidas ? 'Recetas permitidas' : 'Recetas bloqueadas') : null] },
+    { t: 'Grupo', filtro: false, v: (p) => [GN[p.grupo], p.puesto ? h('small', { style: 'display:block;color:var(--texto-2)' }, p.puesto) : null] },
+    { t: 'Zona', filtro: false, v: zona },
+    { t: 'Desde', filtro: false, v: (p) => (p.desde ? fc(p.desde) : '—') },
+    { t: 'Regresa', filtro: false, v: (p) => (p.hasta ? [fc(p.hasta), p.diasParaRegresar != null ? h('small', { style: 'display:block;color:var(--texto-2)' }, p.diasParaRegresar === 1 ? 'Mañana' : `En ${p.diasParaRegresar} días`) : null] : '—') },
+    ...(yo.role === 'administrador' ? [{ t: '', exportar: false, v: (p) => (p.grupo === 'medicos' && p.vacacionId ? permitir(p) : '') }] : []),
+  ];
+  const filtrar = () => {
+    const q = sinTilde(st.q).trim().split(/\s+/).filter(Boolean);
+    return r.personas.filter((p) => (!st.grupo || p.grupo === st.grupo) && (st.estado === 'todos' || p.estado === st.estado) && (!st.provincia || p.provincia === st.provincia) && (!st.puesto || p.puesto === st.puesto)
+      && (!st.regresan || (p.hasta && p.estado !== 'activo' && p.hasta <= (st.regresan === 'semana' ? finSemana : finMes)))
+      && (!q.length || (() => { const t = sinTilde([p.nombre, p.correo, p.provincia, p.municipio, p.farmacia, p.puesto, GN[p.grupo]].filter(Boolean).join(' ')); return q.every((w) => t.includes(w)); })()));
+  };
+  function pintarLista() {
+    const fs = filtrar();
+    const base = { vacaciones: 'De vacaciones hoy', programada: 'Vacaciones programadas', activo: 'Activos hoy', todos: 'Todo el equipo' }[st.estado];
+    titulo.textContent = st.grupo ? `${base}: ${GN[st.grupo]}` : base;
+    resultado.textContent = `${fmtN.format(fs.length)} persona(s)`;
+    const n = nFiltros(); btnFiltros.textContent = n ? `Filtros (${n})` : 'Filtros';
+    cuerpo.replaceChildren(tabla(cols, fs, st.estado === 'vacaciones' && !st.q && !n ? ['Nadie está de vacaciones hoy', 'Cuando alguien active sus vacaciones, aparece aquí.'] : ['Nadie coincide con la búsqueda', 'Prueba con otro nombre o quita algún filtro.'],
+      { porPagina: 1000, exportar: { nombre: 'vacaciones-equipo', titulo: titulo.textContent } }));
+  }
+  function pintarTodo() {
+    estados.replaceChildren(segmentos('Qué mostrar', [['vacaciones', 'De vacaciones'], ['programada', 'Programadas'], ['activo', 'Activos'], ['todos', 'Todos']], st.estado, (id) => { st.estado = id; pintarTodo(); }));
+    pintarTiles(); pintarLista();
+  }
+  const regresan = r.personas.filter((p) => p.estado === 'vacaciones' && p.hasta <= finSemana);
+  pintarTodo();
+  return vista('Vacaciones del equipo', 'Quién está trabajando y quién está de vacaciones hoy, por grupo. Cada persona activa o desactiva sus vacaciones en su panel; el día de su regreso vuelve a activo sola.',
+    tiles,
+    h('div', { class: 'vac-cuerpo' },
+      h('section', { class: 'tarjeta vac-lista', 'aria-labelledby': 'vac-lista-t' },
+        h('div', { class: 'vac-lista-cab' }, titulo, estados),
+        h('div', { class: 'vac-busqueda' }, h('label', { for: 'vac-q', class: 'sr-only' }, 'Buscar en el equipo'), buscar, btnFiltros),
+        panel, resultado, cuerpo),
+      h('aside', { class: 'tarjeta vac-regresan', 'aria-labelledby': 'vac-reg-t' }, h('h2', { id: 'vac-reg-t' }, 'Regresan esta semana'),
+        regresan.length ? h('ul', {}, ...regresan.map((p) => h('li', {}, h('span', {}, h('strong', {}, p.nombre), h('small', {}, [GN[p.grupo], p.provincia].filter(Boolean).join(', '))), h('span', { class: 'vac-dia' }, fecha(p.hasta)))))
+          : h('p', { class: 'hint' }, 'Nadie regresa en los próximos 7 días.'))));
+};
 
 // ---------------------------------------------------------------- tour guiado
 // Sale al entrar (una vez por sesión) hasta que la persona lo pausa. Se vuelve a ver en Tu cuenta → Ver el tour.
@@ -11078,6 +11240,7 @@ $('#salir').addEventListener('click', salir);
   if (yo.verificarCorreo) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaVerificarCorreo()); return; }
   if (yo.role === 'medico') { try { const r = await api('GET', '/api/aportes/mios'); yo.aportes = r.items; yo.aporteElegido = r.elegido ?? null; yo.aporteSolicitud = r.solicitud ?? null; } catch { yo.aportes = []; } }
   secciones = menuPara(yo);
+  if (['representante', 'medico', 'dependiente', 'supervisor', 'gerencia', 'finanzas'].includes(yo.role)) await cargarVacaciones();
   addEventListener('hashchange', router);
   router();
   campana();
