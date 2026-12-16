@@ -164,6 +164,13 @@ test('PDF del cronograma con la identidad de FERSUAZ y correo con el PDF adjunto
     assert.equal(correos.length, 3);
     assert.ok(correos.every((m) => m.adjuntos?.[0]?.tipo === 'application/pdf' && m.adjuntos[0].buf.subarray(0, 5).toString() === '%PDF-'), 'cada correo lleva el PDF');
     assert.equal(correos[0].adjuntos[0].nombre, 'Cronograma - Reunión de cierre (Ejemplo).pdf');
+    // Anfitrión y presentador: en la vista, en el mensaje y en el PDF
+    const c2 = (await call('POST', `/api/cronogramas-trabajo/${c.id}`, { titulo: 'Reunión de cierre (Ejemplo)', tipo: 'semanal', fecha: '2027-01-05', horaInicio: '09:00', actividades: [{ actividad: 'Bienvenida', minutos: 10 }],
+      destinatarios: [{ usuarioId: vis.u.id, correo: true }], personas: { anfitrion: { nombre: 'Ana Ejemplo', posicion: 'Gerente Comercial' }, presentador: { nombre: 'Luis Ejemplo', posicion: '' } } }, ger.t)).body.item;
+    assert.deepEqual([c2.anfitrion, c2.presentador], [{ nombre: 'Ana Ejemplo', posicion: 'Gerente Comercial' }, { nombre: 'Luis Ejemplo', posicion: null }]);
+    assert.equal((await call('POST', `/api/cronogramas-trabajo/${c.id}`, { titulo: 'X Ejemplo', tipo: 'semanal', fecha: '2027-01-05', actividades: [{ actividad: 'A', minutos: 5 }], personas: { presentador: { posicion: 'Supervisor' } } }, ger.t)).status, 422, 'posición sin nombre');
+    correos.length = 0; await call('POST', `/api/cronogramas-trabajo/${c.id}/notificar`, null, ger.t); await new Promise((r) => setTimeout(r, 50));
+    assert.match(correos[0].texto, /Anfitrión: Ana Ejemplo \(Gerente Comercial\)/);
     const d = await call('GET', `/api/cronogramas-trabajo/${c.id}/documento`, null, vis.t);
     assert.equal(d.status, 200); assert.equal(d.tipo, 'application/pdf');
     assert.equal((await call('GET', `/api/cronogramas-trabajo/${c.id}/documento`)).status, 401);

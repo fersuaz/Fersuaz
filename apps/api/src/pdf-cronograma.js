@@ -91,6 +91,19 @@ export function pdfCronograma(c, { generado = new Date() } = {}) {
   for (const [k, v] of datos) {
     for (const [i, l] of partir(v, 11, A4.w - 2 * M - 100).entries()) { espacio(16); if (!i) texto(k, M, y, 10, { negrita: true, color: COLOR.secundario }); texto(l, M + 100, y, 11); y -= 15; }
   }
+  // Anfitrión y presentador: nombre y, debajo, su posición.
+  const pers = [['ANFITRIÓN', c.anfitrion], ['PRESENTADOR', c.presentador]].filter(([, p]) => p?.nombre);
+  if (pers.length) {
+    y -= 18; espacio(64); const ancho = (A4.w - 2 * M - 12) / 2;
+    pers.forEach(([etq, p], i) => {
+      const x = M + i * (ancho + 12);
+      rect(x, y - 34, ancho, 48, COLOR.panel); rect(x, y - 34, 3, 48, COLOR.celeste);
+      texto(etq, x + 12, y, 8, { negrita: true, color: COLOR.celeste });
+      texto(partir(p.nombre, 11.5, ancho - 22, true)[0], x + 12, y - 15, 11.5, { negrita: true, color: COLOR.marino });
+      if (p.posicion) texto(partir(p.posicion, 9.5, ancho - 22)[0], x + 12, y - 28, 9.5, { color: COLOR.secundario });
+    });
+    y -= 48;
+  }
   y -= 8; linea(M, y, A4.w - M, y, COLOR.celeste, 1.2); y -= 22;
 
   // Tabla de actividades
