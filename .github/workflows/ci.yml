@@ -10,7 +10,8 @@ jobs:
     defaults: { run: { working-directory: apps/api } }
     services:
       postgres:
-        image: postgres:18
+        # Copia oficial de Docker en Amazon ECR: no depende del límite de descargas de Docker Hub.
+        image: public.ecr.aws/docker/library/postgres:18
         env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: fersuaz }
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
