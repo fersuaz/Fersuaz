@@ -333,5 +333,13 @@ export function createInventarioZona({ data, users, audit, hoy, notificar = asyn
     return { mes: m, farmacias: filas, alertas: alertas.map(({ porFarmacia, ...x }) => x), diasPorActualizar: DIAS_POR_ACTUALIZAR };
   }
 
-  return { contar, vista, farmaciasVisibles, farmacia, listaConteo, reposicion, avisoVenta, avisoSinContar };
+  /**
+   * Stock esperado de cada farmacia y medicamento (último conteo + colocado − vendido con voucher aprobado).
+   * Devuelve (farmaciaId, medicamentoId) → unidades, o null si nunca se contó ni se colocó.
+   */
+  async function stockMapa() {
+    const c = await cargar();
+    return (fid, mid) => (c.invPor.has(k(fid, mid)) || c.ventasPor.has(k(fid, mid)) ? sitDe(c, fid, mid).deberia : null);
+  }
+  return { contar, vista, farmaciasVisibles, farmacia, listaConteo, reposicion, avisoVenta, avisoSinContar, stockMapa };
 }
