@@ -2896,9 +2896,83 @@ V.territorio = async () => {
     { t: 'Centro', v: (x) => [x.centro ?? '', sub(x.zona)] }, { t: 'Recetas', num: true, v: (x) => fmtN.format(x.recetas) }, { t: 'Unidades', num: true, v: (x) => fmtN.format(x.unidades) },
     { t: 'Volumen', num: true, v: (x) => RD(x.volumen) }, { t: 'Última receta', v: (x) => (x.ultima ? fecha(x.ultima) : '') },
   ], r.ranking, ['Sin recetas este mes', ''], { exportar: { nombre: `ranking-medicos-${mes}`, titulo: `Médicos que más recetan ${mes}` } })));
-  return vistaS('territorio', ['provincias', 'detalle', 'farmacias', 'medicamentos', 'municipios', 'medicos'], r.soloMiZona ? 'Movimiento de mi zona' : 'Movimiento por territorio',
+  bloques.push(S('proyeccion', 'Proyección de ventas', await seccionProyeccion(mes, prov)));
+  return vistaS('territorio', ['proyeccion', 'provincias', 'detalle', 'farmacias', 'medicamentos', 'municipios', 'medicos'], r.soloMiZona ? 'Movimiento de mi zona' : 'Movimiento por territorio',
     `${r.soloMiZona ? 'Solo las provincias y municipios de tu zona. ' : ''}Qué medicamentos y cuánto volumen se movió en cada provincia y municipio: lo recetado (precio del catálogo), lo vendido en las farmacias según los vouchers y lo vendido por el laboratorio.`, ...bloques);
 };
+
+// ---------------------------------------------------------------- proyección de ventas (Movimiento por territorio)
+// Cuánto se puede vender por provincia: lo vendido de verdad (vouchers aprobados) es lo seguro; lo recetado es el
+// potencial; la diferencia es lo que falta por vender. Todo a precio del catálogo FERSUAZ (el monto real aparte).
+const HORIZONTE_TXT = { diaria: 'Diaria', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' };
+async function seccionProyeccion(mes, prov) {
+  const base = ['mes', '30', '90'].includes(param('base')) ? param('base') : 'mes';
+  const hz = HORIZONTE_TXT[param('horizonte')] ? param('horizonte') : 'mensual';
+  const vendedor = param('vendedor') || '';
+  let r;
+  try { r = await api('GET', `/api/reportes/territorio/proyeccion?${new URLSearchParams({ mes, base, ...(prov ? { provincia: prov } : {}), ...(vendedor ? { vendedor } : {}) })}`); }
+  catch (e) { return [h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No pudimos calcular la proyección'), e.message)]; }
+  const ir = (cambios) => irA('territorio', { mes, ...(prov ? { provincia: prov } : {}), base, horizonte: hz, ...(vendedor ? { vendedor } : {}), sec: 'proyeccion', ...cambios });
+  const controles = h('div', { class: 'py-controles' },
+    h('div', {}, h('p', { class: 'py-etq' }, 'Período base'), segmentos('Período base', [['mes', 'Este mes'], ['30', 'Últimos 30 días'], ['90', 'Últimos 90 días']], base, (id) => ir({ base: id }))),
+    h('div', {}, h('p', { class: 'py-etq' }, 'Proyección'), segmentos('Horizonte de la proyección', Object.entries(HORIZONTE_TXT), hz, (id) => ir({ horizonte: id }))),
+    r.vendedores?.length ? (() => { const sel = h('select', { id: 'py-vendedor' }, h('option', { value: '' }, 'Todos (sin filtrar por vendedor)'), ...r.vendedores.map((v) => h('option', { value: v.id }, `${v.nombre} (${v.posicion})`))); sel.value = vendedor;
+      sel.addEventListener('change', () => ir({ vendedor: sel.value || undefined, provincia: undefined })); return h('div', { class: 'field py-vend' }, h('label', { for: 'py-vendedor' }, 'Vendedor: clientes de su zona'), sel); })() : null);
+  if (r.vendedor?.sinZona) return [controles, h('div', { class: 'tarjeta vacio' }, h('strong', {}, `${r.vendedor.nombre} no tiene zona asignada`), 'Asígnale sus provincias y municipios en Representantes para ver la proyección de sus clientes.')];
+  const t = r.totales; const P = (o) => o[hz];
+  const nota = `Base: ${fecha(r.ini)} al ${fecha(r.fin)} (${fmtN.format(r.dias)} día(s)). Ritmo diario × ${{ diaria: 1, semanal: 7, quincenal: 15, mensual: 30 }[hz]} días.`;
+  const cifras = h('dl', { class: 'rejilla kpi-cifras' },
+    kpi(`Venta segura (${HORIZONTE_TXT[hz].toLowerCase()})`, RD(P(t.seguro)), 'Según lo vendido en vouchers aprobados', { destacada: true }),
+    kpi(`Potencial (${HORIZONTE_TXT[hz].toLowerCase()})`, RD(P(t.potencial)), 'Según lo recetado por los médicos'),
+    kpi(`Por vender (${HORIZONTE_TXT[hz].toLowerCase()})`, RD(P(t.porVender)), 'Recetas que no se ven vendidas', { alerta: P(t.porVender) > 0 }),
+    kpi('Conversión', t.conversion == null ? '—' : `${fmtN.format(t.conversion)} %`, 'Vendido ÷ recetado, a precio de catálogo'),
+    kpi('Por confirmar', RD(t.porConfirmar), 'Vouchers en revisión: no cuentan todavía'));
+  const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
+  const tituloBase = `${r.vendedor ? `Clientes de ${r.vendedor.nombre}` : prov || 'Todas las provincias'}, proyección ${HORIZONTE_TXT[hz].toLowerCase()}`;
+  const colsProv = [
+    { t: 'Provincia', v: (x) => h('button', { type: 'button', class: 'btn-enlace', onclick: () => ir({ provincia: x.provincia }) }, x.provincia), f: (x) => x.provincia },
+    { t: 'Recetado', num: true, v: (x) => [RD(x.volumenRecetado), sub(`${fmtN.format(x.recetadas)} cajas, ${fmtN.format(x.recetas)} receta(s)`)] },
+    { t: 'Vendido (vouchers)', num: true, v: (x) => [RD(x.volumenVendido), sub(`${fmtN.format(x.vendidas)} cajas; real ${RD(x.montoReal)}`)] },
+    { t: 'Conversión', num: true, v: (x) => (x.conversion == null ? '—' : `${fmtN.format(x.conversion)} %`) },
+    { t: 'Seguro', num: true, v: (x) => h('strong', {}, RD(P(x.seguro))) },
+    { t: 'Potencial', num: true, v: (x) => RD(P(x.potencial)) },
+    { t: 'Por vender', num: true, v: (x) => RD(P(x.porVender)) },
+    { t: 'Farmacias', num: true, v: (x) => fmtN.format(x.farmaciasConVenta) },
+  ];
+  const resumenExp = (fs) => [['Seguro', RD(fs.reduce((a, x) => a + P(x.seguro), 0))], ['Potencial', RD(fs.reduce((a, x) => a + P(x.potencial), 0))], ['Por vender', RD(fs.reduce((a, x) => a + P(x.porVender), 0))]];
+  const archivo = `proyeccion-${(prov || (r.vendedor ? r.vendedor.nombre : 'todas')).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${hz}`;
+  const out = [controles, h('p', { class: 'hint' }, nota), cifras,
+    h('h2', { class: 'py-h2' }, 'Por provincia'), tabla(colsProv, r.porProvincia, ['Sin provincias', ''], { porPagina: 40, exportar: { nombre: archivo, titulo: tituloBase, resumen: resumenExp } })];
+  // Detalle: medicamentos y farmacias (con lo que hay que reponer). Se acumulan todas las farmacias del filtro.
+  const meds = new Map();
+  for (const x of r.porProvincia) for (const m of x.medicamentos) {
+    const a = meds.get(m.medicamentoId) ?? { ...m, seguro: { ...m.seguro }, potencial: { ...m.potencial }, provincias: 0 };
+    if (meds.has(m.medicamentoId)) { for (const k of ['recetadas', 'volumenRecetado', 'vendidas', 'volumenVendido', 'montoReal', 'brechaCajas']) a[k] += m[k]; for (const k of Object.keys(HORIZONTE_TXT)) { a.seguro[k] += m.seguro[k]; a.potencial[k] += m.potencial[k]; } }
+    a.provincias++; meds.set(m.medicamentoId, a);
+  }
+  out.push(h('h2', { class: 'py-h2' }, 'Por medicamento'), tabla([
+    { t: 'Medicamento', v: (m) => [h('strong', {}, m.medicamento), sub(`Precio catálogo ${RD(m.precio)}`)], f: (m) => m.medicamento },
+    { t: 'Recetado', num: true, v: (m) => [`${fmtN.format(m.recetadas)} cajas`, sub(RD(m.volumenRecetado))] },
+    { t: 'Vendido', num: true, v: (m) => [`${fmtN.format(m.vendidas)} cajas`, sub(RD(m.volumenVendido))] },
+    { t: 'Recetado sin vender', num: true, v: (m) => `${fmtN.format(m.brechaCajas)} cajas` },
+    { t: 'Seguro', num: true, v: (m) => h('strong', {}, RD(P(m.seguro))) },
+    { t: 'Potencial', num: true, v: (m) => RD(P(m.potencial)) },
+  ], [...meds.values()].sort((a, b) => P(b.potencial) - P(a.potencial)), ['No hay recetas ni ventas en este período', 'Cambia el período base o la provincia.'], { exportar: { nombre: `${archivo}-medicamentos`, titulo: `${tituloBase}: por medicamento` } }));
+  const filasF = r.porProvincia.flatMap((x) => x.farmacias.flatMap((f) => f.meds.map((m) => ({ provincia: x.provincia, farmacia: f.farmacia, municipio: f.municipio, ...m }))));
+  out.push(h('h2', { class: 'py-h2' }, 'Farmacias: vendido y por reponer'), h('p', { class: 'hint' }, 'Reponer = lo que esa farmacia venderá en 30 días a su ritmo actual, menos el stock esperado según su último conteo. Sin conteo, el stock se toma como cero.'),
+    tabla([
+      { t: 'Farmacia', v: (x) => [h('strong', {}, x.farmacia), sub(`${x.municipio}, ${x.provincia}`)], f: (x) => x.farmacia },
+      { t: 'Provincia', v: (x) => x.provincia, filtro: true },
+      { t: 'Medicamento', v: (x) => x.medicamento },
+      { t: 'Vendido', num: true, v: (x) => [`${fmtN.format(x.cajas)} cajas`, sub(RD(x.volumen))] },
+      { t: 'Unidades', num: true, v: (x) => fmtN.format(x.unidades) },
+      { t: 'Stock esperado', num: true, v: (x) => (x.sinConteo ? h('span', { class: 'hint' }, 'Sin conteo') : fmtN.format(x.stock)) },
+      { t: 'Venta en 30 días', num: true, v: (x) => fmtN.format(x.proyeccionMensual) },
+      { t: 'Reponer', num: true, v: (x) => h('strong', {}, fmtN.format(x.reponer)) },
+    ], filasF, ['Ninguna farmacia vendió en este período', 'Las ventas salen de los vouchers aprobados y de los reportes de farmacia aprobados.'],
+    { porPagina: 25, exportar: { nombre: `${archivo}-farmacias`, titulo: `${tituloBase}: farmacias y reposición`, resumen: (fs) => [['Farmacias', fmtN.format(new Set(fs.map((x) => x.farmacia)).size)], ['Unidades a reponer', fmtN.format(fs.reduce((a, x) => a + x.reponer, 0))], ['Vendido', RD(fs.reduce((a, x) => a + x.volumen, 0))]] } }));
+  return out;
+}
 
 // ---------------------------------------------------------------- metas
 const fmtMeta = (m, v) => (v == null ? '' : m.unidad === 'RD$' ? RD(v) : m.decimal ? fmtN.format(v) : fmtN.format(Math.round(v)));

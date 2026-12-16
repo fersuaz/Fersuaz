@@ -44,6 +44,7 @@ import { createFinanzas } from './finanzas.js';
 import { createPlanRuta } from './plan-ruta.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
+import { createProyeccion } from './proyeccion.js';
 import { createKpis } from './kpis.js';
 import { createAportes } from './aportes.js';
 import { createSugerencias } from './sugerencias.js';
@@ -220,6 +221,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   } });
   const desRes = createDesempenoResultados({ data, users: store, audit: (e) => store.addAudit(e), territorios: desTerr, hoy: () => hoyRD(now ? now() : new Date()), metasAuto: (p) => metasEtapas.porTerritorio(p) });
   const invZona = createInventarioZona({ data, users: store, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), notificar: (id, m) => n.notificar(id, m) });
+  const proyeccion = createProyeccion({ data, users: store, stockMapa: () => invZona.stockMapa(), hoy: () => hoyRD(now ? now() : new Date()) });
   const sugerencias = createSugerencias({ data, users: store, movimiento, metas, hoy: () => hoyRD(now ? now() : new Date()) });
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
@@ -552,6 +554,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
   ruta('GET', '/api/reportes/kpis', async ({ me, q }) => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined]))));
   ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));
+  // Proyección de ventas por provincia: recetado vs vendido (vouchers), diaria, semanal, quincenal y mensual.
+  ruta('GET', '/api/reportes/territorio/proyeccion', async ({ me, q }) => proyeccion.reporte(me, { mes: q.get('mes'), base: q.get('base') || 'mes', provincia: q.get('provincia') || undefined, vendedorId: q.get('vendedor') || undefined }));
   ruta('GET', '/api/metas', async ({ me }) => ({ item: await metas.verConfig(me) }));
   ruta('POST', '/api/metas/posicion', async ({ me, body }) => ({ item: await metas.guardarPosicion(me, body ?? {}) }));
   ruta('POST', '/api/metas/recetas', async ({ me, body }) => ({ item: await metas.activarRecetas(me, body ?? {}) }));
