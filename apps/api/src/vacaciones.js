@@ -159,3 +159,26 @@ export async function vacacionesDelMedico(data, medico, fecha) {
   const vs = await data.list('vacaciones', { usuarioId: medico.usuarioId });
   return vs.find((v) => v.estado === 'activa' && !v.recetasPermitidas && v.desde <= fecha && fecha < v.hasta) ?? null;
 }
+
+/**
+ * Aporte mensual: si las vacaciones de un médico duran más de 30 días, no se paga ningún mes que toquen.
+ * Solo lo ve la administración (al médico no se le informa la regla). Cuenta lo que duraron de verdad: si las
+ * desactivó antes, hasta ese día; si las canceló antes de salir, no cuentan. Devuelve Map(mes AAAA-MM → detalle).
+ */
+export const DIAS_SIN_APORTE = 30;
+export function mesesSinAporteMensual(vs) {
+  const out = new Map();
+  for (const v of vs) {
+    if (!ISO.test(String(v.desde)) || !ISO.test(String(v.hasta))) continue;
+    let fin = v.hasta;
+    if (v.estado === 'terminada' && v.motivoFin === 'manual' && v.terminadaAt) { const d = hoyRD(new Date(v.terminadaAt)); if (d < fin) fin = d; }
+    const n = dias(v.desde, fin);
+    if (n <= DIAS_SIN_APORTE) continue;
+    const ultimo = new Date(Date.parse(`${fin}T12:00:00Z`) - 86400000).toISOString().slice(0, 10); // último día de vacaciones
+    for (let m = v.desde.slice(0, 7); m <= ultimo.slice(0, 7);) {
+      if (!out.has(m)) out.set(m, { desde: v.desde, hasta: fin, dias: n });
+      const [y, mm] = m.split('-').map(Number); m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
+    }
+  }
+  return out;
+}

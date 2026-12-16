@@ -3019,3 +3019,4 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .vac-chip.vacaciones, .vac-chip.programada { background: var(--panel); color: var(--celeste-texto); }
 .vac-chip.activo { background: var(--marino); color: #fff; }
 @media (max-width: 767px) { .vac-etiqueta { font-size: .75rem; padding: 0 .6rem; min-height: 28px; margin-right: .35rem; } }
+.pm-pago.retenido { border-style: dashed; }
