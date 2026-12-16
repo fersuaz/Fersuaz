@@ -11,7 +11,7 @@ import { comisionReporte } from './reportes-farmacia.js';
 
 const VEN = ['finanzas', 'administrador', 'gerencia'];
 /** Acciones que forman la trazabilidad de pagos. */
-export const ACCIONES_FINANZAS = ['aporte_pagado', 'reporte_farmacia_pagado', 'comision_pagada', 'finanzas_reporte_bancario', 'cuenta_banco_medico_registrada', 'cuenta_banco_medico_actualizada',
+export const ACCIONES_FINANZAS = ['aporte_pagado', 'pagos_en_lote', 'reporte_farmacia_pagado', 'comision_pagada', 'finanzas_reporte_bancario', 'cuenta_banco_medico_registrada', 'cuenta_banco_medico_actualizada',
   'cuenta_banco_farmacia_registrada', 'cuenta_banco_farmacia_actualizada', 'reporte_farmacia_aprobado', 'reporte_farmacia_rechazado', 'finanzas_cuenta_vista'];
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 /** 2026-11-01 → 1 nov 2026 */
@@ -397,7 +397,45 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     return { ok: true };
   }
 
+  /**
+   * Paga de una vez lo que se marcó en el Reporte de pagos. Cada pago pasa por la misma función y las mismas
+   * comprobaciones que el pago uno por uno (no se paga dos veces, se exige cuenta, se respeta la exclusión).
+   * `items`: [{ id, neto }] tal como se vieron; si el monto cambió, ese pago no se hace y se avisa.
+   * Lo que falla no detiene lo demás: la respuesta dice qué se pagó y qué no, y por qué.
+   */
+  async function pagarLote(actor, { items, referencia } = {}) {
+    permitir(actor);
+    if (!Array.isArray(items) || !items.length) throw new HttpError(422, 'Marca al menos un pago.');
+    if (items.length > 500) throw new HttpError(422, 'Son demasiados pagos de una vez: máximo 500.');
+    const ref = String(referencia ?? '').trim().slice(0, 120) || null;
+    const filas = new Map((await porPagar(actor)).map((f) => [f.id, f]));
+    const pagados = []; const errores = [];
+    const vistos = new Set();
+    for (const it of items) {
+      const id = String(it?.id ?? '');
+      if (!id || vistos.has(id)) continue;
+      vistos.add(id);
+      const f = filas.get(id);
+      const no = (motivo) => errores.push({ id, beneficiario: f?.beneficiario ?? null, motivo });
+      if (!f) { no('Ya no está por pagar: alguien lo pagó, lo excluyó o cambió.'); continue; }
+      if (!f.listo) { no('Todavía no llega su fecha de pago.'); continue; }
+      if (!f.conCuenta) { no('No tiene cuenta de banco.'); continue; }
+      if (it.neto != null && Math.abs(Number(it.neto) - f.neto) > 0.004) { no(`El monto cambió a RD$ ${f.neto.toLocaleString('es-DO', { minimumFractionDigits: 2 })}. Vuelve a cargar el reporte.`); continue; }
+      const destinatario = f.cuentaPropia ? 'dependiente' : 'farmacia';
+      try {
+        if (f.tipo === 'medico') await aportes.pagar(actor, f.participacionId, { clave: f.clave, referencia: ref });
+        else if (f.tipo === 'farmacia') await reportes.pagar(actor, f.reporteId, { referencia: ref });
+        else if (f.acumulado) await pagarAcumulado(actor, f.dependienteId, { referencia: ref, destinatario, monto: f.neto });
+        else await pagarComision(actor, f.cierreId, { referencia: ref, destinatario });
+        pagados.push({ id, beneficiario: f.beneficiario, tipo: f.tipo, neto: f.neto, ...(f.tipo === 'dependiente' ? { destinatario } : {}) });
+      } catch (e) { if (!(e instanceof HttpError)) console.error('Pago en lote:', e.message); no(e instanceof HttpError ? e.message : 'No se pudo registrar este pago.'); }
+    }
+    const total = r2(pagados.reduce((a, x) => a + x.neto, 0));
+    await store.addAudit({ actorId: actor.id, action: 'pagos_en_lote', entity: 'reporte', entityId: `lote:${hoyRD(now())}`, after: { pagados: pagados.length, total, errores: errores.length, referencia: ref } });
+    return { pagados, errores, total };
+  }
+
   async function excluirDelPago(actor, body) { permitir(actor); return excl.excluir(actor, body); }
   async function devolverAlPago(actor, clave) { permitir(actor); return excl.devolver(actor, clave); }
-  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte, excluirDelPago, devolverAlPago };
+  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte, excluirDelPago, devolverAlPago, pagarLote };
 }
