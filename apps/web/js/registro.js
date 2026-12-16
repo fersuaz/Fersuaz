@@ -6,7 +6,7 @@ import { activarTelefono, activarCorreo, correoValido } from './campos.js';
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'fullName', 'sexo', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -199,6 +199,7 @@ function localValidate(d) {
   if (!correoValido(d.email)) e.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
   if (d.phone && !/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   if (d.role === 'representante' && !d.position) e.position = 'Elige tu posición.';
+  if (d.role === 'dependiente' && !d.position) e.cargo = 'Elige tu cargo: Dependiente o Encargado.';
   if (d.role === 'dependiente' && !d.province) e.province = 'Elige la provincia de tu farmacia.';
   if (d.role === 'dependiente' && !d.municipio) e.municipio = 'Elige el municipio de tu farmacia.';
   if (d.role === 'dependiente' && !d.farmaciaId && !noEsta.checked) e.farmaciaId = 'Elige tu farmacia de la lista, o marca "No encuentro mi farmacia".';
@@ -219,7 +220,7 @@ function leerDatos() {
   const fd = new FormData(form);
   const data = {
     role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '',
-    phone: fd.get('phone') ?? '', position: fd.get('position') ?? '', pharmacy: noEsta.checked ? fd.get('pharmacy') ?? '' : '',
+    phone: fd.get('phone') ?? '', position: (fd.get('role') === 'dependiente' ? fd.get('cargo') : fd.get('position')) ?? '', pharmacy: noEsta.checked ? fd.get('pharmacy') ?? '' : '',
     province: sp.value, municipio: sm.value, farmaciaId: noEsta.checked ? '' : (elegida ?? ''), password: fd.get('password') ?? '', acceptsPrivacy: form.acceptsPrivacy.checked,
   };
   if (data.role !== 'dependiente') { delete data.farmaciaId; delete data.municipio; data.province = ''; }
@@ -266,7 +267,7 @@ form.addEventListener('submit', async (ev) => {
 
 // ---- Registro por pasos: barra de progreso; no se ve ni se pasa al siguiente sin completar el actual.
 const PASOS = [
-  { id: 'funcion', titulo: 'Tu función', campos: ['role'] },
+  { id: 'funcion', titulo: 'Tu función', campos: ['role', 'cargo'] },
   { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'phone', 'position'] },
   { id: 'lugar', titulo: 'Tu farmacia', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy'], solo: ['dependiente'] },
   // Médico: pasos cortos, uno por pantalla (especialidad, zona, lugares y aporte).
@@ -375,7 +376,12 @@ function irAlPasoDe(errores) {
   if (i >= 0 && i !== pasoActual) { irA(i); showErrors(errores); }
 }
 // Al elegir la función se avanza solo.
-form.addEventListener('change', (e) => { if (e.target.name === 'role' && pasoActual === 0) { pasoMax = 1; setTimeout(() => irA(1), 180); } });
+// Al elegir la función se pasa solo al siguiente paso. Dependiente: primero elige su cargo (Dependiente o Encargado).
+form.addEventListener('change', (e) => {
+  if (pasoActual !== 0) return;
+  if (e.target.name === 'role' && form.role.value === 'dependiente' && !form.cargo.value) { setTimeout(() => form.querySelector('input[name="cargo"]')?.focus(), 60); return; }
+  if (e.target.name === 'role' || e.target.name === 'cargo') { const ce = document.getElementById('cargo-error'); if (ce) ce.textContent = ''; pasoMax = 1; setTimeout(() => irA(1), 180); }
+});
 if (presetInput) { pasoMax = 1; pasoActual = 1; }
 pintarPasos();
 

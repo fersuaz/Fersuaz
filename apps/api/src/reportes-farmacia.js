@@ -12,10 +12,28 @@ import { guardarAdjunto } from './adjuntos.js';
 import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
 import { esFechaISO, hoyRD } from './periodos.js';
 import { enmascarar, BANCOS_MEDICO, TIPOS_CUENTA } from './banco.js';
-import { filasPdf } from './desempeno-reportes.js';
+import { filasPdf, tipoArchivo, MAX_ARCHIVO } from './desempeno-reportes.js';
+import { leerFilas } from './hojas.js';
+import { leerXls } from './xls.js';
 import { medicamentosEnFilas, medicamentoEnTexto, juntarLineas } from './lectura-medicamentos.js';
 
 export const MAX_PAGINAS = 10;
+const ES_HOJA = /spreadsheet|ms-excel|text\/csv/;
+/** Tipo de un archivo de reporte del encargado: Excel (.xlsx, .xls), CSV o PDF. null si es otro. */
+export function tipoReporte(buf, nombre = '') {
+  const t = tipoArchivo(buf);
+  if (t) return t;
+  if (/\.csv$/i.test(nombre) && !buf.subarray(0, 512).includes(0)) return { tipo: 'text/csv', ext: 'csv' };
+  return null;
+}
+/** Filas de texto de un Excel, CSV o PDF con texto (las de un PDF escaneado salen vacías). */
+export function filasDeArchivo(buf, tipo) {
+  if (tipo === 'application/vnd.ms-excel') return leerXls(buf);
+  if (/spreadsheet/.test(tipo)) return leerFilas(buf, 'reporte.xlsx');
+  if (tipo === 'text/csv') return leerFilas(buf, 'reporte.csv');
+  if (tipo === 'application/pdf') return filasPdf(buf);
+  return [];
+}
 export const MAX_DIAS = 93;
 export const MAX_MONTO = 10_000_000;
 const REVISAN = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -95,6 +113,28 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     return out;
   };
 
+  const catalogoActivo = async () => (await data.list('medicamentos')).filter((m) => m.activo !== false && m.estado !== 'inactivo' && m.estado !== 'rechazado');
+  /** Valida y lee el archivo del encargado: medicamentos FERSUAZ, cantidades y precios. e: errores por campo. */
+  async function leerArchivoReporte(adj, e) {
+    const nombre = normalizeName(adj?.nombre).slice(0, 120) || 'reporte';
+    const buf = Buffer.from(String(adj?.base64 ?? ''), 'base64');
+    if (!buf.length) { e.archivo = 'No se pudo leer el archivo.'; return null; }
+    if (buf.length > MAX_ARCHIVO) { e.archivo = 'El archivo no puede pasar de 10 MB.'; return null; }
+    const t = tipoReporte(buf, nombre);
+    if (!t) { e.archivo = 'Sube el reporte en Excel (.xlsx, .xls), CSV o PDF.'; return null; }
+    let filas = [];
+    try { filas = filasDeArchivo(buf, t.tipo); } catch (err) { e.archivo = /xls antiguo/.test(err.message) ? err.message : 'No pudimos abrir el archivo. Revisa que no esté dañado o con contraseña.'; return null; }
+    const items = juntarLineas(medicamentosEnFilas(filas, await catalogoActivo())).map((l) => ({ ...l, forma: 'caja' }));
+    const total = r2(items.reduce((s2, l) => s2 + (l.importe ?? (l.precio ?? 0) * l.cantidad), 0));
+    return { buf, tipo: t.tipo, nombre, huella: createHash('sha256').update(buf).digest('hex'), items, total, conTexto: filas.some((x) => (x.celdas ?? x).some?.((c) => c)) };
+  }
+  /** Vista previa para el encargado: lo que el sistema lee del archivo, sin guardar nada. */
+  async function leerArchivo(actor, input = {}) {
+    await farmaciaDe(actor);
+    const e = {}; const a = await leerArchivoReporte(input.archivo, e);
+    if (!a) invalido(e);
+    return { items: a.items.map(({ medicamentoId, medicamento, cantidad, precio, importe }) => ({ medicamentoId, medicamento, cantidad, precio, importe })), total: a.total, conTexto: a.conTexto, tipo: a.tipo };
+  }
   async function crear(actor, input = {}) {
     const f = await farmaciaDe(actor);
     const e = {};
@@ -105,10 +145,12 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       else if (input.hasta > hoy()) e.hasta = 'El reporte no puede terminar en una fecha futura.';
       else if (dias(input.desde, input.hasta) > MAX_DIAS) e.hasta = `Un reporte cubre como máximo ${MAX_DIAS} días.`;
     }
-    const monto = leerMonto(input.monto);
-    if (monto == null) e.monto = 'Escribe el monto total del reporte (mayor que cero).';
-    const pags = Array.isArray(input.paginas) ? input.paginas : [];
-    if (!pags.length) e.paginas = 'Sube al menos una página del reporte.';
+    // Encargado: un solo archivo (Excel o PDF) que el sistema lee; el monto sale de lo leído si no se escribe.
+    const archivo = input.archivo ? await leerArchivoReporte(input.archivo, e) : null;
+    const monto = leerMonto(input.monto) ?? (archivo?.total > 0 ? archivo.total : null);
+    if (monto == null) e.monto = archivo ? 'No pudimos leer los montos del archivo: escribe el monto total del reporte.' : 'Escribe el monto total del reporte (mayor que cero).';
+    const pags = archivo ? [] : Array.isArray(input.paginas) ? input.paginas : [];
+    if (!archivo && !pags.length) e.paginas = 'Sube al menos una página del reporte.';
     else if (pags.length > MAX_PAGINAS) e.paginas = `Sube como máximo ${MAX_PAGINAS} páginas.`;
     const nota = normalizeName(input.nota).slice(0, 500) || null;
     if (Object.keys(e).length) invalido(e);
@@ -116,6 +158,17 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     const cruce = reporteQueSeCruza({ farmaciaId: f.id, desde: input.desde, hasta: input.hasta }, (await data.list('reportesFarmacia')).filter((x) => x.farmaciaId === f.id));
     if (cruce) throw new HttpError(409, textoCruce(cruce), { desde: 'Estas fechas se cruzan con otro reporte de la farmacia.' });
     // Huellas de cada página, para no aceptar la misma foto dos veces.
+    if (archivo) {
+      const rep = buscarRepetida([...await paginasRegistradas()], { huella: archivo.huella, dhash: null });
+      if (rep) throw new HttpError(409, `Este archivo ya se cargó: ${textoRepetida(rep, 'reporte', actor.id)}`, { archivo: 'Archivo repetido.' });
+      const clave = await files.put(archivo.buf, archivo.tipo, actor.id);
+      const { lineas, total } = archivo.items.length ? await validarItems(archivo.items) : { lineas: [], total: null };
+      const r = await data.insert('reportesFarmacia', { farmaciaId: f.id, cargadoPor: actor.id, desde: input.desde, hasta: input.hasta,
+        paginas: [{ adjunto: { clave, tipo: archivo.tipo, tamano: archivo.buf.length, nombre: archivo.nombre }, huella: archivo.huella, dhash: null }],
+        montoDeclarado: monto, nota, estado: 'pendiente', ...(lineas.length ? { items: lineas, itemsTotal: total, itemsPor: actor.id } : {}) });
+      await audit({ actorId: actor.id, action: 'reporte_farmacia_cargado', entity: 'reporte_farmacia', entityId: r.id, after: { farmaciaId: f.id, desde: r.desde, hasta: r.hasta, monto, archivo: archivo.nombre, medicamentosLeidos: lineas.length } });
+      return r;
+    }
     const huellas = pags.map((p) => {
       const huella = esHuella(p?.huella) ? p.huella : createHash('sha256').update(Buffer.from(String(p?.foto?.base64 ?? ''), 'base64')).digest('hex');
       return { huella, dhash: esDhash(p?.dhash) ? p.dhash : null };
@@ -196,8 +249,8 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       const f = p.adjunto?.clave ? await files.get(p.adjunto.clave) : null;
       if (!f) { sinLeer++; continue; }
       let encontradas = [];
-      if (p.adjunto.tipo === 'application/pdf') {
-        try { const filas = filasPdf(f.buf); if (filas.some((x) => x.celdas.length)) { conTexto++; encontradas = medicamentosEnFilas(filas, catalogo); } } catch { /* PDF escaneado o dañado */ }
+      if (p.adjunto.tipo === 'application/pdf' || ES_HOJA.test(p.adjunto.tipo)) {
+        try { const filas = filasDeArchivo(f.buf, p.adjunto.tipo); if (filas.some((x) => x.celdas.length)) { conTexto++; encontradas = medicamentosEnFilas(filas, catalogo); } } catch { /* PDF escaneado o dañado */ }
       }
       if (!encontradas.length && lector?.activo) {
         try {
@@ -290,5 +343,5 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     return out;
   }
 
-  return { pctComision, crear, listar, decidir, guardarMedicamentos, leerMedicamentos, paraPagar, pagar };
+  return { pctComision, crear, leerArchivo, listar, decidir, guardarMedicamentos, leerMedicamentos, paraPagar, pagar };
 }

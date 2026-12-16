@@ -636,6 +636,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Reportes de ventas de farmacia (FERSUAZ paga el monto aprobado a la farmacia)
   ruta('GET', '/api/reportes-farmacia', async ({ me, q }) => ({ items: await reportesF.listar(me, { estado: q.get('estado') || undefined }) }));
   ruta('POST', '/api/reportes-farmacia', async ({ me, body }) => [201, { item: await reportesF.crear(me, body ?? {}) }], { limite: 40 * 1024 * 1024 });
+  ruta('POST', '/api/reportes-farmacia/leer-archivo', async ({ me, body }) => reportesF.leerArchivo(me, body ?? {}), { limite: 15 * 1024 * 1024 });
   ruta('GET', /^\/api\/reportes-farmacia\/([\w-]+)\/leer$/, async ({ me, p }) => reportesF.leerMedicamentos(me, p[1]));
   ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/medicamentos$/, async ({ me, p, body }) => ({ item: await reportesF.guardarMedicamentos(me, p[1], body?.items) }));
   ruta('POST', /^\/api\/reportes-farmacia\/([\w-]+)\/(aprobar|rechazar)$/, async ({ me, p, body }) => ({ item: await reportesF.decidir(me, p[1], { aprobar: p[2] === 'aprobar', monto: body?.monto, motivo: body?.motivo, items: body?.items }) }));
