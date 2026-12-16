@@ -6880,9 +6880,11 @@ V.cronogramasTrabajo = async () => {
     return h('article', { class: `tarjeta ct-item${c.estado === 'archivado' ? ' ct-archivado' : ''}` },
       c.flyer ? ctFlyer(c, 'ct-mini') : h('div', { class: 'ct-mini ct-sinflyer' }, 'Sin flyer'),
       h('div', { class: 'ct-info' }, h('p', { class: 'ct-per' }, `${c.tipo === 'semanal' ? 'Semanal' : 'Mensual'} · ${c.periodoTxt}${c.estado === 'archivado' ? ' · Archivado' : ''}`),
-        h('h2', {}, c.titulo), h('p', { class: 'hint' }, `${c.diaTxt ? `${c.diaTxt}${c.inicio ? `, ${c.inicio} a ${c.fin}` : ''} · ` : ''}${c.filas.length} actividad(es) · ${c.totalTxt}`),
+        h('h2', {}, c.titulo), h('p', { class: 'hint' }, `${c.diaTxt ? `${c.diaTxt}${c.inicio ? `, ${c.inicio} a ${c.fin}` : ''} · ` : ''}${c.lugar ? `${c.lugar} · ` : ''}${c.filas.length} actividad(es) · ${c.totalTxt}`),
         h('div', { class: 'ct-chips' }, ...(c.flyer ? [h('span', { class: 'chip' }, 'Flyer')] : []), ...(c.pdf ? [h('span', { class: 'chip' }, 'Documento PDF')] : []),
-          ...(c.envios?.length ? [h('span', { class: 'chip validado' }, `Notificado ${c.envios.length} vez/veces`)] : []))),
+          ...(c.categoria === 'cierre' ? [h('span', { class: 'chip' }, 'Reunión de cierre')] : []),
+          ...(c.envios?.length ? [h('span', { class: 'chip validado' }, `Notificado ${c.envios.length} vez/veces`)] : []),
+          ...(c.destinatarios?.length ? [h('span', { class: 'chip' }, `Lo vieron ${fmtN.format(c.vistos ?? 0)} de ${fmtN.format(c.destinatarios.length)}`)] : []))),
       h('div', { class: 'ct-acc' }, c.estado === 'activo' ? sw : null, h('a', { href: `#cronogramaTrabajo?id=${c.id}` }, 'Editar')));
   };
   let cuerpo;
@@ -6898,8 +6900,34 @@ V.cronogramasTrabajo = async () => {
   } else cuerpo = r.items.length ? h('div', { class: 'ct-lista' }, ...r.items.map(tarjeta))
     : h('div', { class: 'tarjeta vacio' }, h('strong', {}, `No hay cronogramas ${tab === 'semanal' ? 'semanales' : 'mensuales'}`), 'Crea uno con el botón Nuevo cronograma.');
   return vista('Cronogramas de trabajo', 'Reuniones, capacitaciones y planes del equipo. Los mensuales forman el cronograma anual. Tú decides si cada uno se muestra al equipo o queda solo para la administración.',
-    h('div', { class: 'acciones', style: 'justify-content:space-between' }, tabs, h('a', { class: 'btn', href: `#cronogramaTrabajo?tipo=${tab === 'mensual' || tab === 'anual' ? 'mensual' : 'semanal'}` }, '+ Nuevo cronograma')), cuerpo);
+    h('div', { class: 'acciones', style: 'justify-content:space-between' }, tabs, h('span', { class: 'acciones', style: 'margin:0' },
+      h('button', { class: 'btn-sec', type: 'button', onclick: planificarCierres }, 'Planificar reuniones de cierre'),
+      h('a', { class: 'btn', href: `#cronogramaTrabajo?tipo=${tab === 'mensual' || tab === 'anual' ? 'mensual' : 'semanal'}` }, '+ Nuevo cronograma'))), cuerpo);
 };
+/** Reuniones de cierre del año: primer viernes de cada mes (enero 2027: martes 5), mismo cronograma, aviso automático al equipo. */
+async function planificarCierres() {
+  const y = Number(hoy().slice(0, 4)); const anioDef = hoy().slice(5, 7) === '12' ? y + 1 : y;
+  const anio = h('select', { id: 'rc-anio' }, ...[y, y + 1].map((v) => h('option', { value: String(v), selected: v === anioDef }, String(v))));
+  const hora = h('input', { id: 'rc-hora', type: 'time', value: '09:00', step: 300, required: true });
+  const lugar = h('input', { id: 'rc-lugar', maxlength: 160, required: true, placeholder: 'Ejemplo: Salón de reuniones, oficina de La Vega' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const { d, espera } = dialogoPR('Planificar reuniones de cierre', [
+    h('p', {}, 'Se crean las 12 reuniones del año, una por mes, el primer viernes (en enero de 2027 es el martes 5, día de regreso). Todas con el mismo cronograma, visibles para todo el equipo.'),
+    h('p', { class: 'hint' }, 'El sistema avisa solo al equipo por la campana y por correo 7 días antes, 1 día antes y el mismo día, y guarda quién abrió cada reunión. Las que ya existen no se repiten.'),
+    h('div', { class: 'ct-form' }, h('div', { class: 'field' }, h('label', { for: 'rc-anio' }, 'Año'), anio), h('div', { class: 'field' }, h('label', { for: 'rc-hora' }, 'Hora de inicio'), hora),
+      h('div', { class: 'field' }, h('label', { for: 'rc-lugar' }, 'Lugar'), lugar)), err], { ok: 'Planificar' });
+  d.querySelector('form').addEventListener('submit', async (ev) => {
+    if (ev.submitter?.value !== 'ok') return;
+    ev.preventDefault(); err.textContent = '';
+    try {
+      const r = (await api('POST', '/api/cronogramas-trabajo/cierres', { anio: anio.value, horaInicio: hora.value, lugar: lugar.value })).item;
+      d.close('ok');
+      aviso(r.creadas.length ? `Listo: ${r.creadas.length} reuniones de cierre planificadas para ${fmtN.format(r.personas)} persona(s).${r.omitidas.length ? ` ${r.omitidas.length} ya existían.` : ''}` : 'Las 12 reuniones de ese año ya estaban planificadas.', 'ok');
+      irA('cronogramasTrabajo', { tab: 'semanal' });
+    } catch (e) { err.textContent = e.fields ? Object.values(e.fields).join(' ') : e.message; }
+  });
+  await espera;
+}
 
 V.cronogramaTrabajo = async () => {
   const id = param('id');
@@ -6912,6 +6940,7 @@ V.cronogramaTrabajo = async () => {
   const fechaI = h('input', { id: 'ct-fecha', type: 'date', value: c?.fecha ?? '' });
   const mesI = h('input', { id: 'ct-mes', type: 'month', value: c?.mes ?? hoy().slice(0, 7) });
   const horaI = h('input', { id: 'ct-hora', type: 'time', value: c?.horaInicio ?? '', step: 300 });
+  const lugarI = h('input', { id: 'ct-lugar', maxlength: 160, value: c?.lugar ?? '', placeholder: 'Opcional. Ejemplo: Salón de reuniones' });
   const fFecha = campo2('ct-fecha', 'Día', fechaI); const fMes = campo2('ct-mes', 'Mes', mesI);
   const verTipo = () => { fFecha.hidden = tipo.value !== 'semanal'; fMes.hidden = tipo.value !== 'mensual'; };
   tipo.addEventListener('change', verTipo); verTipo();
@@ -6991,7 +7020,7 @@ V.cronogramaTrabajo = async () => {
     if (actual && cual === 'flyer') ctArchivo(c.id, 'flyer').then((u) => { const im = cont.querySelector('img'); if (im) im.src = u; else pintar(actual.nombre, u); }).catch(() => {});
     return h('div', {}, h('h3', {}, lab), h('p', { class: 'hint' }, ayuda), cont);
   };
-  const datos = () => ({ titulo: titulo.value, tipo: tipo.value, fecha: fechaI.value, mes: mesI.value, horaInicio: horaI.value, visible,
+  const datos = () => ({ titulo: titulo.value, tipo: tipo.value, fecha: fechaI.value, mes: mesI.value, horaInicio: horaI.value, lugar: lugarI.value, visible,
     actividades: acts.map((a) => ({ actividad: a.actividad, tarea: a.tarea, minutos: String(a.minutos ?? '').trim() === '' ? 0 : Number(a.minutos) })),
     destinatarios: [...elegidos].map(([usuarioId, correo]) => ({ usuarioId, correo })), correosExtra: externos.filter((x) => x.email || x.nombre),
     ...(adj.flyer !== undefined ? { flyer: adj.flyer } : {}), ...(adj.pdf !== undefined ? { pdf: adj.pdf } : {}) });
@@ -7011,9 +7040,15 @@ V.cronogramaTrabajo = async () => {
   const bN = h('button', { class: 'btn-sec', type: 'button', onclick: () => guardar(bN, true) }, 'Guardar y enviar notificación');
   const envios = c?.envios?.length ? h('section', { class: 'tarjeta' }, h('h2', {}, 'Notificaciones enviadas'),
     h('ul', {}, ...c.envios.slice().reverse().map((e) => h('li', {}, `${fecha(e.fecha)}: ${e.campana} por la campana, ${e.correos} por correo del equipo, ${e.externos} externo(s)${e.externosFallidos ? ` (${e.externosFallidos} no salieron)` : ''}.`)))) : null;
+  const lecturaSec = c?.lectura?.enviados ? h('section', { class: 'tarjeta' }, h('h2', {}, `Quién lo vio: ${fmtN.format(c.lectura.vieron.length)} de ${fmtN.format(c.lectura.enviados)}`),
+    h('p', { class: 'hint' }, 'Cuenta cuando la persona abre el cronograma en su panel, desde la campana o desde el enlace del correo.'),
+    h('h3', {}, `No lo han visto (${fmtN.format(c.lectura.noVieron.length)})`),
+    tabla([{ t: 'Persona', v: (x) => [x.nombre, x.posicion ? h('small', { class: 'hint', style: 'display:block' }, x.posicion) : null], f: (x) => x.nombre }], c.lectura.noVieron, ['Todos lo vieron', 'Nadie lo tiene pendiente.'], { porPagina: 10, exportar: { nombre: 'cronograma-no-visto', titulo: `No lo han visto: ${c.titulo}` } }),
+    h('h3', {}, `Lo vieron (${fmtN.format(c.lectura.vieron.length)})`),
+    tabla([{ t: 'Persona', v: (x) => x.nombre, f: (x) => x.nombre }, { t: 'Lo vio', v: (x) => fecha(x.vistoAt.slice(0, 10)) }], c.lectura.vieron, ['Nadie lo ha visto todavía', 'Cuando alguien lo abra, aparecerá aquí.'], { porPagina: 10, exportar: { nombre: 'cronograma-visto', titulo: `Lo vieron: ${c.titulo}` } })) : null;
   return vista(c ? 'Editar cronograma' : 'Nuevo cronograma', c ? `${c.tipo === 'semanal' ? 'Semanal' : 'Mensual'} · ${c.periodoTxt}${c.estado === 'archivado' ? ' · Archivado' : ''}` : 'Semanal o mensual. El horario de cada actividad se calcula solo.',
     h('p', {}, h('a', { href: `#cronogramasTrabajo?tab=${tipoIni}` }, '← Cronogramas de trabajo')),
-    h('section', { class: 'tarjeta' }, h('div', { class: 'ct-form' }, campo2('ct-titulo', 'Título', titulo), campo2('ct-tipo', 'Tipo', tipo), fFecha, fMes, campo2('ct-hora', 'Hora de inicio (opcional)', horaI)),
+    h('section', { class: 'tarjeta' }, h('div', { class: 'ct-form' }, campo2('ct-titulo', 'Título', titulo), campo2('ct-tipo', 'Tipo', tipo), fFecha, fMes, campo2('ct-hora', 'Hora de inicio (opcional)', horaI), campo2('ct-lugar', 'Lugar (opcional)', lugarI)),
       h('p', { class: 'ct-etq' }, '¿Quién lo ve en su panel?'), vis,
       h('p', { class: 'hint' }, 'Las personas que elijas abajo para notificar también lo ven, aunque sea solo de administración.')),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Actividades'), h('p', { class: 'hint' }, 'Escribe los minutos de cada una: el horario se calcula desde la hora de inicio, cada actividad empieza donde termina la anterior.'),
@@ -7033,7 +7068,7 @@ V.cronogramaTrabajo = async () => {
       c ? h('button', { type: 'button', class: 'btn-enlace', onclick: async () => { const arch = c.estado !== 'archivado';
         if (await confirmar(arch ? 'Archivar el cronograma' : 'Restaurar el cronograma', arch ? 'El equipo deja de verlo. No se borra: queda en la lista como archivado.' : 'Vuelve a estar activo.', { okTexto: arch ? 'Archivar' : 'Restaurar' })) {
           await api('POST', `/api/cronogramas-trabajo/${c.id}/archivar`, { archivado: arch }); router(); } } }, c.estado === 'archivado' ? 'Restaurar' : 'Archivar') : null),
-    envios);
+    envios, lecturaSec);
 };
 
 /** Cronogramas del equipo: primero el flyer; botones Ver cronograma y Ver documento (si hay). */
@@ -7041,17 +7076,20 @@ V.cronogramasEquipo = async () => {
   const id = param('id');
   const r = await api('GET', '/api/cronogramas-trabajo');
   let items = r.items.filter((c) => c.estado === 'activo');
+  // Abrirlo (desde la campana, el correo o el botón) registra que la persona lo vio.
+  const marcarVisto = (cid) => api('GET', `/api/cronogramas-trabajo/${cid}`).catch(() => null);
   if (id && !items.some((c) => c.id === id)) { try { items = [(await api('GET', `/api/cronogramas-trabajo/${id}`)).item, ...items]; } catch { /* no disponible */ } }
+  else if (id) marcarVisto(id);
   items.sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0));
   const tarjeta = (c) => {
     const tabla = h('div', { hidden: true }, ctTabla(c));
-    const bVer = h('button', { type: 'button', class: 'btn', 'aria-expanded': 'false', onclick: () => { tabla.hidden = !tabla.hidden; bVer.setAttribute('aria-expanded', String(!tabla.hidden)); bVer.textContent = tabla.hidden ? 'Ver cronograma' : 'Ocultar cronograma'; } }, 'Ver cronograma');
+    const bVer = h('button', { type: 'button', class: 'btn', 'aria-expanded': 'false', onclick: () => { if (tabla.hidden) marcarVisto(c.id); tabla.hidden = !tabla.hidden; bVer.setAttribute('aria-expanded', String(!tabla.hidden)); bVer.textContent = tabla.hidden ? 'Ver cronograma' : 'Ocultar cronograma'; } }, 'Ver cronograma');
     const bPdf = c.pdf ? h('button', { type: 'button', class: 'btn-sec', onclick: async () => { try { window.open(await ctArchivo(c.id, 'pdf'), '_blank', 'noopener'); } catch (e) { aviso(e.message, 'error'); } } }, 'Ver documento (PDF)') : null;
     if (id === c.id || !c.flyer) { tabla.hidden = false; bVer.textContent = 'Ocultar cronograma'; bVer.setAttribute('aria-expanded', 'true'); }
     if (c.flyer && id !== c.id) { tabla.hidden = true; bVer.textContent = 'Ver cronograma'; bVer.setAttribute('aria-expanded', 'false'); }
     return h('article', { class: 'tarjeta', id: `ct-${c.id}` }, h('div', { class: 'ct-equipo' }, c.flyer ? ctFlyer(c, 'ct-flyer') : null,
       h('div', { class: 'ct-info' }, h('p', { class: 'ct-per' }, `${c.tipo === 'semanal' ? 'Semanal' : 'Mensual'} · ${c.periodoTxt}`), h('h2', {}, c.titulo),
-        c.diaTxt ? h('p', {}, `${c.diaTxt}${c.inicio ? `, de ${c.inicio} a ${c.fin}` : ''}`) : null,
+        c.diaTxt ? h('p', {}, `${c.diaTxt}${c.inicio ? `, de ${c.inicio} a ${c.fin}` : ''}`) : null, c.lugar ? h('p', {}, `Lugar: ${c.lugar}`) : null,
         h('div', { class: 'acciones' }, bVer, bPdf))), tabla);
   };
   return vista('Cronogramas del equipo', 'Reuniones, capacitaciones y planes de trabajo.',

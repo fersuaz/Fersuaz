@@ -6,6 +6,9 @@
  * - Flyer (imagen) y documento PDF opcionales.
  * - Notificación: campana a las personas elegidas del equipo, y correo a las que lo tienen (marcado por defecto),
  *   más correos de personas fuera de la plataforma. Cada envío queda registrado. No se borran: se archivan.
+ * - Reuniones de cierre de mes (plan de marketing, objetivo 48): se planifican de una vez para todo el año, el primer
+ *   viernes de cada mes (con excepciones, como el 5 de enero de 2027), con lugar, hora y el mismo cronograma.
+ *   El sistema avisa solo al equipo 7 días antes, 1 día antes y el mismo día, y guarda quién abrió cada una.
  */
 import { AuthError as HttpError } from './auth.js';
 import { normalizeName } from './validation.js';
@@ -43,6 +46,35 @@ export function textoFecha(fecha) {
     : `Semana del ${lun.getUTCDate()} de ${MESES[lun.getUTCMonth()]} al ${vie.getUTCDate()} de ${MESES[vie.getUTCMonth()]} de ${vie.getUTCFullYear()}`;
   return { dia, semana };
 }
+/** Días en que no cae el primer viernes por feriado o regreso de vacaciones: mes → fecha de la reunión. */
+export const EXCEPCIONES_CIERRE = Object.freeze({ '2027-01': '2027-01-05' });
+/** Cronograma de cada reunión de cierre: la estructura se repite cada mes; cambian los datos y las preguntas. */
+export const AGENDA_CIERRE = Object.freeze([
+  { actividad: 'Bienvenida y asistencia', tarea: 'Registro de los presentes', minutos: 10 },
+  { actividad: 'Resultados del mes cerrado', tarea: 'Ventas contra la meta, por territorio y por zona', minutos: 30 },
+  { actividad: 'Metas por etapas', tarea: 'Avance de cada zona: meta mínima, 1ra, 2da y 3ra etapa', minutos: 20 },
+  { actividad: 'Recetas, vouchers y aportes', tarea: 'Médicos que recetaron, dependientes y aportes del mes', minutos: 20 },
+  { actividad: 'Preguntas y respuestas', tarea: 'Dudas del equipo y respuestas de la gerencia', minutos: 20 },
+  { actividad: 'Compromisos del mes que inicia', tarea: 'Metas y acciones de cada zona', minutos: 20 },
+]);
+/** Pura. Fecha de la reunión de cierre de cada mes del año: el primer viernes, salvo las excepciones. */
+export function fechasCierre(anio, excepciones = EXCEPCIONES_CIERRE) {
+  const y = Number(anio);
+  return Array.from({ length: 12 }, (_, i) => {
+    const mes = `${y}-${String(i + 1).padStart(2, '0')}`;
+    if (excepciones[mes]) return { mes, fecha: excepciones[mes] };
+    const d = new Date(Date.UTC(y, i, 1)); while (d.getUTCDay() !== 5) d.setUTCDate(d.getUTCDate() + 1);
+    return { mes, fecha: d.toISOString().slice(0, 10) };
+  });
+}
+/** "diciembre de 2026": el mes que cierra una reunión hecha en `mes` (el mes anterior). */
+export function mesQueCierra(mes) {
+  const [y, m] = mes.split('-').map(Number); const d = new Date(Date.UTC(y, m - 2, 1));
+  return `${MESES[d.getUTCMonth()]} de ${d.getUTCFullYear()}`;
+}
+/** Pura. Días entre dos fechas AAAA-MM-DD. */
+const diasEntre = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
+
 export const textoMes = (mes) => `${MESES[Number(mes.slice(5, 7)) - 1][0].toUpperCase()}${MESES[Number(mes.slice(5, 7)) - 1].slice(1)} ${mes.slice(0, 4)}`;
 
 /** Valida lo que escribe la gestión. Devuelve los campos limpios o lanza 422 con los errores. */
@@ -60,6 +92,7 @@ export function validarCronograma(body, { usuarios }) {
     const m = String(body.mes ?? '');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) e.mes = 'Elige el mes.'; else { out.mes = m; out.fecha = null; }
   }
+  out.lugar = normalizeName(body.lugar).slice(0, 160) || null;
   const hi = String(body.horaInicio ?? '').trim();
   if (hi && aMin(hi) == null) e.horaInicio = 'Escribe la hora como 14:00.'; out.horaInicio = hi ? hi.padStart(5, '0') : null;
   const acts = Array.isArray(body.actividades) ? body.actividades : [];
@@ -94,7 +127,7 @@ export function validarCronograma(body, { usuarios }) {
   return out;
 }
 
-export function createCronogramasTrabajo({ data, users, files, notificaciones, audit = async () => {}, now = () => new Date() }) {
+export function createCronogramasTrabajo({ data, users, files, notificaciones, audit = async () => {}, now = () => new Date(), hoy = () => now().toISOString().slice(0, 10) }) {
   const activo = (u) => u?.status === 'activo';
   const gestion = (u) => activo(u) && GESTION.includes(u.role);
   const permitir = (ok, msg = 'No tienes permiso para esto.') => { if (!ok) throw new HttpError(403, msg); };
@@ -106,11 +139,12 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   const vistaDe = (c, actor) => {
     const h = calcularHorario(c.horaInicio, c.actividades);
     const f = c.fecha ? textoFecha(c.fecha) : null;
-    const base = { id: c.id, titulo: c.titulo, tipo: c.tipo, fecha: c.fecha, mes: c.mes, horaInicio: c.horaInicio, visible: c.visible, estado: c.estado,
+    const base = { id: c.id, titulo: c.titulo, tipo: c.tipo, fecha: c.fecha, mes: c.mes, horaInicio: c.horaInicio, lugar: c.lugar ?? null, categoria: c.categoria ?? null, visible: c.visible, estado: c.estado,
       periodoTxt: c.tipo === 'semanal' && f ? f.semana : textoMes(c.mes), diaTxt: f?.dia ?? null, ...h,
       flyer: c.flyer ? { nombre: c.flyer.nombre, tipo: c.flyer.tipo } : null, pdf: c.pdf ? { nombre: c.pdf.nombre } : null, actualizado: c.updatedAt ?? c.createdAt };
     if (!gestion(actor)) return base;
-    return { ...base, destinatarios: c.destinatarios ?? [], correosExtra: c.correosExtra ?? [], envios: c.envios ?? [] };
+    const ids = (c.destinatarios ?? []).map((d) => d.usuarioId); const lec = c.lecturas ?? {};
+    return { ...base, destinatarios: c.destinatarios ?? [], correosExtra: c.correosExtra ?? [], envios: c.envios ?? [], vistos: ids.filter((u) => lec[u]).length };
   };
 
   async function listar(actor, { tipo, anio } = {}) {
@@ -129,9 +163,17 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   }
   async function ver(actor, id) {
     const c = await data.get('cronogramasTrabajo', String(id)); if (!c || !puedeVer(actor, c)) noExiste();
+    // Quién lo vio: la primera vez que alguien del equipo (no la gestión) lo abre queda registrado.
+    if (!gestion(actor) && c.estado === 'activo' && !(c.lecturas ?? {})[actor.id]) {
+      await data.update('cronogramasTrabajo', c.id, { lecturas: { ...(c.lecturas ?? {}), [actor.id]: now().toISOString() } });
+    }
     const out = vistaDe(c, actor);
     if (gestion(actor)) {
-      out.equipo = (await personas(actor)).items;
+      const eq = (await personas(actor)).items; out.equipo = eq;
+      const porId = new Map(eq.map((u) => [u.id, u])); const lec = c.lecturas ?? {};
+      const fila = (d) => ({ id: d.usuarioId, nombre: porId.get(d.usuarioId)?.nombre ?? 'Ya no está activo', posicion: porId.get(d.usuarioId)?.posicion ?? null, vistoAt: lec[d.usuarioId] ?? null });
+      const dest = c.destinatarios ?? [];
+      out.lectura = { enviados: dest.length, vieron: dest.filter((d) => lec[d.usuarioId]).map(fila), noVieron: dest.filter((d) => !lec[d.usuarioId]).map(fila).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')) };
     }
     return out;
   }
@@ -190,7 +232,7 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   /** Texto de la notificación y del correo: la fecha, el horario y cada actividad. */
   function mensaje(c) {
     const v = vistaDe(c, { role: 'administrador', status: 'activo' });
-    const cuando = v.diaTxt ? `${v.diaTxt}${v.inicio ? `, de ${v.inicio} a ${v.fin}` : ''}` : v.periodoTxt;
+    const cuando = `${v.diaTxt ? `${v.diaTxt}${v.inicio ? `, de ${v.inicio} a ${v.fin}` : ''}` : v.periodoTxt}${c.lugar ? `. Lugar: ${c.lugar}` : ''}`;
     const filas = v.filas.map((f) => `${f.n}. ${f.actividad}${f.tarea ? `: ${f.tarea}` : ''} (${f.minutos} min${f.desde ? `, ${f.desde} a ${f.hasta}` : ''})`).join('\n');
     return { titulo: c.titulo, texto: `${cuando}.\n\nCronograma:\n${filas}\n\nTiempo total: ${v.totalTxt}.${c.pdf ? '\n\nEl documento está en el panel, en Cronogramas del equipo.' : ''}` };
   }
@@ -202,7 +244,12 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     if (c.estado !== 'activo') throw new HttpError(409, 'Este cronograma está archivado.');
     const dest = c.destinatarios ?? []; const ext = c.correosExtra ?? [];
     if (!dest.length && !ext.length) throw new HttpError(422, 'Elige a quién enviarlo: personas del equipo o correos externos.', { destinatarios: 'Elige al menos una persona o un correo.' });
-    const m = mensaje(c); const activos = new Set((await equipo()).map((u) => u.id));
+    return enviarAviso(c, actor.id);
+  }
+  /** Manda el aviso (campana, correo del equipo y correos externos) y lo registra. `por`: usuario o 'sistema'. */
+  async function enviarAviso(c, por, prefijo = '') {
+    const dest = c.destinatarios ?? []; const ext = c.correosExtra ?? [];
+    const m0 = mensaje(c); const m = { titulo: `${prefijo}${m0.titulo}`, texto: m0.texto }; const activos = new Set((await equipo()).map((u) => u.id));
     let campana = 0; let correos = 0; let externos = 0; let externosFallidos = 0;
     for (const d of dest) {
       if (!activos.has(d.usuarioId)) continue;
@@ -213,10 +260,46 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
       const r = await notificaciones.correoA(x.email, x.nombre ?? '', { titulo: m.titulo, texto: m.texto });
       if (r.enviado) externos++; else externosFallidos++;
     }
-    const envio = { fecha: now().toISOString(), por: actor.id, campana, correos, externos, externosFallidos };
+    const envio = { fecha: now().toISOString(), por, campana, correos, externos, externosFallidos, ...(prefijo ? { recordatorio: prefijo.trim() } : {}) };
     await data.update('cronogramasTrabajo', c.id, { envios: [...(c.envios ?? []), envio] });
-    await audit({ actorId: actor.id, action: 'cronograma_trabajo_notificado', entity: 'cronograma_trabajo', entityId: c.id, after: envio });
+    await audit({ actorId: por === 'sistema' ? null : por, action: 'cronograma_trabajo_notificado', entity: 'cronograma_trabajo', entityId: c.id, after: envio });
     return envio;
+  }
+
+  /** Planifica las 12 reuniones de cierre del año (no repite las que ya existen) para todo el equipo, visibles en su panel. */
+  async function planificarCierres(actor, body = {}) {
+    permitir(gestion(actor), 'Solo la administración o la gerencia planifican las reuniones de cierre.');
+    const anio = String(body.anio ?? '');
+    const e = {};
+    if (!/^20\d{2}$/.test(anio)) e.anio = 'Elige el año.';
+    const hi = String(body.horaInicio ?? '').trim(); if (aMin(hi) == null) e.horaInicio = 'Escribe la hora como 09:00.';
+    const lugar = normalizeName(body.lugar).slice(0, 160); if (lugar.length < 3) e.lugar = 'Escribe el lugar de la reunión.';
+    if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
+    const eq = await equipo();
+    const destinatarios = eq.filter((u) => u.role !== 'administrador' || u.id === actor.id).map((u) => ({ usuarioId: u.id, correo: Boolean(u.email) }));
+    const existentes = new Set((await data.list('cronogramasTrabajo')).filter((c) => c.categoria === 'cierre' && c.estado === 'activo').map((c) => c.fecha?.slice(0, 7)));
+    const creadas = []; const omitidas = [];
+    for (const { mes, fecha } of fechasCierre(anio)) {
+      if (existentes.has(fecha.slice(0, 7))) { omitidas.push(fecha); continue; }
+      const c = await data.insert('cronogramasTrabajo', { titulo: `Reunión de cierre de ${mesQueCierra(mes)}`, tipo: 'semanal', fecha, mes: fecha.slice(0, 7), horaInicio: hi.padStart(5, '0'), lugar,
+        actividades: AGENDA_CIERRE.map((a) => ({ ...a })), visible: true, flyer: null, pdf: null, destinatarios, correosExtra: [], envios: [], lecturas: {}, categoria: 'cierre', estado: 'activo', creadoPor: actor.id, actualizadoPor: actor.id });
+      creadas.push(c.fecha);
+    }
+    await audit({ actorId: actor.id, action: 'reuniones_cierre_planificadas', entity: 'cronograma_trabajo', entityId: null, after: { anio, horaInicio: hi, lugar, creadas, omitidas } });
+    return { creadas, omitidas, personas: destinatarios.length };
+  }
+
+  /** Avisos automáticos de las reuniones de cierre: 7 días antes, 1 día antes y el mismo día. */
+  async function avisosCierre() {
+    const h = hoy(); let enviados = 0;
+    for (const c of (await data.list('cronogramasTrabajo')).filter((x) => x.categoria === 'cierre' && x.estado === 'activo' && x.fecha)) {
+      const d = diasEntre(h, c.fecha);
+      const pref = d === 7 ? 'En 7 días: ' : d === 1 ? 'Mañana: ' : d === 0 ? 'Hoy: ' : null;
+      if (!pref || (c.envios ?? []).some((x) => x.recordatorio === pref.trim() && String(x.fecha).slice(0, 10) === now().toISOString().slice(0, 10))) continue;
+      if (!(c.destinatarios ?? []).length) continue;
+      await enviarAviso(c, 'sistema', pref); enviados++;
+    }
+    return { enviados };
   }
 
   async function archivo(actor, id, cual) {
@@ -226,5 +309,5 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     return { buf: f.buf, tipo: a.tipo, nombre: a.nombre, cache: 'private, max-age=300' };
   }
 
-  return { listar, personas, ver, guardar, cambiarVisible, archivar, notificar, archivo };
+  return { listar, personas, ver, guardar, cambiarVisible, archivar, notificar, archivo, planificarCierres, avisosCierre };
 }

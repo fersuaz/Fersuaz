@@ -767,10 +767,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/publico/legal', async () => ({ documentos: await mkt.legales() }), { auth: false });
   ruta('GET', /^\/api\/publico\/legal\/(terminos|privacidad)$/, async ({ p }) => ({ raw: await mkt.documentoLegal(p[1]) }), { auth: false });
 
-  const crTrab = createCronogramasTrabajo({ data, users: store, files, notificaciones: n, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
+  const crTrab = createCronogramasTrabajo({ data, users: store, files, notificaciones: n, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cronogramas-trabajo', async ({ me, q }) => crTrab.listar(me, { tipo: q.get('tipo') || undefined, anio: q.get('anio') || undefined }));
   ruta('POST', '/api/cronogramas-trabajo', async ({ me, body }) => [201, { item: await crTrab.guardar(me, null, body ?? {}) }], { limite: 20 * 1024 * 1024 });
   ruta('GET', '/api/cronogramas-trabajo-equipo', async ({ me }) => crTrab.personas(me));
+  ruta('POST', '/api/cronogramas-trabajo/cierres', async ({ me, body }) => [201, { item: await crTrab.planificarCierres(me, body ?? {}) }]);
   ruta('GET', /^\/api\/cronogramas-trabajo\/([\w-]+)$/, async ({ me, p }) => ({ item: await crTrab.ver(me, p[1]) }));
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await crTrab.guardar(me, p[1], body ?? {}) }), { limite: 20 * 1024 * 1024 });
   ruta('POST', /^\/api\/cronogramas-trabajo\/([\w-]+)\/visible$/, async ({ me, p, body }) => ({ item: await crTrab.cambiarVisible(me, p[1], body?.visible) }));
@@ -972,7 +973,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
   ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });
