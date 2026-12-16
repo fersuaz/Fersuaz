@@ -134,3 +134,38 @@ test('API: la gestión planifica las reuniones de cierre; el sistema avisa solo 
     assert.equal((await app2.recordatorios.revisar()).corrio.find(([k]) => k === 'reunionCierre')[1].enviados, 0);
   } finally { server.close(); }
 });
+
+test('PDF del cronograma con la identidad de FERSUAZ y correo con el PDF adjunto', async () => {
+  const { pdfCronograma, nombrePdf, partir } = await import('../src/pdf-cronograma.js');
+  const { mimeConAdjuntos } = await import('../src/correo.js');
+  const pdf = pdfCronograma({ titulo: 'Reunión de cierre (Ejemplo)', diaTxt: 'Martes 5 de enero de 2027', periodoTxt: 'Semana', lugar: 'Salón (Ejemplo)', inicio: '9:00 a. m.', fin: '9:30 a. m.', totalTxt: '30 minutos',
+    filas: [{ n: 1, actividad: 'Bienvenida', tarea: 'Asistencia', minutos: 30, desde: '9:00 a. m.', hasta: '9:30 a. m.' }] });
+  const txt = pdf.toString('latin1');
+  assert.ok(txt.startsWith('%PDF-1.4')); assert.ok(txt.trimEnd().endsWith('%%EOF')); assert.match(txt, /\/Subtype \/Image/, 'lleva el logo');
+  assert.equal(nombrePdf('Reunión: cierre/enero'), 'Cronograma - Reunión cierre enero.pdf');
+  assert.ok(partir('una frase bastante larga para una columna estrecha', 10, 60).length > 2);
+  const mime = mimeConAdjuntos({ de: 'FERSUAZ <n@fersuaz.net>', para: 'x@ejemplo.do', asunto: 'Reunión', texto: 'Hola', html: '<p>Hola</p>', adjuntos: [{ nombre: 'Cronograma.pdf', tipo: 'application/pdf', buf: pdf }] }).toString('utf8');
+  assert.match(mime, /Content-Type: multipart\/mixed/); assert.match(mime, /Content-Disposition: attachment/); assert.match(mime, /Subject: =\?UTF-8\?B\?/);
+
+  const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
+  const correos = [];
+  const correo = { activo: true, remitente: 'x', async enviar(m) { correos.push(m); return { enviado: true }; } };
+  const server = createServer(createApp({ store, data, files, correo, sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-16T15:00:00Z') })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); const tipo = r.headers.get('content-type') ?? ''; return { status: r.status, tipo, body: tipo.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) }; };
+  try {
+    const pass = await hashPassword('clave123456');
+    const mk = async (k, role, position) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: pass, role, position }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const ger = await mk('ger', 'gerencia'); const vis = await mk('vis', 'representante', 'Visitador'); const sup = await mk('sup', 'supervisor');
+    const c = (await call('POST', '/api/cronogramas-trabajo', { titulo: 'Reunión de cierre (Ejemplo)', tipo: 'semanal', fecha: '2027-01-05', horaInicio: '09:00', lugar: 'Salón (Ejemplo)', actividades: [{ actividad: 'Bienvenida', minutos: 10 }],
+      destinatarios: [{ usuarioId: vis.u.id, correo: true }, { usuarioId: sup.u.id, correo: true }], correosExtra: [{ nombre: 'Directivo (Ejemplo)', email: 'directivo@ejemplo.do' }] }, ger.t)).body.item;
+    await call('POST', `/api/cronogramas-trabajo/${c.id}/notificar`, null, ger.t);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(correos.length, 3);
+    assert.ok(correos.every((m) => m.adjuntos?.[0]?.tipo === 'application/pdf' && m.adjuntos[0].buf.subarray(0, 5).toString() === '%PDF-'), 'cada correo lleva el PDF');
+    assert.equal(correos[0].adjuntos[0].nombre, 'Cronograma - Reunión de cierre (Ejemplo).pdf');
+    const d = await call('GET', `/api/cronogramas-trabajo/${c.id}/documento`, null, vis.t);
+    assert.equal(d.status, 200); assert.equal(d.tipo, 'application/pdf');
+    assert.equal((await call('GET', `/api/cronogramas-trabajo/${c.id}/documento`)).status, 401);
+  } finally { server.close(); }
+});

@@ -11,12 +11,11 @@ export class SesCorreo {
     Object.assign(this, { accessKey, secretKey, region, remitente, fetch: fetchImpl });
     this.host = `email.${region}.amazonaws.com`;
   }
-  async enviar({ para, asunto, texto, html }) {
-    const body = JSON.stringify({
-      FromEmailAddress: this.remitente,
-      Destination: { ToAddresses: [para] },
-      Content: { Simple: { Subject: { Data: asunto, Charset: 'UTF-8' }, Body: { Text: { Data: texto, Charset: 'UTF-8' }, ...(html ? { Html: { Data: html, Charset: 'UTF-8' } } : {}) } } },
-    });
+  async enviar({ para, asunto, texto, html, adjuntos = [] }) {
+    // Con adjuntos (por ejemplo, el PDF del cronograma) se envía el mensaje MIME completo (Raw).
+    const content = adjuntos.length ? { Raw: { Data: mimeConAdjuntos({ de: this.remitente, para, asunto, texto, html, adjuntos }).toString('base64') } }
+      : { Simple: { Subject: { Data: asunto, Charset: 'UTF-8' }, Body: { Text: { Data: texto, Charset: 'UTF-8' }, ...(html ? { Html: { Data: html, Charset: 'UTF-8' } } : {}) } } };
+    const body = JSON.stringify({ FromEmailAddress: this.remitente, Destination: { ToAddresses: [para] }, Content: content });
     const path = '/v2/email/outbound-emails';
     const headers = firmarS3({ method: 'POST', host: this.host, path, region: this.region, accessKey: this.accessKey, secretKey: this.secretKey,
       headers: { 'content-type': 'application/json' }, payloadHash: sha256Hex(body), servicio: 'ses' });
@@ -29,6 +28,23 @@ export class SesCorreo {
     }
     return { enviado: true };
   }
+}
+
+/** Pura. Mensaje MIME (texto, HTML y adjuntos en base64), con encabezados en UTF-8. */
+export function mimeConAdjuntos({ de, para, asunto, texto, html, adjuntos }) {
+  const b64 = (buf) => Buffer.from(buf).toString('base64').replace(/.{76}/g, '$&\r\n');
+  const enc = (t) => `=?UTF-8?B?${Buffer.from(String(t), 'utf8').toString('base64')}?=`;
+  const lim = `mixto_${Math.random().toString(36).slice(2)}`; const alt = `alt_${Math.random().toString(36).slice(2)}`;
+  const l = [`From: ${de}`, `To: ${para}`, `Subject: ${enc(asunto)}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${lim}"`, '',
+    `--${lim}`, `Content-Type: multipart/alternative; boundary="${alt}"`, '',
+    `--${alt}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(Buffer.from(texto ?? '', 'utf8')),
+    ...(html ? [`--${alt}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(Buffer.from(html, 'utf8'))] : []), `--${alt}--`];
+  for (const a of adjuntos) {
+    const nombre = String(a.nombre ?? 'adjunto').replace(/["\r\n]/g, '');
+    l.push(`--${lim}`, `Content-Type: ${a.tipo ?? 'application/octet-stream'}; name="${enc(nombre)}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${enc(nombre)}"`, '', b64(a.buf));
+  }
+  l.push(`--${lim}--`, '');
+  return Buffer.from(l.join('\r\n'), 'utf8');
 }
 
 /** Lo que respondió Amazon SES, dicho en español y con qué hacer. */
