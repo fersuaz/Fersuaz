@@ -84,3 +84,53 @@ test('API: la gestión crea, adjunta, elige a quién notificar; el equipo ve lo 
     assert.equal((await call('GET', '/api/cronogramas-trabajo?tipo=semanal', null, adm.t)).body.items[0].estado, 'archivado');
   } finally { server.close(); }
 });
+
+test('reuniones de cierre: primer viernes de cada mes, con la excepción del 5 de enero de 2027', async () => {
+  const { fechasCierre, mesQueCierra } = await import('../src/cronogramas-trabajo.js');
+  assert.deepEqual(fechasCierre('2027').map((x) => x.fecha), ['2027-01-05', '2027-02-05', '2027-03-05', '2027-04-02', '2027-05-07', '2027-06-04', '2027-07-02', '2027-08-06', '2027-09-03', '2027-10-01', '2027-11-05', '2027-12-03']);
+  assert.equal(fechasCierre('2028')[0].fecha, '2028-01-07', 'sin excepción: el primer viernes');
+  assert.equal(mesQueCierra('2027-01'), 'diciembre de 2026'); assert.equal(mesQueCierra('2027-04'), 'marzo de 2027');
+});
+
+test('API: la gestión planifica las reuniones de cierre; el sistema avisa solo y registra quién la vio', async () => {
+  const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
+  let ahora = new Date('2026-12-29T13:00:00Z'); // 9:00 a. m. en Santo Domingo, 7 días antes del 5 de enero
+  const server = createServer(createApp({ store, data, files, sessionSecret: 'x'.repeat(40), now: () => ahora })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  try {
+    const pass = await hashPassword('clave123456');
+    const mk = async (k, role, position) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: pass, role, position });
+      return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
+    const ger = await mk('ger', 'gerencia'); const vis = await mk('vis', 'representante', 'Visitador'); const ven = await mk('ven', 'representante', 'Vendedor');
+    assert.equal((await call('POST', '/api/cronogramas-trabajo/cierres', { anio: '2027', horaInicio: '09:00', lugar: 'Oficina La Vega' }, vis.t)).status, 403);
+    const mal = await call('POST', '/api/cronogramas-trabajo/cierres', { anio: '2027', horaInicio: 'x', lugar: '' }, ger.t);
+    assert.equal(mal.status, 422); assert.ok(mal.body.fields.horaInicio && mal.body.fields.lugar);
+    const r = await call('POST', '/api/cronogramas-trabajo/cierres', { anio: '2027', horaInicio: '09:00', lugar: 'Oficina La Vega (Ejemplo)' }, ger.t);
+    assert.equal(r.status, 201); assert.equal(r.body.item.creadas.length, 12); assert.equal(r.body.item.creadas[0], '2027-01-05');
+    const otra = await call('POST', '/api/cronogramas-trabajo/cierres', { anio: '2027', horaInicio: '09:00', lugar: 'Oficina La Vega (Ejemplo)' }, ger.t);
+    assert.deepEqual([otra.body.item.creadas.length, otra.body.item.omitidas.length], [0, 12], 'no se duplican');
+    const lista = (await call('GET', '/api/cronogramas-trabajo?tipo=semanal', null, vis.t)).body.items.filter((c) => c.categoria === 'cierre');
+    assert.equal(lista.length, 12); const ene = lista.find((c) => c.fecha === '2027-01-05');
+    assert.equal(ene.titulo, 'Reunión de cierre de diciembre de 2026'); assert.equal(ene.lugar, 'Oficina La Vega (Ejemplo)'); assert.equal(ene.inicio, '9:00 a. m.');
+    // Aviso automático 7 días antes (una sola vez por día)
+    const { createRecordatorios } = await import('../src/recordatorios.js');
+    const app = createApp({ store, data, files, sessionSecret: 'x'.repeat(40), now: () => ahora });
+    const r1 = await app.recordatorios.revisar(); const r2 = await app.recordatorios.revisar();
+    assert.equal(r1.corrio.find(([k]) => k === 'reunionCierre')[1].enviados, 1); assert.ok(!r2.corrio.some(([k]) => k === 'reunionCierre'));
+    const nv = (await call('GET', '/api/notificaciones', null, vis.t)).body.items;
+    assert.ok(nv.some((x) => x.titulo === 'En 7 días: Reunión de cierre de diciembre de 2026' && /Oficina La Vega/.test(x.texto)));
+    assert.equal(typeof createRecordatorios, 'function');
+    // Quién la vio
+    let g = (await call('GET', `/api/cronogramas-trabajo/${ene.id}`, null, ger.t)).body.item;
+    assert.equal(g.lectura.vieron.length, 0); assert.ok(g.lectura.noVieron.some((x) => x.nombre === 'vis Ejemplo'));
+    await call('GET', `/api/cronogramas-trabajo/${ene.id}`, null, vis.t); await call('GET', `/api/cronogramas-trabajo/${ene.id}`, null, vis.t);
+    g = (await call('GET', `/api/cronogramas-trabajo/${ene.id}`, null, ger.t)).body.item;
+    assert.deepEqual(g.lectura.vieron.map((x) => x.nombre), ['vis Ejemplo']); assert.ok(g.lectura.noVieron.some((x) => x.nombre === 'ven Ejemplo'));
+    assert.equal((await call('GET', '/api/cronogramas-trabajo?tipo=semanal', null, ger.t)).body.items.find((c) => c.id === ene.id).vistos, 1);
+    // Un día que no toca aviso
+    ahora = new Date('2027-01-01T13:00:00Z');
+    const app2 = createApp({ store, data, files, sessionSecret: 'x'.repeat(40), now: () => ahora });
+    assert.equal((await app2.recordatorios.revisar()).corrio.find(([k]) => k === 'reunionCierre')[1].enviados, 0);
+  } finally { server.close(); }
+});

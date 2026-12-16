@@ -4,6 +4,7 @@
  * - Cada día 8:00 a. m.: a cada médico con cuenta, el resumen de sus recetas aprobadas el día anterior.
  * - Cada día 8:00 a. m.: felicitación de cumpleaños y aviso a la gestión (ese día y 7 días antes).
  * - Día 18, 8:00 a. m.: aviso a la gestión de que Close Up se actualizó.
+ * - Cada día 8:00 a. m.: aviso al equipo de la reunión de cierre de mes (7 días antes, 1 día antes y el mismo día).
  * - De lunes a viernes, 8:00 a. m.: a quien cargó recetas o vouchers con datos por completar, cuántos le faltan
  *   (campana todos los días; también por correo los lunes).
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
@@ -54,7 +55,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -164,6 +165,11 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if (cumpleanos && (await ultima('aviso_cumpleanos'))?.valor?.fecha !== h) {
       await marcar('aviso_cumpleanos', h);
       corrio.push(['cumpleanos', await cumpleanos.revisarDia()]);
+    }
+    // Todos los días: aviso de la reunión de cierre de mes (7 días antes, 1 día antes y el mismo día).
+    if (cierres && (await ultima('aviso_reunion_cierre'))?.valor?.fecha !== h) {
+      await marcar('aviso_reunion_cierre', h);
+      corrio.push(['reunionCierre', await cierres.avisosCierre()]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
