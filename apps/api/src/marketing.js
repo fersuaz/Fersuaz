@@ -65,7 +65,7 @@ export function createMarketing({ data, users, files, audit, notif, now = () => 
   async function listar(actor) {
     permitir(gestiona(actor));
     const xs = (await data.list('campanas')).filter((c) => c.estado !== 'archivada').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    return { items: xs.map(({ destinatarios, ...c }) => c), grupos: GRUPOS, conteos: await conteos() };
+    return { items: xs.map(({ destinatarios, lecturas, ...c }) => ({ ...c, leidos: Object.keys(lecturas ?? {}).filter((k) => (destinatarios ?? []).includes(k)).length })), grupos: GRUPOS, conteos: await conteos() };
   }
   async function validar(input, actual) {
     const e = {};
@@ -131,7 +131,28 @@ export function createMarketing({ data, users, files, audit, notif, now = () => 
   async function ver(actor, id) {
     const c = await data.get('campanas', String(id));
     if (!c || !puedeVer(actor, c)) noExiste();
+    // Lectura: la primera vez que un destinatario abre la campaña queda registrada (para el indicador de Marketing).
+    if (c.estado === 'enviada' && (c.destinatarios ?? []).includes(actor.id) && !(c.lecturas ?? {})[actor.id]) {
+      await data.update('campanas', c.id, { lecturas: { ...(c.lecturas ?? {}), [actor.id]: now().toISOString() } });
+    }
     return { id: c.id, titulo: c.titulo, mensaje: c.mensaje, enlace: c.enlace, conBanner: Boolean(c.banner), enviadaAt: c.enviadaAt };
+  }
+  /** Indicador de lectura de una campaña enviada: a cuántos se envió, cuántos la abrieron, quiénes sí y quiénes no, y el estado del correo. */
+  async function lectura(actor, id) {
+    permitir(gestiona(actor));
+    const c = await data.get('campanas', String(id)); if (!c) noExiste();
+    if (c.estado === 'borrador') throw new HttpError(409, 'La campaña todavía no se ha enviado.');
+    const dest = c.destinatarios ?? []; const lec = c.lecturas ?? {};
+    const porId = new Map((await users.listUsers()).map((u) => [u.id, u]));
+    const enlace = `#campana?id=${c.id}`;
+    const correos = new Map((await data.list('notificaciones', { tipo: 'campana', enlace })).filter((x) => dest.includes(x.usuarioId)).map((x) => [x.usuarioId, x.correo]));
+    const fila = (uid) => { const u = porId.get(uid); return { id: uid, nombre: u?.fullName ?? 'Usuario eliminado', rol: u?.role ?? null, posicion: u?.position ?? null, correo: correos.get(uid) ?? 'no', leidaAt: lec[uid] ?? null }; };
+    const leyeron = dest.filter((u) => lec[u]).map(fila).sort((a, b) => String(a.leidaAt).localeCompare(String(b.leidaAt)));
+    const noLeyeron = dest.filter((u) => !lec[u]).map(fila).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    const cuenta = (v) => [...correos.values()].filter((x) => x === v).length;
+    return { id: c.id, titulo: c.titulo, enviadaAt: c.enviadaAt, enviados: dest.length, leidos: leyeron.length, noLeidos: noLeyeron.length,
+      porcentaje: dest.length ? Math.round((leyeron.length / dest.length) * 1000) / 10 : 0,
+      correo: { enviados: cuenta('enviado'), conError: cuenta('error'), pendientes: cuenta('pendiente') }, leyeron, noLeyeron };
   }
   async function banner(actor, id) {
     const c = await data.get('campanas', String(id));
@@ -194,5 +215,5 @@ export function createMarketing({ data, users, files, audit, notif, now = () => 
     return { buf: f.buf, tipo: 'application/pdf', nombre: `${LEGALES[t]} FERSUAZ v${v.version}.pdf`, cache: 'public, max-age=300' };
   }
 
-  return { listar, guardar, enviar, archivar, ver, banner, misBanners, redes, guardarRedes, legales, subirLegal, documentoLegal, conteos };
+  return { listar, guardar, enviar, archivar, ver, lectura, banner, misBanners, redes, guardarRedes, legales, subirLegal, documentoLegal, conteos };
 }

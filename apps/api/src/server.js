@@ -758,6 +758,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/marketing\/campanas\/([\w-]+)\/enviar$/, async ({ me, p }) => ({ item: await mkt.enviar(me, p[1]) }));
   ruta('POST', /^\/api\/marketing\/campanas\/([\w-]+)\/archivar$/, async ({ me, p }) => mkt.archivar(me, p[1]));
   ruta('GET', /^\/api\/marketing\/campanas\/([\w-]+)$/, async ({ me, p }) => ({ item: await mkt.ver(me, p[1]) }));
+  ruta('GET', /^\/api\/marketing\/campanas\/([\w-]+)\/lectura$/, async ({ me, p }) => ({ item: await mkt.lectura(me, p[1]) }));
   ruta('GET', /^\/api\/marketing\/campanas\/([\w-]+)\/banner$/, async ({ me, p }) => ({ raw: await mkt.banner(me, p[1]) }));
   ruta('GET', '/api/marketing/mis-banners', async ({ me }) => mkt.misBanners(me));
   ruta('POST', '/api/marketing/redes', async ({ me, body }) => ({ redes: await mkt.guardarRedes(me, body) }));
