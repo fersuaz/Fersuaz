@@ -3020,3 +3020,25 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .vac-chip.activo { background: var(--marino); color: #fff; }
 @media (max-width: 767px) { .vac-etiqueta { font-size: .75rem; padding: 0 .6rem; min-height: 28px; margin-right: .35rem; } }
 .pm-pago.retenido { border-style: dashed; }
+
+/* Banner de ventas para directivos */
+.bv-mes { max-width: 16rem; }
+.bv-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; margin-bottom: 1.25rem; }
+@media (max-width: 1100px) { .bv-grid { grid-template-columns: 1fr; } }
+.bv-prev { border-radius: 14px; overflow: hidden; background: var(--marino, #003463); box-shadow: 0 10px 30px rgba(0, 52, 99, .22); aspect-ratio: 16 / 9; }
+.bv-lienzo { display: block; width: 100%; height: 100%; }
+.bv-form h2, .bv-lista h2 { margin-top: 0; }
+.bv-resumen { display: grid; grid-template-columns: minmax(7.5rem, 1fr) auto; gap: .35rem 1rem; margin: .5rem 0 1rem; padding: .85rem 1rem; background: #E9F0F6; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.bv-resumen dt { color: #52677A; }
+.bv-resumen dd { margin: 0; text-align: right; font-weight: 600; color: #0F2A44; white-space: nowrap; }
+.bv-resumen .bv-falta { color: #003463; }
+.bv-resumen .bv-total { font-family: Poppins, sans-serif; color: #003463; font-size: 1.1rem; }
+.bv-resumen .bv-lograda { color: #1F7A4D; }
+.bv-textos { margin-bottom: .75rem; }
+.bv-textos summary { cursor: pointer; font-weight: 600; color: #246C8E; min-height: 44px; display: flex; align-items: center; }
+.bv-lista { margin-bottom: 1.25rem; }
+.bv-correos { display: grid; gap: .5rem; margin-bottom: .5rem; }
+.bv-correo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: .5rem; align-items: center; }
+.bv-correo input { min-height: 44px; font-size: 16px; padding: 0 .85rem; border: 1px solid #C7D6E3; border-radius: 12px; background: #fff; color: #0F2A44; font-family: inherit; }
+.bv-correo input:focus-visible { outline: 3px solid #3085AC; outline-offset: 1px; }
+@media (max-width: 640px) { .bv-correo { grid-template-columns: 1fr; } }
