@@ -33,8 +33,14 @@ jobs:
           [ -n "$SES_REMITENTE" ] && echo "SES_REMITENTE: guardado" || echo "SES_REMITENTE no está: se usa FERSUAZ <notificaciones@fersuaz.net>"
           [ -n "$SES_REGION" ] && echo "SES_REGION: $SES_REGION" || echo "SES_REGION no está: se usa us-east-2"
       - uses: actions/checkout@v4
-      - uses: digitalocean/app_action/deploy@v2
-        env:   # reemplazan los ${...} de .do/app.yaml; los opcionales pueden no existir
+      # doctl (programa oficial de DigitalOcean): se descarga como binario, sin construir imágenes de Docker.
+      # Antes se usaba digitalocean/app_action, que armaba una imagen desde Docker Hub en cada despliegue y fallaba
+      # cuando Docker Hub limitaba las descargas.
+      - uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+      - name: Desplegar en App Platform y esperar a que quede activo
+        env:   # reemplazan los ${...} de .do/app.yaml; los ${fersuaz-db.*} los resuelve DigitalOcean
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -44,6 +50,16 @@ jobs:
           SES_SECRET_KEY: ${{ secrets.SES_SECRET_KEY }}
           SES_REGION: ${{ vars.SES_REGION || secrets.SES_REGION || 'us-east-2' }}
           SES_REMITENTE: ${{ vars.SES_REMITENTE || secrets.SES_REMITENTE || 'FERSUAZ <notificaciones@fersuaz.net>' }}
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          app_spec_location: .do/app.yaml
+        run: |
+          set -euo pipefail
+          # Solo estas variables; ${fersuaz-db.*} queda igual para DigitalOcean.
+          envsubst '$SESSION_SECRET $MAPS_API_KEY $ANTHROPIC_API_KEY $SPACES_KEY $SPACES_SECRET $SES_ACCESS_KEY $SES_SECRET_KEY $SES_REGION $SES_REMITENTE' < .do/app.yaml > "$RUNNER_TEMP/app.yaml"
+          APP_ID=$(doctl apps list --format ID,Spec.Name --no-header | awk '$2=="fersuaz-api"{print $1}')
+          [ -n "$APP_ID" ] || { echo "::error::No se encontró la app fersuaz-api en DigitalOcean"; exit 1; }
+          # 1) Configuración (variables y secretos). 2) Despliegue del código de main (con migraciones antes).
+          doctl apps update "$APP_ID" --spec "$RUNNER_TEMP/app.yaml" --wait > /dev/null
+          rm -f "$RUNNER_TEMP/app.yaml"
+          doctl apps create-deployment "$APP_ID" --wait > /dev/null
+          FASE=$(doctl apps list-deployments "$APP_ID" --format Phase --no-header | head -1 | tr -d ' ')
+          echo "Último despliegue: $FASE"
+          [ "$FASE" = "ACTIVE" ] || { echo "::error::El despliegue terminó en $FASE. Revisa los registros en DigitalOcean."; exit 1; }
