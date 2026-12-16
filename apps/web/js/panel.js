@@ -2742,7 +2742,7 @@ const MES_MED = { completado: ['Completado', 'mm-c-ok'], no_cumplido: ['No cumpl
 V.miApoyo = async () => {
   if (yo.role !== 'medico') { location.hash = '#inicio'; return []; }
   const r = await api('GET', '/api/mi-progreso');
-  if (!r.ficha) return vista('Mi apoyo', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  if (!r.ficha) return vista('Mi apoyo', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Estamos preparando tu ficha'), 'Recarga la página en unos segundos para seguir trabajando.'));
   const a = r.mesActual;
   const nota = a.estado === 'pendiente' ? 'Todavía no hay recetas tuyas este mes.' : a.estado === 'en_revision' ? `Tienes ${fmtN.format(a.enRevision)} receta(s) en revisión. Te avisamos cuando estén aprobadas.` : a.estado === 'aprobado' ? 'Tus recetas del mes están revisadas. Te avisaremos cuando el mes esté completo.' : 'Mes aprobado y completo. Gracias por acompañarnos un mes más.';
   const ultimo = [...r.meses].reverse().find((m) => m.estado === 'completado');
@@ -3201,7 +3201,7 @@ V.receta = async () => {
 async function recetaMedico() {
   const [perfil, cat, meds] = await Promise.all([api('GET', '/api/medico/perfil'), api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] })), medicamentos()]);
   const yoMed = perfil.item;
-  if (!yoMed) return vista('Cargar recetas', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  if (!yoMed) return vista('Cargar recetas', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Estamos preparando tu ficha'), 'Recarga la página en unos segundos para seguir trabajando.'));
   const lugares = yoMed.lugares ?? [];
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado' && m.id !== yoMed.id), especialidades: cat.especialidades ?? perfil.especialidades ?? [] };
   const yoTxt = `${yoMed.tratamiento ? `${yoMed.tratamiento} ` : ''}${yoMed.nombre}, ${yoMed.especialidad}`;
@@ -3229,8 +3229,8 @@ async function recetaMedico() {
     nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
     fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
     notaOpcional: 'Solo sube la foto. FERSUAZ revisa cada receta y registra los medicamentos.',
-    arriba: h('div', {}, h('div', { class: 'form-fila' }, selLugar), h('p', { class: 'hint' }, `Cada receta lleva tu nombre (${yoTxt}). Solo se cargan recetas de este mes: cuando el mes cierra, ya no se reciben. Las fotos repetidas se rechazan. Todas pasan a revisión antes de contar para tu aporte.`)),
-    enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
+    arriba: h('div', {}, lugares.length ? h('div', { class: 'form-fila' }, selLugar) : h('p', { class: 'hint' }, 'Todavía no tienes lugares de trabajo en tu ficha. Puedes cargar tus recetas igual; agrégalos cuando quieras en ', h('a', { href: '#miPerfilMedico' }, 'Mi perfil'), '.'), h('p', { class: 'hint' }, `Cada receta lleva tu nombre (${yoTxt}). Solo se cargan recetas de este mes: cuando el mes cierra, ya no se reciben. Las fotos repetidas se rechazan. Todas pasan a revisión antes de contar para tu aporte.`)),
+    enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId || undefined, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
   return vista('Cargar recetas', 'Sube todas las fotos de tus prescripciones de una vez. FERSUAZ verifica los medicamentos de cada una.', cm.el);
 }
@@ -4233,7 +4233,7 @@ V.revisarRecetas = async () => {
 V.miPerfilMedico = async () => {
   const p = await api('GET', '/api/medico/perfil');
   const m = p.item;
-  if (!m) return vista('Mi perfil', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  if (!m) return vista('Mi perfil', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Estamos preparando tu ficha'), 'Recarga la página en unos segundos para seguir trabajando.'));
   const cuenta = await cuentaMedico(m.id);
   const aportes = yo.aportes ?? [];
   const real = (x) => (x && x !== 'Por confirmar' ? x : null);
@@ -4301,7 +4301,7 @@ async function solicitarCambioAporte(actual, previa) {
 /** El médico registra la cuenta donde FERSUAZ le transfiere sus aportes. */
 V.miBancoMedico = async () => {
   const m = (await api('GET', '/api/medico/perfil')).item;
-  if (!m) return vista('Mi cuenta de banco', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Tu ficha de médico no está lista'), 'Pide a la gerencia que revise tu cuenta.'));
+  if (!m) return vista('Mi cuenta de banco', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Estamos preparando tu ficha'), 'Recarga la página en unos segundos para seguir trabajando.'));
   const cuenta = await cuentaMedico(m.id);
   const c = cuenta?.cuenta;
   const agregar = h('button', { class: 'btn', type: 'button', onclick: async () => { if (await editarBancoMedico(m.id, m.nombre)) router(); } }, c ? 'Cambiar' : 'Agregar mi cuenta de banco');
