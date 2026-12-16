@@ -56,7 +56,19 @@ test('marketing: campañas, revisión médica, banner, redes y documentos legale
     assert.equal((await call('GET', '/api/notificaciones', null, vis.t)).body.items.length, 0);
     assert.equal((await call('GET', '/api/marketing/mis-banners', null, ven.t)).body.items.length, 1);
     assert.equal((await call('GET', '/api/marketing/mis-banners', null, vis.t)).body.items.length, 0);
+    // Lectura: nadie la ha leído; el dependiente la abre y cuenta una sola vez; el visitador no cuenta
+    let lec = (await call('GET', `/api/marketing/campanas/${id}/lectura`, null, ger.t)).body.item;
+    assert.deepEqual([lec.enviados, lec.leidos, lec.noLeidos, lec.porcentaje], [2, 0, 2, 0]);
+    assert.equal((await call('GET', `/api/marketing/campanas/${id}/lectura`, null, sup.t)).status, 403, 'solo administración o gerencia');
     assert.equal((await call('GET', `/api/marketing/campanas/${id}`, null, dep.t)).status, 200);
+    assert.equal((await call('GET', `/api/marketing/campanas/${id}`, null, dep.t)).status, 200);
+    lec = (await call('GET', `/api/marketing/campanas/${id}/lectura`, null, ger.t)).body.item;
+    assert.deepEqual([lec.leidos, lec.noLeidos, lec.porcentaje], [1, 1, 50]);
+    assert.equal(lec.leyeron[0].nombre, 'dep Ejemplo'); assert.ok(lec.leyeron[0].leidaAt);
+    assert.equal(lec.noLeyeron[0].nombre, 'ven Ejemplo');
+    assert.equal((await call('GET', `/api/marketing/campanas/${id}`, null, ger.t)).status, 200, 'la gerencia la ve sin contar como lectura');
+    assert.equal((await call('GET', `/api/marketing/campanas/${id}/lectura`, null, ger.t)).body.item.leidos, 1);
+    assert.equal((await call('GET', '/api/marketing/campanas', null, ger.t)).body.items.find((x) => x.id === id).leidos, 1);
     assert.equal((await call('GET', `/api/marketing/campanas/${id}`, null, vis.t)).status, 404);
     assert.equal((await call('GET', `/api/marketing/campanas/${id}/banner`, null, ven.t)).tipo, 'image/png');
     // Redes sociales

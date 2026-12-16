@@ -10294,6 +10294,29 @@ function formCampana(r, c = null) {
   return f;
 }
 
+/** Indicador de lectura de una campaña: enviados, leídos, correo y las listas de quién leyó y quién no. */
+async function verLecturaCampana(c) {
+  const { cuerpo } = dialogoPR(`Lectura: ${c.titulo}`, h('p', { class: 'hint', role: 'status' }, 'Cargando…'), { ok: null, cancelar: 'Cerrar', ancho: true });
+  let r;
+  try { r = (await api('GET', `/api/marketing/campanas/${c.id}/lectura`)).item; }
+  catch (e) { cuerpo.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message || 'No se pudo cargar la lectura. Intenta de nuevo.')); return; }
+  const ROL = { dependiente: 'Dependiente', medico: 'Médico', representante: 'Representante', supervisor: 'Supervisor', gerencia: 'Gerencia', finanzas: 'Finanzas' };
+  const CORREO = { enviado: 'Enviado', error: 'No se pudo enviar', pendiente: 'Enviándose', no: 'Sin correo' };
+  const quien = (x) => [x.nombre, h('small', { class: 'hint', style: 'display:block' }, x.posicion ?? ROL[x.rol] ?? '')];
+  const cols = (conFecha) => [{ t: 'Persona', v: quien, f: (x) => x.nombre }, { t: 'Correo', v: (x) => CORREO[x.correo] ?? x.correo, filtro: true }, ...(conFecha ? [{ t: 'Leyó', v: (x) => fecha(x.leidaAt.slice(0, 10)) }] : [])];
+  cuerpo.replaceChildren(
+    h('dl', { class: 'rejilla' },
+      h('div', { class: 'cifra' }, h('dt', {}, 'Enviada a'), h('dd', {}, fmtN.format(r.enviados))),
+      h('div', { class: 'cifra destacada' }, h('dt', {}, 'La leyeron'), h('dd', {}, `${fmtN.format(r.leidos)} (${r.porcentaje} %)`)),
+      h('div', { class: 'cifra' }, h('dt', {}, 'No la han leído'), h('dd', {}, fmtN.format(r.noLeidos))),
+      h('div', { class: 'cifra' }, h('dt', {}, 'Correos enviados'), h('dd', {}, `${fmtN.format(r.correo.enviados)}${r.correo.conError ? `, ${fmtN.format(r.correo.conError)} con error` : ''}`))),
+    h('p', { class: 'hint' }, 'Cuenta como leída cuando la persona abre la campaña en FERSUAZ.NET, desde la campana o desde el enlace del correo.'),
+    h('h3', {}, `No la han leído (${fmtN.format(r.noLeidos)})`),
+    tabla(cols(false), r.noLeyeron, ['Todos la leyeron', 'Nadie tiene esta campaña pendiente.'], { porPagina: 10, exportar: { nombre: 'campana-no-leida', titulo: `No leyeron: ${r.titulo}` } }),
+    h('h3', {}, `La leyeron (${fmtN.format(r.leidos)})`),
+    tabla(cols(true), r.leyeron, ['Nadie la ha leído todavía', 'Cuando alguien la abra, aparecerá aquí.'], { porPagina: 10, exportar: { nombre: 'campana-leida', titulo: `Leyeron: ${r.titulo}` } }));
+}
+
 V.marketing = async () => {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
   const r = await api('GET', '/api/marketing/campanas');
@@ -10309,6 +10332,9 @@ V.marketing = async () => {
       { t: 'Tipo', v: (c) => (c.tipo === 'producto' ? ['De producto', c.revisionMedica ? h('small', { class: 'hint', style: 'display:block' }, `Revisó: ${c.revisionMedica.revisor}`) : h('small', { class: 'kpi-deficit', style: 'display:block' }, 'Falta revisión médica')] : 'Informativa'), f: (c) => (c.tipo === 'producto' ? 'De producto' : 'Informativa'), filtro: true },
       { t: 'Banner', v: (c) => (c.banner ? (c.mostrarBanner ? `En el panel hasta el ${fecha(c.bannerHasta)}` : 'Solo en la campaña') : '—') },
       { t: 'Estado', filtro: true, f: (c) => ESTADO[c.estado][1], v: (c) => [h('span', { class: `chip ${ESTADO[c.estado][0]}` }, ESTADO[c.estado][1]), c.estado === 'enviada' ? h('small', { class: 'hint', style: 'display:block' }, `${fmtN.format(c.total)} persona(s), ${fecha(String(c.enviadaAt).slice(0, 10))}`) : null] },
+      { t: 'Lectura', f: (c) => (c.estado === 'enviada' ? `${c.leidos ?? 0} de ${c.total}` : ''), v: (c) => (c.estado !== 'enviada' ? '—'
+        : h('button', { class: 'btn-enlace', type: 'button', 'aria-label': `Ver quién leyó "${c.titulo}"`, onclick: () => verLecturaCampana(c) },
+          `${fmtN.format(c.leidos ?? 0)} de ${fmtN.format(c.total)} (${c.total ? Math.round(((c.leidos ?? 0) / c.total) * 100) : 0} %)`)) },
       { t: '', v: (c) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' },
         c.estado === 'borrador' ? h('a', { class: 'btn btn-peq', href: `#marketing?sec=campanas&editar=${c.id}` }, 'Editar o enviar') : h('a', { class: 'btn-sec btn-peq', href: `#campana?id=${c.id}` }, 'Ver'),
         h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar(`¿Archivar "${c.titulo}"?`, 'Deja de verse en esta lista y su banner sale del panel. No se borra.', { okTexto: 'Archivar' }))) return; await api('POST', `/api/marketing/campanas/${c.id}/archivar`); bannersVistos = null; router(); } }, 'Archivar')) },
