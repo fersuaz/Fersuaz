@@ -14,6 +14,7 @@ import { POR_CONFIRMAR } from './medicos.js';
 import { avisoMes, avisoPago, sugerencias } from './aportes-avisos.js';
 import { planImportacion, recortarFuente, claveMedico } from './aportes-importar.js';
 import { createHash } from 'node:crypto';
+import { mesesSinAporteMensual, DIAS_SIN_APORTE } from './vacaciones.js';
 import { parecidosA } from './medicos-dup.js';
 
 const GESTION = ['administrador', 'gerencia'];
@@ -314,6 +315,24 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     }
     return out;
   }
+  // Aporte mensual y vacaciones de más de 30 días: esos meses no se pagan (solo lo ve la administración).
+  let cacheVac = null;
+  async function sinAporte(medicoId) {
+    if (!cacheVac || Date.now() - cacheVac.at > 2000) {
+      const [vs, meds] = await Promise.all([data.list('vacaciones').catch(() => []), data.list('medicos')]);
+      const deUsuario = new Map(); for (const v of vs) { const xs = deUsuario.get(v.usuarioId) ?? []; xs.push(v); deUsuario.set(v.usuarioId, xs); }
+      cacheVac = { at: Date.now(), por: new Map(meds.filter((m) => m.usuarioId && deUsuario.has(m.usuarioId)).map((m) => [m.id, mesesSinAporteMensual(deUsuario.get(m.usuarioId))])) };
+    }
+    return cacheVac.por.get(medicoId) ?? new Map();
+  }
+  /** Meses del aporte mensual que no se pagan por vacaciones de más de 30 días (para la administración). */
+  async function retenidosDe(p, periodos, pagos) {
+    if (p.tipo !== 'mensual') return [];
+    const fuera = await sinAporte(p.medicoId); if (!fuera.size) return [];
+    const pagado = new Set(pagos.map((x) => x.clave));
+    return periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes) && fuera.has(y.mes) && !(p.corteMes && y.mes < p.corteMes))
+      .map((y) => { const v = fuera.get(y.mes); return { mes: y.mes, titulo: nombreMes(y.mes), monto: y.pagable, motivo: `Vacaciones de ${v.dias} días (del ${v.desde} al ${v.hasta}): más de ${DIAS_SIN_APORTE} días, este mes no se paga.` }; });
+  }
   async function porPagarDe(p, periodos, pagos, cfgs) {
     const pagado = new Set(pagos.map((x) => x.clave));
     const out = [];
@@ -328,7 +347,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     }
     const porId = new Map(cfgs.map((c) => [c.id, c]));
     // Corte ("empezar desde cero"): lo de antes del mes de corte quedó saldado y no se paga.
-    for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes) && !(p.corteMes && y.mes < p.corteMes))) {
+    const fuera = p.tipo === 'mensual' ? await sinAporte(p.medicoId) : new Map();
+    for (const x of periodos.filter((y) => y.pagable > 0 && !pagado.has(y.mes) && !fuera.has(y.mes) && !(p.corteMes && y.mes < p.corteMes))) {
       const cfg = porId.get(x.configId) ?? cfgs[0];
       const desde = fechaPagoMes(x.mes, p.diaPago); const hasta = fechaPagoHasta(x.mes, p.diaPago);
       out.push({ clave: x.mes, titulo: nombreMes(x.mes), monto: x.pagable, meses: [x.mes], desde, hasta, listo: hoy() >= desde, atrasado: hoy() > hasta, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
@@ -340,6 +360,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const pagos = (await data.list('aportePagos', { participacionId: p.id })).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const cfgs = cfgsPorTipo[p.tipo];
     const porPagar = await porPagarDe(p, periodos, pagos, cfgs);
+    const retenidos = await retenidosDe(p, periodos, pagos);
     const ciclos = p.tipo === 'anual' ? ciclosAnuales(p, periodos, cfgs[0]) : null;
     // Anual: lo generado es por ciclo (una vez por medicamento), no la suma de los meses.
     const generado = p.tipo === 'anual' ? r2(ciclos.reduce((s, c) => s + c.generado - Object.values(c.arrastreRecibido ?? {}).reduce((t2, a) => t2 + a.monto, 0), 0)) : r2(periodos.reduce((s, x) => s + x.generado, 0));
@@ -354,7 +375,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...p, medico: m?.nombre ?? 'Médico', especialidad: m?.especialidad ?? null, medicoConCuenta: Boolean(m?.usuarioId), estado, solicitudCambio: solicitudDe(m), totales: { generado, pagado, pendiente, porPagar: r2(porPagar.reduce((s, x) => s + x.monto, 0)), mesesCerrados: periodos.length },
       proyeccionAnual: p.tipo === 'mensual' ? r2((p.montoMensual ?? 0) * 12) : null,
       cicloActual: cicloActual && { ciclo: cicloActual.ciclo, meta: cicloActual.meta, logrados: cicloActual.logrados, fallidos: cicloActual.fallidos, faltan: cicloActual.faltan, desde: cicloActual.desde, hasta: cicloActual.hasta, meses: cicloActual.meses },
-      porPagar, ultimoMes: periodos.at(-1)?.mes ?? null,
+      porPagar, retenidos, ultimoMes: periodos.at(-1)?.mes ?? null,
       // Mapa de pagos: lo pagado, lo por pagar y lo que viene (4.ª semana del mes siguiente o el día del médico).
       mapa: mapaPagos({ tipo: p.tipo, periodos, pagos, porPagar, hoy: hoy(), diaPago: p.diaPago ?? null, corteMes: p.corteMes ?? null, fechaInicio: p.fechaInicio ?? null,
         activa: !['suspendido', 'cerrado', 'pendiente_aceptacion', 'aceptado', 'pendiente_inicio'].includes(estado), cicloActual }).map((x) => (MES.test(x.titulo) ? { ...x, titulo: nombreMes(x.titulo) } : x)) };
@@ -565,7 +586,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     // Al médico no se le muestra un aporte cerrado que nunca tuvo meses ni pagos (confunde); queda en el historial de la gestión.
     const ps = [];
     for (const p of await data.list('aporteParticipaciones', { medicoId: med.id })) if (p.estadoManual !== 'cerrado' || await conMovimientos(p)) ps.push(p);
-    return { items: await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]])))), elegido: med.aporteConfirmado ?? med.aporteSolicitado ?? null, solicitud: solicitudDe(med) };
+    // Al médico no se le muestra lo retenido por vacaciones (solo la administración lo ve).
+    return { items: (await Promise.all(ps.map((p) => resumen(p, cfgs, new Map([[med.id, med]]))))).map(({ retenidos, ...x }) => x), elegido: med.aporteConfirmado ?? med.aporteSolicitado ?? null, solicitud: solicitudDe(med) };
   }
 
   // ------------------------------------------------------------ avisos al médico (campana y correo)

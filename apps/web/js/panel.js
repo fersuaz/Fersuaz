@@ -2556,6 +2556,9 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.listo ? (x.isrPct ? `ISR ${fmtN.format(x.isrPct)} %: neto ${RD(x.monto - Math.round(x.monto * x.isrPct) / 100)}` : x.atrasado ? `Atrasado: tocaba del ${fecha(x.desde)} al ${fecha(x.hasta)}` : `Listo para pagar (4.ª semana: hasta el ${fecha(x.hasta)})`) : `Se paga la 4.ª semana: del ${fecha(x.desde)} al ${fecha(x.hasta)}`)),
     !soloLectura && puedePagarAportes() && x.listo && p.estadoManual !== 'suspendido' ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await pagarAporte(p, x)) recargar(); } }, 'Pagar') : null)))
     : h('p', { class: 'hint pm-vacio' }, 'Nada por pagar todavía.');
+  // Meses retenidos por vacaciones de más de 30 días (aporte mensual): solo la administración los ve.
+  const retenidos = !soloLectura && p.retenidos?.length ? h('div', { class: 'pm-retenidos' }, h('p', { class: 'hint' }, 'No se pagan (solo lo ve la administración):'),
+    ...p.retenidos.map((x) => h('article', { class: 'pm-pago retenido' }, h('div', {}, h('span', { class: 'pm-pago-tit' }, x.titulo), h('strong', {}, RD(x.monto)), h('span', { class: 'hint' }, x.motivo))))) : null;
   const nombreMed2 = (mid) => { for (const x of p.periodos) for (const m of x.resultado.meds ?? []) if (m.medicamentoId === mid && m.medicamento) return m.medicamento; return (p.medicamentos ?? []).find((m) => m.medicamentoId === mid)?.medicamento ?? 'Medicamento'; };
   // Ciclo en curso (anual): tarjeta ancha con el avance, los 12 meses con su nombre y lo que vale cada medicamento.
   const enCurso = p.ciclos?.length && !p.ciclos.at(-1).completo ? p.ciclos.at(-1) : null;
@@ -2656,6 +2659,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       h('div', { class: 'pm-main' },
         cicloActual,
         p.porPagar.length ? seccion('Por pagar', porPagar) : null,
+        retenidos ? seccion('Retenido por vacaciones', retenidos) : null,
         mapaDePagos([p], { titulo: soloLectura ? 'Calendario de tus pagos' : 'Calendario de pagos', conModalidad: false,
           texto: p.tipo === 'anual' ? 'Cada medicamento se paga cuando cumple sus meses mínimos de apoyo, según su categoría en Close Up (que se actualiza el 18 de cada mes).' : 'Cada mes se paga la 4.ª semana del mes siguiente, si está activo y cumple la meta.' }),
         ciclos ? seccion(enCurso ? 'Ciclos anteriores' : 'Ciclos', ciclos) : null, seccion('Meses cerrados', periodos), seccion('Pagos', pagos)),
