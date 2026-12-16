@@ -94,6 +94,13 @@ export function validarCronograma(body, { usuarios }) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) e.mes = 'Elige el mes.'; else { out.mes = m; out.fecha = null; }
   }
   out.lugar = normalizeName(body.lugar).slice(0, 160) || null;
+  // Anfitrión y presentador: nombre y, debajo, su posición (opcional).
+  out.personas = {};
+  for (const rol of ['anfitrion', 'presentador']) {
+    const nombre = normalizeName(body.personas?.[rol]?.nombre).slice(0, 120); const posicion = normalizeName(body.personas?.[rol]?.posicion).slice(0, 120);
+    if (posicion && !nombre) e[rol] = `Escribe el nombre del ${rol === 'anfitrion' ? 'anfitrión' : 'presentador'}.`;
+    if (nombre) out.personas[rol] = { nombre, posicion: posicion || null };
+  }
   const hi = String(body.horaInicio ?? '').trim();
   if (hi && aMin(hi) == null) e.horaInicio = 'Escribe la hora como 14:00.'; out.horaInicio = hi ? hi.padStart(5, '0') : null;
   const acts = Array.isArray(body.actividades) ? body.actividades : [];
@@ -140,7 +147,7 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   const vistaDe = (c, actor) => {
     const h = calcularHorario(c.horaInicio, c.actividades);
     const f = c.fecha ? textoFecha(c.fecha) : null;
-    const base = { id: c.id, titulo: c.titulo, tipo: c.tipo, fecha: c.fecha, mes: c.mes, horaInicio: c.horaInicio, lugar: c.lugar ?? null, categoria: c.categoria ?? null, visible: c.visible, estado: c.estado,
+    const base = { id: c.id, titulo: c.titulo, tipo: c.tipo, fecha: c.fecha, mes: c.mes, horaInicio: c.horaInicio, lugar: c.lugar ?? null, categoria: c.categoria ?? null, anfitrion: c.personas?.anfitrion ?? null, presentador: c.personas?.presentador ?? null, visible: c.visible, estado: c.estado,
       periodoTxt: c.tipo === 'semanal' && f ? f.semana : textoMes(c.mes), diaTxt: f?.dia ?? null, ...h,
       flyer: c.flyer ? { nombre: c.flyer.nombre, tipo: c.flyer.tipo } : null, pdf: c.pdf ? { nombre: c.pdf.nombre } : null, actualizado: c.updatedAt ?? c.createdAt };
     if (!gestion(actor)) return base;
@@ -233,7 +240,8 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
   /** Texto de la notificación y del correo: la fecha, el horario y cada actividad. */
   function mensaje(c) {
     const v = vistaDe(c, { role: 'administrador', status: 'activo' });
-    const cuando = `${v.diaTxt ? `${v.diaTxt}${v.inicio ? `, de ${v.inicio} a ${v.fin}` : ''}` : v.periodoTxt}${c.lugar ? `. Lugar: ${c.lugar}` : ''}`;
+    const quien = (p, t) => (p ? `. ${t}: ${p.nombre}${p.posicion ? ` (${p.posicion})` : ''}` : '');
+    const cuando = `${v.diaTxt ? `${v.diaTxt}${v.inicio ? `, de ${v.inicio} a ${v.fin}` : ''}` : v.periodoTxt}${c.lugar ? `. Lugar: ${c.lugar}` : ''}${quien(v.anfitrion, 'Anfitrión')}${quien(v.presentador, 'Presentador')}`;
     const filas = v.filas.map((f) => `${f.n}. ${f.actividad}${f.tarea ? `: ${f.tarea}` : ''} (${f.minutos} min${f.desde ? `, ${f.desde} a ${f.hasta}` : ''})`).join('\n');
     return { titulo: c.titulo, texto: `${cuando}.\n\nCronograma:\n${filas}\n\nTiempo total: ${v.totalTxt}.${c.pdf ? '\n\nEl documento está en el panel, en Cronogramas del equipo.' : ''}` };
   }
@@ -277,6 +285,8 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     if (!/^20\d{2}$/.test(anio)) e.anio = 'Elige el año.';
     const hi = String(body.horaInicio ?? '').trim(); if (aMin(hi) == null) e.horaInicio = 'Escribe la hora como 09:00.';
     const lugar = normalizeName(body.lugar).slice(0, 160); if (lugar.length < 3) e.lugar = 'Escribe el lugar de la reunión.';
+    const personas = {};
+    for (const rol of ['anfitrion', 'presentador']) { const nombre = normalizeName(body.personas?.[rol]?.nombre).slice(0, 120); const posicion = normalizeName(body.personas?.[rol]?.posicion).slice(0, 120); if (nombre) personas[rol] = { nombre, posicion: posicion || null }; }
     if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
     const eq = await equipo();
     const destinatarios = eq.filter((u) => u.role !== 'administrador' || u.id === actor.id).map((u) => ({ usuarioId: u.id, correo: Boolean(u.email) }));
@@ -284,7 +294,7 @@ export function createCronogramasTrabajo({ data, users, files, notificaciones, a
     const creadas = []; const omitidas = [];
     for (const { mes, fecha } of fechasCierre(anio)) {
       if (existentes.has(fecha.slice(0, 7))) { omitidas.push(fecha); continue; }
-      const c = await data.insert('cronogramasTrabajo', { titulo: `Reunión de cierre de ${mesQueCierra(mes)}`, tipo: 'semanal', fecha, mes: fecha.slice(0, 7), horaInicio: hi.padStart(5, '0'), lugar,
+      const c = await data.insert('cronogramasTrabajo', { titulo: `Reunión de cierre de ${mesQueCierra(mes)}`, tipo: 'semanal', fecha, mes: fecha.slice(0, 7), horaInicio: hi.padStart(5, '0'), lugar, personas,
         actividades: AGENDA_CIERRE.map((a) => ({ ...a })), visible: true, flyer: null, pdf: null, destinatarios, correosExtra: [], envios: [], lecturas: {}, categoria: 'cierre', estado: 'activo', creadoPor: actor.id, actualizadoPor: actor.id });
       creadas.push(c.fecha);
     }
