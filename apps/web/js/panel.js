@@ -77,7 +77,9 @@ class ApiError extends Error { constructor(status, body) { super(body?.error || 
 // Después de cada acción que guarda, aprueba, cancela o rechaza algo, aparece un aviso que dice qué se hizo.
 let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
+/** Llamada que guarda sin el aviso genérico: la pantalla muestra su propio aviso. */
+async function sinAviso(fn) { avisosEnPausa = true; try { return await fn(); } finally { avisosEnPausa = false; accionPendiente = null; } }
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -717,7 +719,13 @@ const chipReporte = (r) => (r.estado === 'pendiente' ? h('span', { class: 'chip 
   : r.estado === 'rechazado' ? h('span', { class: 'chip rechazado' }, 'Rechazado')
   : h('span', { class: 'chip aprobado' }, r.ajustado ? 'Aprobado con ajuste' : 'Aprobado'));
 const pagoReporte = (r) => (r.estado !== 'aprobado' ? '—' : r.pagado ? `Pagado el ${fecha(r.pagadoAt)}${r.pagoReferencia ? ` (${r.pagoReferencia})` : ''}` : 'Pendiente de pago');
-const verPaginas = (r) => (r.paginas.length ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { const ps = r.paginas.filter((p) => p.clave); verAdjunto(ps[0].clave, ps.map((p, i) => ({ clave: p.clave, nombre: `Página ${i + 1} de ${ps.length}`, detalle: `${r.farmacia}: ${periodoTxt(r)}` }))); } }, `Ver ${r.paginas.length === 1 ? 'la página' : `${r.paginas.length} páginas`}`) : null);
+const ES_HOJA_TIPO = /spreadsheet|ms-excel|text\/csv/;
+async function descargarAdjunto(clave, nombre) {
+  try { const a = await cargarAdjunto(clave); const el = h('a', { href: a.url, download: nombre || 'reporte' }); document.body.append(el); el.click(); el.remove(); }
+  catch (e) { aviso(e.message, 'error'); }
+}
+const verPaginas = (r) => (r.paginas.length && r.paginas.every((p) => ES_HOJA_TIPO.test(p.tipo ?? '')) ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => descargarAdjunto(r.paginas[0].clave, r.paginas[0].nombre) }, 'Descargar el archivo')
+  : r.paginas.length ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { const ps = r.paginas.filter((p) => p.clave); verAdjunto(ps[0].clave, ps.map((p, i) => ({ clave: p.clave, nombre: `Página ${i + 1} de ${ps.length}`, detalle: `${r.farmacia}: ${periodoTxt(r)}` }))); } }, `Ver ${r.paginas.length === 1 ? 'la página' : `${r.paginas.length} páginas`}`) : null);
 
 /** Cuenta de banco de la farmacia: la registra la farmacia o finanzas, gerencia y administración. */
 async function editarBancoFarmacia(farmaciaId, nombre) {
@@ -9252,6 +9260,7 @@ V.finActividad = async () => {
 };
 
 V.inicio = async () => {
+  if (esEncargado()) return inicioEncargado();
   if (yo.role === 'finanzas') { const pf = inicioFinanzas(await api('GET', '/api/finanzas/panel')); if (yo.vacaciones?.puede) pf.splice(2, 0, tarjetaVacaciones()); return [h('div', { class: 'inicio' }, pf)]; }
   const r = await api('GET', `/api/inicio?mes=${mesDe()}`);
   const partes = r.tipo === 'medico' ? await inicioMedico(r) : r.tipo === 'representante' ? await inicioRepresentante(r) : r.tipo === 'dependiente' ? await inicioDependiente(r) : r.tipo === 'gestion' ? await inicioGestion(r) : vista('Tu panel', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay módulos para tu rol todavía'), 'Pide a la gerencia que revise los permisos de tu cuenta.'));
@@ -9292,6 +9301,9 @@ let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
   bannerVentas: '<rect x="3" y="4.5" width="18" height="13" rx="2"/><path d="M7 14l3-3 2.5 2L17 8.5"/><path d="M9 20.5h6"/>',
+  reporte: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5v4h4M10 12h5M10 15.5h5"/>',
+  misReportes: '<path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4Z"/><path d="M9 8.5h6M9 12h6M9 15.5h3"/>',
+  bancoFarmacia: '<path d="M4 9.5 12 5l8 4.5"/><path d="M5 9.5h14M6.5 10v6.5M10 10v6.5M14 10v6.5M17.5 10v6.5M4.5 19.5h15"/>',
   vacacionesEquipo: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   cumpleanos: '<path d="M5 11.5h14v8.5H5z"/><path d="M3.5 8h17v3.5h-17z"/><path d="M12 8v12"/><path d="M12 8c-1.5-3-5-3.2-5-1.2C7 8 9.5 8 12 8Zm0 0c1.5-3 5-3.2 5-1.2C17 8 14.5 8 12 8Z"/>',
   misMeses: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><path d="m9 14.5 2 2 4-4"/>',
@@ -10139,6 +10151,8 @@ function menuPara(u) {
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
+  // Encargado de farmacia: solo el reporte de ventas (Excel o PDF), su historial y la cuenta de la farmacia.
+  if (u.role === 'dependiente' && u.position === 'Encargado') return [[null, [['inicio', 'Inicio'], ['reporte', 'Cargar reporte'], ['misReportes', 'Mis reportes'], ['bancoFarmacia', 'Cuenta de la farmacia']]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['misMeses', 'Mis meses'], ['banco', 'Mi cuenta de banco']]]];
   if (u.role === 'representante') {
     const s = [];
@@ -10964,6 +10978,105 @@ function aplicarBusquedaGeneral(cont) {
   setTimeout(() => el.classList.remove('buscado'), 4000);
 }
 
+// ---------------------------------------------------------------- encargado de farmacia
+// El encargado sube el reporte de ventas de la farmacia en Excel o PDF: el sistema lee los medicamentos FERSUAZ,
+// las cantidades y los precios, y lo envía a revisión. FERSUAZ paga la comisión a la cuenta de la farmacia.
+const esEncargado = () => yo.role === 'dependiente' && yo.position === 'Encargado';
+async function columnasMisReportes() {
+  return [
+    { t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
+    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) },
+    { t: 'Monto aprobado', num: true, v: (r) => (r.estado === 'aprobado' ? [RD(r.montoAprobado), r.ajustado && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Ajustado: ${r.motivo}`) : null] : '—') },
+    { t: 'Estado', v: (r) => [chipReporte(r), r.estado === 'rechazado' && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] },
+    { t: 'Pago a la farmacia', v: (r) => pagoReporte(r) },
+    { t: '', v: (r) => verPaginas(r) },
+  ];
+}
+V.misReportes = async () => {
+  let items;
+  try { items = (await api('GET', '/api/reportes-farmacia')).items; }
+  catch (e) { return vista('Mis reportes', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No pudimos cargar tus reportes'), e.message)); }
+  return vista('Mis reportes', 'Los reportes de ventas de tu farmacia y su estado: en revisión, aprobado o rechazado con su motivo. Un reporte aprobado no se borra.',
+    h('p', {}, h('a', { class: 'btn', href: '#reporte' }, 'Cargar un reporte nuevo')),
+    tabla(await columnasMisReportes(), items, ['Tu farmacia todavía no ha cargado reportes', 'Usa «Cargar reporte» para subir el primero.']));
+};
+V.bancoFarmacia = async () => {
+  let b;
+  try { b = await api('GET', '/api/farmacia/banco'); }
+  catch (e) { return vista('Cuenta de la farmacia', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no puedes ver la cuenta'), e.message)); }
+  const c = b?.cuenta;
+  return vista('Cuenta de la farmacia', `Aquí FERSUAZ le paga a ${b?.farmacia?.nombre ?? 'tu farmacia'} la comisión de sus reportes aprobados.`,
+    h('section', { class: 'tarjeta' },
+      c ? h('dl', { class: 'rf-cuenta' }, h('div', { class: 'pg-fila' }, h('dt', {}, 'Banco'), h('dd', {}, c.bancoNombre)), h('div', { class: 'pg-fila' }, h('dt', {}, 'Cuenta'), h('dd', {}, `${c.tipoNombre}, ${c.numero}`)), h('div', { class: 'pg-fila' }, h('dt', {}, 'Titular'), h('dd', {}, c.titular)))
+        : h('p', { class: 'aviso' }, 'La farmacia todavía no tiene cuenta de banco. Sin cuenta, FERSUAZ no puede pagarle.'),
+      h('button', { class: c ? 'btn-sec' : 'btn', type: 'button', onclick: async () => { if (await editarBancoFarmacia(null, b?.farmacia?.nombre)) router(); } }, c ? 'Cambiar la cuenta' : 'Agregar la cuenta')));
+};
+const leerBase64 = (file) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] ?? ''); fr.onerror = () => rej(new Error('No se pudo leer el archivo.')); fr.readAsDataURL(file); });
+V.reporte = async () => {
+  try { await api('GET', '/api/farmacia/banco'); }
+  catch (e) { return vista('Cargar reporte', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no puedes cargar reportes'), e.message)); }
+  const ini = `${hoy().slice(0, 8)}01`;
+  const desde = h('input', { type: 'date', id: 're-desde', value: ini, max: hoy(), required: true });
+  const hasta = h('input', { type: 'date', id: 're-hasta', value: hoy(), max: hoy(), required: true });
+  const input = h('input', { type: 'file', id: 're-archivo', accept: '.xlsx,.xls,.csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
+  const monto = h('input', { id: 're-monto', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' });
+  const nota = h('textarea', { id: 're-nota', rows: 2, maxlength: 500 });
+  const lectura = h('div', { 'aria-live': 'polite' });
+  const err = h('div', { role: 'alert' });
+  const enviarB = h('button', { class: 'btn', type: 'button', disabled: true }, 'Enviar a revisión');
+  let archivo = null; let leido = null;
+  input.addEventListener('change', async () => {
+    const file = input.files[0]; err.replaceChildren(); archivo = null; leido = null; enviarB.disabled = true;
+    if (!file) { lectura.replaceChildren(); return; }
+    if (file.size > 10 * 1024 * 1024) { lectura.replaceChildren(h('p', { class: 'aviso error' }, 'El archivo no puede pasar de 10 MB.')); return; }
+    lectura.replaceChildren(h('p', { class: 'cargando' }, `Leyendo ${file.name}…`));
+    try {
+      archivo = { nombre: file.name, base64: await leerBase64(file) };
+      leido = await api('POST', '/api/reportes-farmacia/leer-archivo', { archivo });
+      if (leido.items.length) {
+        monto.value = leido.total ? String(leido.total) : '';
+        lectura.replaceChildren(h('p', {}, h('strong', {}, `Leímos ${fmtN.format(leido.items.length)} medicamento(s) FERSUAZ.`), ' Revisa que estén bien; quien revisa el reporte puede corregirlos.'),
+          tabla([{ t: 'Medicamento', v: (x) => x.medicamento }, { t: 'Cantidad', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Precio', num: true, v: (x) => (x.precio != null ? RD(x.precio) : '—') }, { t: 'Importe', num: true, v: (x) => (x.importe != null ? RD(x.importe) : x.precio != null ? RD(x.precio * x.cantidad) : '—') }],
+            leido.items, ['', ''], { porPagina: 100 }),
+          h('p', { class: 'hint' }, `Total leído: ${RD(leido.total)}.`));
+      } else {
+        monto.value = '';
+        lectura.replaceChildren(h('p', { class: 'aviso' }, leido.conTexto ? 'No encontramos medicamentos FERSUAZ en el archivo. Revisa que sea el reporte correcto; si lo es, escribe el monto total y envíalo: quien revisa marcará los medicamentos.' : 'El archivo no tiene texto que podamos leer (puede ser un PDF escaneado). Escribe el monto total y envíalo: quien revisa marcará los medicamentos.'));
+      }
+      enviarB.disabled = false;
+    } catch (e) { archivo = null; lectura.replaceChildren(h('p', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+  });
+  enviarB.addEventListener('click', async () => {
+    err.replaceChildren();
+    if (!desde.value || !hasta.value) return err.append(h('div', { class: 'aviso error' }, 'Elige desde y hasta.'));
+    if (!archivo) return err.append(h('div', { class: 'aviso error' }, 'Sube el reporte en Excel o PDF.'));
+    if (!leido?.items.length && !montoRD(monto.value)) return err.append(h('div', { class: 'aviso error' }, 'Escribe el monto total del reporte.'));
+    enviarB.disabled = true; enviarB.textContent = 'Enviando…';
+    try {
+      await sinAviso(() => api('POST', '/api/reportes-farmacia', { desde: desde.value, hasta: hasta.value, archivo, ...(montoRD(monto.value) ? { monto: String(montoRD(monto.value)) } : {}), nota: nota.value }));
+      aviso('Listo: el reporte se envió a revisión. Te avisamos cuando lo aprueben.', 'ok');
+      location.hash = '#misReportes';
+    } catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
+  });
+  const f = (id, etq, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq), el, ayuda ? h('p', { class: 'hint' }, ayuda) : null);
+  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia en Excel o PDF. El sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
+    h('section', { class: 'tarjeta' }, h('h2', {}, '1. Período del reporte'), h('div', { class: 'rf-fechas' }, f('re-desde', 'Desde', desde), f('re-hasta', 'Hasta', hasta))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, '2. El archivo'), f('re-archivo', 'Reporte en Excel (.xlsx, .xls), CSV o PDF', input, 'Un solo archivo, hasta 10 MB. Un archivo ya cargado antes se rechaza.'), lectura),
+    h('section', { class: 'tarjeta' }, h('h2', {}, '3. Revisa y envía'), f('re-monto', 'Monto total RD$', monto, 'Sale de lo leído. Cámbialo solo si el reporte dice otro total de medicamentos FERSUAZ.'),
+      f('re-nota', 'Nota para quien revisa (opcional)', nota), err, enviarB));
+};
+
+async function inicioEncargado() {
+  let items = [];
+  try { items = (await api('GET', '/api/reportes-farmacia')).items; } catch { /* sin farmacia ligada: la tarjeta lo dice al cargar */ }
+  const pend = items.filter((r) => r.estado === 'pendiente').length;
+  const nombre = yo.fullName.split(/\s+/)[0];
+  return vista(`Hola, ${nombre}`, 'Encargado de farmacia. Sube el reporte de ventas de la farmacia y sigue su revisión.',
+    yo.vacaciones?.puede ? tarjetaVacaciones() : null,
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Reporte de ventas'), h('p', {}, pend ? `Tienes ${fmtN.format(pend)} reporte(s) en revisión.` : 'No tienes reportes en revisión.'),
+      h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#reporte' }, 'Cargar reporte'), h('a', { class: 'btn-sec', href: '#misReportes' }, `Mis reportes (${fmtN.format(items.length)})`))));
+}
+
 // ---------------------------------------------------------------- vacaciones
 // Cada representante, médico o dependiente activa o desactiva sus vacaciones (tarjeta en Inicio y en Mi cuenta).
 // Su estado se ve siempre: etiqueta arriba a la derecha y, de vacaciones, una franja en cada pantalla.
@@ -11016,7 +11129,7 @@ function tarjetaVacaciones() {
       vals = r;
       if (!r.desde || !r.hasta) { aviso('Escribe las dos fechas, con el año: el día en que sales y el día en que regresas.', 'error'); continue; }
       try {
-        accionPendiente = null; yo.vacaciones = await api('POST', '/api/vacaciones', r);
+        yo.vacaciones = await sinAviso(() => api('POST', '/api/vacaciones', r));
         const a = yo.vacaciones.actual;
         aviso(yo.vacaciones.estado === 'vacaciones' ? `¡Felices vacaciones! Regresas el ${fechaLarga(a.hasta)}.` : `Listo. Del ${fechaLarga(a.desde)} al ${fechaLarga(a.hasta)}. Se activan y se desactivan solas.`, 'ok');
         pintar(); pintarEtiquetaVac(); franjaVacaciones($('#vista')); return;
@@ -11026,7 +11139,7 @@ function tarjetaVacaciones() {
   async function desactivar() {
     const prog = yo.vacaciones.estado === 'programada';
     if (!(await confirmar(prog ? '¿Cancelar tus vacaciones?' : '¿Desactivar tus vacaciones?', prog ? 'Se avisa que ya no saldrás en esas fechas.' : 'Vuelves a «Activo» desde hoy. Se avisa que regresaste.', { okTexto: prog ? 'Cancelar vacaciones' : 'Desactivar vacaciones' }))) return;
-    try { accionPendiente = null; yo.vacaciones = await api('POST', '/api/vacaciones/desactivar'); aviso('Listo. Tu estado es Activo.', 'ok'); pintar(); pintarEtiquetaVac(); franjaVacaciones($('#vista')); }
+    try { yo.vacaciones = await sinAviso(() => api('POST', '/api/vacaciones/desactivar')); aviso('Listo. Tu estado es Activo.', 'ok'); pintar(); pintarEtiquetaVac(); franjaVacaciones($('#vista')); }
     catch (e) { aviso(e.message, 'error'); }
   }
   pintar();
@@ -11077,7 +11190,7 @@ V.vacacionesEquipo = async () => {
   const permitir = (p) => h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: async () => {
     const si = !p.recetasPermitidas;
     if (!(await confirmar(si ? `¿Permitir recetas de ${p.nombre}?` : `¿Bloquear otra vez las recetas de ${p.nombre}?`, si ? 'Úsalo solo si sus vacaciones fueron un error: los representantes podrán cargar recetas a su nombre en esas fechas.' : 'En sus días de vacaciones no se recibirán recetas a su nombre.', { okTexto: si ? 'Permitir recetas' : 'Bloquear recetas' }))) return;
-    try { accionPendiente = null; await api('POST', `/api/vacaciones/${p.vacacionId}/recetas`, { permitir: si }); aviso(si ? 'Listo. Se permiten sus recetas.' : 'Listo. Sus recetas quedan bloqueadas en esas fechas.', 'ok'); router(); }
+    try { await sinAviso(() => api('POST', `/api/vacaciones/${p.vacacionId}/recetas`, { permitir: si })); aviso(si ? 'Listo. Se permiten sus recetas.' : 'Listo. Sus recetas quedan bloqueadas en esas fechas.', 'ok'); router(); }
     catch (e) { aviso(e.message, 'error'); }
   } }, p.recetasPermitidas ? 'Bloquear recetas' : 'Permitir recetas');
   const cols = [

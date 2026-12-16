@@ -1,7 +1,7 @@
 // Tour guiado del panel: los pasos de cada rol, en el orden en que se trabaja.
 // Cada paso apunta a una pantalla del menú (id). Si la persona no tiene esa pantalla en su menú, el paso no sale.
 // Solo texto: el recorrido lo arma panel.js. Para cambiar el contenido, se edita aquí y se sube VERSION_TOUR.
-export const VERSION_TOUR = 2;
+export const VERSION_TOUR = 3;
 
 const INICIO_COMUN = {
   titulo: 'Bienvenido a FERSUAZ.NET',
@@ -48,6 +48,10 @@ const DEPENDIENTE = [
   ] },
   { id: 'misVouchers', titulo: 'Mis vouchers', texto: 'Todos tus vouchers y su estado: en revisión, aprobado o rechazado con su motivo. Ningún voucher aprobado se borra.' },
   { id: 'misMeses', titulo: 'Mis meses', texto: 'Cada mes pasa por sus pasos: ventas, revisión, cierre y pago. Cuando tu mes se completa, te avisamos por la campana.' },
+  // Encargado de farmacia (solo salen si su menú tiene estas pantallas).
+  { id: 'reporte', titulo: 'Cargar reporte', texto: 'Sube el reporte de ventas de la farmacia en Excel o PDF.', pasos: ['Elige desde y hasta qué fecha cubre el reporte.', 'Sube el archivo: el sistema lee los medicamentos FERSUAZ, las cantidades y los precios, y te los muestra.', 'Revisa el total y envíalo a revisión. Un archivo ya cargado antes se rechaza.'] },
+  { id: 'misReportes', titulo: 'Mis reportes', texto: 'Tus reportes y su estado: en revisión, aprobado o rechazado con su motivo, y si ya se le pagó a la farmacia.' },
+  { id: 'bancoFarmacia', titulo: 'Cuenta de la farmacia', texto: 'La cuenta donde FERSUAZ le paga a la farmacia la comisión de sus reportes aprobados. Sin cuenta, no se puede pagar.' },
   { id: 'banco', titulo: 'Mi cuenta de banco', texto: 'La cuenta donde se te paga la comisión.', pasos: ['Registra tu banco, el tipo de cuenta y el número.', 'Si no tienes cuenta propia, se le puede pagar a la cuenta de tu farmacia.'] },
 ];
 

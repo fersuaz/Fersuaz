@@ -94,6 +94,14 @@
               <label><input type="radio" name="role" value="finanzas"><span>Finanzas</span><small>Desembolsos y liquidaciones</small></label>
             </div>
             <p class="error" id="role-error" role="alert"></p>
+            <div class="cargo-farmacia" data-for="dependiente" hidden>
+              <p class="cargo-titulo" id="cargo-titulo">¿Cuál es tu cargo en la farmacia?</p>
+              <div class="segmentado-cargo" role="radiogroup" aria-labelledby="cargo-titulo" aria-describedby="cargo-error">
+                <label><input type="radio" name="cargo" value="Dependiente"><span>Dependiente</span><small>Cargo los vouchers de cada venta</small></label>
+                <label><input type="radio" name="cargo" value="Encargado"><span>Encargado</span><small>Cargo el reporte de ventas en Excel o PDF</small></label>
+              </div>
+              <p class="error" id="cargo-error" role="alert"></p>
+            </div>
           </fieldset>
 
           <div class="field">

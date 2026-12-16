@@ -17,6 +17,10 @@ export function normalizePhone(value) {
  * Valida una solicitud de registro. Devuelve { ok, data, errors }.
  * errors es un objeto { campo: mensaje } listo para mostrar en el formulario.
  */
+/** Cargos de una cuenta de farmacia (rol dependiente). */
+export const CARGOS_FARMACIA = Object.freeze(['Dependiente', 'Encargado']);
+export const esEncargado = (u) => u?.role === ROLES.DEPENDIENTE && u?.position === 'Encargado';
+
 export function validateRegistration(input = {}) {
   const errors = {};
   const fullName = normalizeName(input.fullName);
@@ -51,7 +55,12 @@ export function validateRegistration(input = {}) {
   // hasta que exista el directorio de farmacias (no se inventan farmacias).
   const pharmacy = role === ROLES.DEPENDIENTE ? normalizeName(input.pharmacy) : null;
   const province = role === ROLES.DEPENDIENTE ? normalizeName(input.province) : null;
+  // Cargo en la farmacia: Dependiente (vouchers) o Encargado (solo el reporte de ventas en Excel o PDF).
+  // Sin cargo (formularios viejos): Dependiente.
+  const cargoTxt = String(input.position ?? '').trim();
+  const cargo = role === ROLES.DEPENDIENTE ? (cargoTxt ? CARGOS_FARMACIA.find((c) => c.toLowerCase() === cargoTxt.toLowerCase()) ?? null : 'Dependiente') : null;
   if (role === ROLES.DEPENDIENTE) {
+    if (!cargo) errors.position = 'Elige tu cargo: Dependiente o Encargado.';
     if (pharmacy.length < 2) errors.pharmacy = 'Escribe el nombre de la farmacia donde trabajas.';
     if (province.length < 2) errors.province = 'Escribe la provincia de tu farmacia.';
   }
@@ -74,7 +83,7 @@ export function validateRegistration(input = {}) {
     ok,
     errors,
     data: ok
-      ? { fullName, email, phone: phone || null, role, position: role === ROLES.REPRESENTANTE ? position : null, pharmacy, province, password, sexo }
+      ? { fullName, email, phone: phone || null, role, position: role === ROLES.REPRESENTANTE ? position : role === ROLES.DEPENDIENTE ? cargo : null, pharmacy, province, password, sexo }
       : null,
   };
 }

@@ -232,3 +232,16 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 /* Celular: la lista desplegable cabe sobre el teclado */
 @media (pointer: coarse) { .dsp-lista { overscroll-behavior: contain; } }
 .paso:focus { outline: none; }
+
+/* Cargo en la farmacia: control segmentado (Dependiente o Encargado) */
+.acceso .cargo-farmacia { margin-top: 1rem; }
+.acceso .cargo-titulo { margin: 0 0 .5rem; font-weight: 600; color: var(--marino); }
+.acceso .segmentado-cargo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--panel); border-radius: 16px; }
+.acceso .segmentado-cargo label { display: flex; flex-direction: column; gap: .15rem; padding: .75rem .9rem; border-radius: 12px; cursor: pointer; min-height: 44px; }
+.acceso .segmentado-cargo input { position: absolute; opacity: 0; pointer-events: none; }
+.acceso .segmentado-cargo span { font-weight: 600; color: var(--marino); }
+.acceso .segmentado-cargo small { color: var(--texto-2); font-size: .85rem; }
+.acceso .segmentado-cargo label:has(input:checked) { background: var(--marino); }
+.acceso .segmentado-cargo label:has(input:checked) span, .acceso .segmentado-cargo label:has(input:checked) small { color: #fff; }
+.acceso .segmentado-cargo label:has(input:focus-visible) { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
+@media (max-width: 480px) { .acceso .segmentado-cargo { grid-template-columns: 1fr; } }
