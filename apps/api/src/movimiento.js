@@ -7,7 +7,9 @@ import { ventasDeReportes } from './reportes-farmacia.js';
 //   Cuentan los aprobados y los pendientes de revisión; no los rechazados ni los anulados.
 // - Ventas a farmacias importadas (Excel o IA): unidades y monto facturado por el laboratorio.
 // Además: ranking de médicos que más prescriben en el territorio.
+// Los representantes ven solo su zona (las provincias y municipios que tienen asignados); la gestión, todo el país.
 import { AuthError as HttpError } from './auth.js';
+import { dentroDeZona } from './territorio.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -60,21 +62,26 @@ export function agruparMovimiento({ recetas = [], vouchers = [], ventas = [], fa
 export function createMovimiento({ data, users }) {
   const permitir = (ok) => { if (!ok) throw new HttpError(403, 'No tienes permiso para ver este reporte.'); };
   async function reporte(actor, { mes, provincia } = {}) {
-    permitir(actor?.status === 'activo' && ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(actor.role));
+    const gestion = ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(actor?.role);
+    permitir(actor?.status === 'activo' && (gestion || actor.role === 'representante'));
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes))) throw new HttpError(422, 'Elige el mes.', { mes: 'Mes no válido.' });
+    // Representante: solo su zona. Sin zona asignada no ve movimiento (se le explica en pantalla).
+    const zona = gestion ? null : (await data.list('zonas', { representanteId: actor.id }))[0] ?? null;
+    if (!gestion && !zona?.provincias?.length) return { mes, provincia: null, soloMiZona: true, sinZona: true, zona: { provincias: [] }, filas: [], porProvincia: [], sinUbicacion: 0, ranking: [], farmaciasTop: [], medicamentosTop: [], municipiosTop: [], totales: { recetadas: 0, volumenRecetado: 0, vendidasVoucher: 0, montoVoucher: 0, vendidasLaboratorio: 0, montoLaboratorio: 0, recetas: 0, vouchers: 0 } };
+    if (zona && provincia && !zona.provincias.includes(provincia)) throw new HttpError(403, 'Esa provincia no es de tu zona.');
     const meds = await data.list('medicamentos');
     const precios = new Map(meds.map((m) => [m.id, Number(m.precio) || 0]));
     const nombres = new Map(meds.map((m) => [m.id, m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre]));
     const farmacias = new Map((await data.list('farmacias')).map((f) => [f.id, f]));
     const usuarios = new Map((await users.listUsers()).map((u) => [u.id, u]));
-    const enProv = (x) => !provincia || x.provincia === provincia;
+    const enProv = (x) => (!provincia || x.provincia === provincia) && (!zona || dentroDeZona(zona, x.provincia, x.municipio));
     const recetas = (await data.list('recetas')).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes) && enProv(r));
     const farmaciaDe = (v) => { const d = usuarios.get(v.dependienteId); const f = d?.farmaciaId ? farmacias.get(d.farmaciaId) : null; return f && enProv(f) ? f : null; };
     // Vouchers del mes + reportes de farmacia aprobados con sus medicamentos (cuentan como ventas de esa farmacia).
     const vouchers = [...(await data.list('vouchers')), ...(await ventasDeReportes(data))].filter((v) => String(v.fecha).startsWith(mes));
     const ventas = (await data.list('ventasFarmacia')).filter((s) => String(s.fecha).startsWith(mes) && enProv(s));
     const out = agruparMovimiento({ recetas, vouchers, ventas, farmaciaDe, precios, nombres });
-    if (provincia) out.sinUbicacion = 0; // con filtro, los vouchers de otras provincias no son "sin ubicación"
+    if (provincia || zona) out.sinUbicacion = 0; // con filtro, los vouchers de otras provincias no son "sin ubicación"
     // Ranking de médicos del territorio
     const medicos = new Map((await data.list('medicos')).map((m) => [m.id, m]));
     const rk = new Map();
@@ -114,7 +121,7 @@ export function createMovimiento({ data, users }) {
     const medicamentosTop = [...porMed.values()].map((m) => ({ ...m, monto: r2(m.monto), municipios: m.municipios.size })).sort((a, b) => b.monto - a.monto || b.unidades - a.unidades);
     const municipiosTop = [...porMun.values()].map((u) => ({ ...u, monto: r2(u.monto), recetado: r2(u.recetado) })).sort((a, b) => b.monto - a.monto || b.recetado - a.recetado);
     const total = (k) => r2(out.filas.reduce((s, f) => s + f[k], 0));
-    return { mes, provincia: provincia || null, ...out, ranking, farmaciasTop, medicamentosTop, municipiosTop, totales: { recetadas: total('recetadas'), volumenRecetado: total('volumenRecetado'), vendidasVoucher: total('vendidasVoucher'), montoVoucher: total('montoVoucher'), vendidasLaboratorio: total('vendidasLaboratorio'), montoLaboratorio: total('montoLaboratorio'), recetas: recetas.length, vouchers: vouchers.filter((v) => !['rechazado', 'anulado'].includes(v.estado)).length } };
+    return { mes, provincia: provincia || null, ...(zona ? { soloMiZona: true, zona: { provincias: zona.provincias } } : {}), ...out, ranking, farmaciasTop, medicamentosTop, municipiosTop, totales: { recetadas: total('recetadas'), volumenRecetado: total('volumenRecetado'), vendidasVoucher: total('vendidasVoucher'), montoVoucher: total('montoVoucher'), vendidasLaboratorio: total('vendidasLaboratorio'), montoLaboratorio: total('montoLaboratorio'), recetas: recetas.length, vouchers: vouchers.filter((v) => !['rechazado', 'anulado'].includes(v.estado)).length } };
   }
   return { reporte };
 }
