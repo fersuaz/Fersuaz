@@ -2835,7 +2835,9 @@ V.kpis = async () => {
 V.territorio = async () => {
   const mes = mesDe(); const prov = param('provincia') || '';
   const [r, div] = await Promise.all([api('GET', `/api/reportes/territorio?mes=${mes}${prov ? `&provincia=${encodeURIComponent(prov)}` : ''}`), division()]);
-  const fp = campo('fprov', 'Provincia', { options: div.provincias.map((p) => ({ value: p, label: p })), value: prov, placeholder: 'Todo el país' });
+  if (r.sinZona) return vista('Movimiento de mi zona', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no tienes una zona asignada'), 'Cuando la administración te asigne tus provincias y municipios, aquí verás lo recetado y lo vendido en tu zona.'));
+  const provs = r.soloMiZona ? r.zona.provincias : div.provincias;
+  const fp = campo('fprov', 'Provincia', { options: provs.map((p) => ({ value: p, label: p })), value: prov, placeholder: r.soloMiZona ? 'Toda mi zona' : 'Todo el país' });
   fp.querySelector('select').addEventListener('change', (e) => irA('territorio', { mes, ...(e.target.value ? { provincia: e.target.value } : {}) }));
   const t = r.totales;
   const cifras = h('dl', { class: 'rejilla' },
@@ -2881,7 +2883,8 @@ V.territorio = async () => {
     { t: 'Centro', v: (x) => [x.centro ?? '', sub(x.zona)] }, { t: 'Recetas', num: true, v: (x) => fmtN.format(x.recetas) }, { t: 'Unidades', num: true, v: (x) => fmtN.format(x.unidades) },
     { t: 'Volumen', num: true, v: (x) => RD(x.volumen) }, { t: 'Última receta', v: (x) => (x.ultima ? fecha(x.ultima) : '') },
   ], r.ranking, ['Sin recetas este mes', ''], { exportar: { nombre: `ranking-medicos-${mes}`, titulo: `Médicos que más recetan ${mes}` } })));
-  return vistaS('territorio', ['provincias', 'detalle', 'farmacias', 'medicamentos', 'municipios', 'medicos'], 'Movimiento por territorio', 'Qué medicamentos y cuánto volumen se movió en cada provincia y municipio: lo recetado (precio del catálogo), lo vendido en las farmacias según los vouchers y lo vendido por el laboratorio.', ...bloques);
+  return vistaS('territorio', ['provincias', 'detalle', 'farmacias', 'medicamentos', 'municipios', 'medicos'], r.soloMiZona ? 'Movimiento de mi zona' : 'Movimiento por territorio',
+    `${r.soloMiZona ? 'Solo las provincias y municipios de tu zona. ' : ''}Qué medicamentos y cuánto volumen se movió en cada provincia y municipio: lo recetado (precio del catálogo), lo vendido en las farmacias según los vouchers y lo vendido por el laboratorio.`, ...bloques);
 };
 
 // ---------------------------------------------------------------- metas
@@ -10085,13 +10088,13 @@ function menuPara(u) {
     const s = [];
     if (u.position === 'Promotora') {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
-      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
+      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios'], ['territorio', 'Movimiento de mi zona']]]);
       s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
       s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
-      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios']]]);
+      s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios'], ['territorio', 'Movimiento de mi zona']]]);
       s.push(['Mi zona', [...(u.position === 'Vendedor' ? [['colocar', 'Colocar medicamentos'], ['factura', null], ['reposicion', 'Reposición y ventas']] : [['pasarInventario', 'Pasar inventario']]), ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ]]);
       if (['Vendedor', 'PVC', 'Visitador'].includes(u.position)) s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     }

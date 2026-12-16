@@ -83,8 +83,15 @@ test('vouchers y recetas por foto: sin número, sin fotos repetidas; promotora c
     assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.ger)).body.filas[0]?.recetadas ?? 0, 0, 'pendiente: aún no cuenta');
     await completarRevision(data, call, tok.ger, 'recetas', r1.body.receta.id);
     assert.equal((await call('POST', `/api/recetas/${r1.body.receta.id}/aprobar`, { motivo: 'Todo coincide' }, tok.ger)).status, 200);
-    assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.pro)).status, 403);
     const rpt = (await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.ger)).body;
+    // Representante: solo su zona (Espaillat); otra provincia no; sin zona, vacío
+    const mia = (await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.pro)).body;
+    assert.equal(mia.soloMiZona, true); assert.deepEqual(mia.zona.provincias, ['Espaillat']);
+    assert.deepEqual(mia.filas.map((f) => [f.provincia, f.recetadas]), [['Espaillat', 10]]);
+    assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11&provincia=La Vega', null, tok.pro)).status, 403, 'otra provincia no');
+    await data.update('zonas', (await data.list('zonas', { representanteId: ids.pro }))[0].id, { provincias: ['La Vega'] });
+    assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.pro)).body.filas.length, 0, 'lo de Espaillat ya no es de su zona');
+    assert.equal((await call('GET', '/api/reportes/territorio?mes=2026-11', null, tok.dep)).status, 403, 'la dependiente no lo ve');
     assert.equal(rpt.filas.length, 1);
     assert.deepEqual([rpt.filas[0].recetadas, rpt.filas[0].volumenRecetado, rpt.filas[0].vendidasVoucher, rpt.filas[0].montoVoucher, rpt.filas[0].alerta], [10, 2000, 5, 1000, true], 'el voucher que cargó la promotora no lleva monto');
     assert.equal(rpt.ranking[0].medico, 'Ana Ejemplo'); assert.equal(rpt.ranking[0].volumen, 2000);
