@@ -1019,7 +1019,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (!ya) {
       const m = await data.insert('medicos', { nombre: me.fullName, usuarioId: me.id, especialidad: POR_CONFIRMAR, provincia: POR_CONFIRMAR, municipio: POR_CONFIRMAR, estado: 'validado', fuente: 'registro', lugares: [] });
       await store.addAudit({ actorId: me.id, action: 'medico_ficha_automatica', entity: 'medico', entityId: m.id, after: { usuarioId: me.id, nombre: me.fullName } });
-      try { await n.notificarRoles(['administrador', 'gerencia'], { tipo: 'medico', titulo: 'Ficha de médico creada automáticamente', texto: `${me.fullName} entró sin ficha y se le creó una provisional para que pueda trabajar. Complétala (especialidad y lugar) o únela a su ficha si ya existía.`, enlace: `#catalogo?ver=medicos&q=${encodeURIComponent(me.fullName)}` }); } catch (e) { console.error('Aviso de ficha automática:', e.message); }
+      try { await n.notificarRoles(['administrador', 'gerencia'], { tipo: 'medico', titulo: 'Ficha de médico creada automáticamente', texto: `${me.fullName} entró sin ficha y se le creó una provisional para que pueda trabajar. Complétala (especialidad y lugar) o únela a su ficha si ya existía.`, enlace: `#catalogo?ver=medicos&q=${encodeURIComponent(me.fullName)}` }, { conCorreo: false }); } catch (e) { console.error('Aviso de ficha automática:', e.message); }
     }
     conFicha.add(me.id);
   }
