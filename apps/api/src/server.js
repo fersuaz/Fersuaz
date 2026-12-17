@@ -46,6 +46,7 @@ import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createProyeccion } from './proyeccion.js';
 import { crearMemoria } from './memoria.js';
+import { crearLider } from './lider.js';
 import { createKpis } from './kpis.js';
 import { createAportes } from './aportes.js';
 import { createSugerencias } from './sugerencias.js';
@@ -553,7 +554,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
   ruta('POST', '/api/aportes/importar', async ({ me, body }) => aportes.importarHistorial(me, body ?? {}), { limite: 24 * 1024 * 1024 });
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
-  // Reportes pesados: se guardan en memoria hasta que alguien escriba algo (o 60 s). Clave por persona, rol y filtros.
+  // Reportes pesados: se guardan en memoria hasta que alguien escriba algo en este servidor (o 20 s, por si escribió el otro). Clave por persona, rol y filtros.
   const recordar = crearMemoria({ data });
   const claveDe = (me, nombre, q) => `${nombre}|${me.id}|${me.role}|${me.position ?? ''}|${[...q.entries()].sort().map(([k, v]) => `${k}=${v}`).join('&')}`;
   ruta('GET', '/api/reportes/kpis', async ({ me, q }) => recordar(claveDe(me, 'kpis', q), () => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined])))));
@@ -1110,20 +1111,23 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!secret) { console.error('SESSION_SECRET es obligatorio.'); process.exit(1); }
   const app = createApp({ store, data, files: crearArchivos(process.env, UPLOAD_DIR), mapas: crearMapas(), lugares: crearLugares(), correo: crearCorreo(), lectorIA: createLectorIA({ apiKey: process.env.IA_LECTURA === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO || undefined }), sitio: process.env.SITIO_URL || 'https://fersuaz-web.pages.dev', sessionSecret: secret, allowedOrigins: ALLOWED_ORIGINS.split(',').filter(Boolean) });
   createServer(app).listen(PORT, () => console.log(`API FERSUAZ en :${PORT}`));
+  // Tareas automáticas: con varios servidores, solo las corre el que tiene el candado (ver lider.js).
+  const lider = crearLider(DATABASE_URL ? store.pool : null);
+  const soloLider = (fn) => async () => { if (await lider()) return fn(); };
   // Vouchers rechazados que no se corrigieron en su mes: se eliminan al empezar el mes siguiente (al arrancar y cada 6 horas).
   if (DATABASE_URL) {
-    const limpiar = () => app.comercial.vouchers.limpiarRechazados()
-      .then((r) => { if (r?.eliminados) console.log(`Vouchers rechazados eliminados: ${r.eliminados}`); }).catch((e) => console.error('Limpieza de vouchers:', e.message));
+    const limpiar = soloLider(() => app.comercial.vouchers.limpiarRechazados()
+      .then((r) => { if (r?.eliminados) console.log(`Vouchers rechazados eliminados: ${r.eliminados}`); }).catch((e) => console.error('Limpieza de vouchers:', e.message)));
     setTimeout(limpiar, 90_000).unref();
     // Correos programados: se revisa cada 10 minutos; cada tarea corre una vez al día (o el lunes) desde las 8:00 a. m.
-    const correos = () => app.recordatorios.revisar().then((r) => { if (r.corrio.length) console.log('Correos programados:', JSON.stringify(r.corrio)); }).catch((e) => console.error('Correos programados:', e.message));
+    const correos = soloLider(() => app.recordatorios.revisar().then((r) => { if (r?.corrio?.length) console.log('Correos programados:', JSON.stringify(r.corrio)); }).catch((e) => console.error('Correos programados:', e.message)));
     setTimeout(correos, 120_000).unref(); setInterval(correos, 10 * 60_000).unref();
     setInterval(limpiar, 6 * 3600_000).unref();
   }
   // Revisión automática del aviso semanal del MICM: al arrancar y cada 6 horas (desactivar con MICM_AUTO=off).
   if (DATABASE_URL && process.env.MICM_AUTO !== 'off') {
-    const revisar = () => actualizarDesdeMicm({ data, audit: (e) => store.addAudit(e) })
-      .then((r) => console.log(`MICM: ${r.estado}. ${r.mensaje ?? ''}`)).catch((e) => console.error('MICM:', e.message));
+    const revisar = soloLider(() => actualizarDesdeMicm({ data, audit: (e) => store.addAudit(e) })
+      .then((r) => console.log(`MICM: ${r.estado}. ${r.mensaje ?? ''}`)).catch((e) => console.error('MICM:', e.message)));
     setTimeout(revisar, 60_000).unref();
     setInterval(revisar, 6 * 3600_000).unref();
   }

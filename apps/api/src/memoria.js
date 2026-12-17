@@ -1,7 +1,7 @@
 // Memoria de corto plazo para reportes pesados (Movimiento por territorio, Proyección, KPI).
-// Un reporte guardado vale mientras nadie escriba nada en la base de datos (data.version) y como máximo `ttl` ms.
+// Un reporte guardado vale mientras nadie escriba nada en la base de datos (data.version) y como máximo `ttl` ms (20 s).
 // Así nunca muestra datos viejos en este servidor; entre varios servidores, a lo sumo `ttl` de atraso.
-export function crearMemoria({ data, ttl = 60_000, max = 200, ahora = () => Date.now() } = {}) {
+export function crearMemoria({ data, ttl = 20_000, max = 200, ahora = () => Date.now() } = {}) {
   const m = new Map();
   return async function recordar(clave, fn) {
     const v = data.version ?? 0; const t = ahora();
