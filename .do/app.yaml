@@ -20,7 +20,7 @@ services:
     instance_size_slug: apps-s-1vcpu-1gb
     # Empieza con 1. Sube a 2 o más (hasta los 10 previstos) SOLO cuando Spaces esté configurado,
     # porque sin Spaces cada servidor guarda los comprobantes en su propio disco.
-    instance_count: 1
+    instance_count: 2   # dos servidores: si uno se reinicia, el otro atiende (las tareas automáticas corren en uno solo, ver lider.js)
     health_check: { http_path: /api/health }
     routes: [{ path: /api, preserve_path_prefix: true }]   # la API recibe /api/... completo
     envs:
