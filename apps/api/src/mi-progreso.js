@@ -66,7 +66,7 @@ export function createMiProgreso({ data, users, hoy }) {
       else estado = inicio && mes >= inicio ? 'sin_cerrar' : 'fuera';
       return { mes, estado };
     });
-    const recetas = (await data.list('recetas')).filter((r) => r.medicoId === ficha.id && (r.estado ?? 'aprobada') !== 'anulada');
+    const recetas = (await data.list('recetas', { medicoId: ficha.id })).filter((r) => r.medicoId === ficha.id && (r.estado ?? 'aprobada') !== 'anulada');
     const delMes = recetas.filter((r) => mesDe(r.fecha) === actual);
     const enRevision = delMes.filter((r) => r.estado === 'pendiente').length;
     // Medicamentos que apoya: recetas aprobadas del último mes con recetas aprobadas (este mes o el anterior más cercano).

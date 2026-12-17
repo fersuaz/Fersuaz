@@ -6,6 +6,7 @@
 // PVC, dependiente o médico), farmacia y medicamento. Los filtros se combinan entre sí.
 import { AuthError as HttpError } from './auth.js';
 import { recetaCuenta } from './comercial.js';
+import { rangoMeses } from './data.js';
 import { ventasDeReportes } from './reportes-farmacia.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -104,7 +105,7 @@ export function createKpis({ data, users, ventaVendedor = null }) {
   /** Líneas normalizadas del período (todas las aprobadas, sin filtros de dimensión). */
   async function lineasDe(desde, hasta) {
     const enPeriodo = meses(desde, hasta);
-    const [meds, ests, medicos, farmacias, us, recetas, vouchers] = await Promise.all([data.list('medicamentos'), data.list('establecimientos'), data.list('medicos'), data.list('farmacias'), users.listUsers(), data.list('recetas'), data.list('vouchers')]);
+    const [meds, ests, medicos, farmacias, us, recetas, vouchers] = await Promise.all([data.list('medicamentos'), data.list('establecimientos'), data.list('medicos'), data.list('farmacias'), users.listUsers(), data.list('recetas', { fecha: rangoMeses(desde, hasta) }), data.list('vouchers', { fecha: rangoMeses(desde, hasta) })]);
     const M = new Map(meds.map((m) => [m.id, m])); const E = new Map(ests.map((x) => [x.id, x])); const D = new Map(medicos.map((x) => [x.id, x]));
     const F = new Map(farmacias.map((x) => [x.id, x])); const U = new Map(us.map((u) => [u.id, u]));
     const nombreMed = (id, txt) => { const m = M.get(id); return m ? (m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre) : txt ?? 'Medicamento'; };

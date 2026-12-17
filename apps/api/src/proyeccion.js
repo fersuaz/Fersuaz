@@ -117,9 +117,9 @@ export function createProyeccion({ data, users, stockMapa = async () => () => nu
     const nombres = new Map(meds.map((m) => [m.id, m.presentacion ? `${m.nombre}, ${m.presentacion}` : m.nombre]));
     const farmacias = new Map((await data.list('farmacias')).filter((f) => !fuera.has(f.id) && enFiltro(f.provincia, f.municipio)).map((f) => [f.id, f]));
     const enPeriodo = (iso) => ISO.test(String(iso ?? '').slice(0, 10)) && String(iso).slice(0, 10) >= per.ini && String(iso).slice(0, 10) <= per.fin;
-    const recetas = (await data.list('recetas')).filter((r) => recetaCuenta(r) && enPeriodo(r.fecha) && enFiltro(r.provincia, r.municipio));
+    const recetas = (await data.list('recetas', { fecha: { desde: per.ini, hasta: per.fin } })).filter((r) => recetaCuenta(r) && enPeriodo(r.fecha) && enFiltro(r.provincia, r.municipio));
     const farDeDep = new Map(us.filter((u) => u.farmaciaId).map((u) => [u.id, u.farmaciaId]));
-    const ventas = [...(await data.list('vouchers')), ...(await ventasDeReportes(data))].filter((v) => enPeriodo(v.fecha) && !['rechazado', 'anulado'].includes(v.estado))
+    const ventas = [...(await data.list('vouchers', { fecha: { desde: per.ini, hasta: per.fin } })), ...(await ventasDeReportes(data))].filter((v) => enPeriodo(v.fecha) && !['rechazado', 'anulado'].includes(v.estado))
       .map((v) => ({ ...v, farmaciaId: farDeDep.get(v.dependienteId) ?? v.farmaciaId }));
     // Todas las provincias del país (o las de la zona elegida), aunque no tengan movimiento.
     const provincias = Object.keys(DIVISION).filter((p) => (!zona || zona.provincias.includes(p)) && (!provincia || p === provincia));

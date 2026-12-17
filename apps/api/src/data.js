@@ -72,27 +72,43 @@ function check(col) {
 }
 
 /** Implementación en memoria (pruebas y desarrollo). */
+/** Filtro por rango en list(): { campo: { desde: 'AAAA-MM-DD', hasta: 'AAAA-MM-DD' } } (cualquiera de los dos es opcional). */
+const esRango = (v) => v != null && typeof v === 'object' && !Array.isArray(v) && ('desde' in v || 'hasta' in v);
+const enRango = (x, { desde, hasta }) => { if (x == null || x === '') return false; const t = String(x).slice(0, 10); return (desde == null || t >= desde) && (hasta == null || t <= hasta); };
+/** Rango de fechas de un mes AAAA-MM (último día real, válido para columnas date). */
+export function rangoMes(mes) {
+  const [y, m] = String(mes).split('-').map(Number);
+  if (!y || !m) return null;
+  return { desde: `${mes}-01`, hasta: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) };
+}
+/** { fecha: rango del mes } para list(); {} si el mes no es válido (entonces no filtra). */
+export const fechaDelMes = (mes) => { const r = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes)) ? rangoMes(mes) : null; return r ? { fecha: r } : {}; };
+/** Rango de varios meses: del primer día de `desde` al último de `hasta`. */
+export const rangoMeses = (desde, hasta) => ({ desde: rangoMes(desde).desde, hasta: rangoMes(hasta).hasta });
+
 export class MemoryData {
+  /** Sube con cada escritura: sirve para saber si un reporte guardado en memoria sigue al día. */
+  version = 0;
   constructor() { this.db = Object.fromEntries(Object.keys(COLECCIONES).map((k) => [k, new Map()])); }
-  async insert(col, obj) {
+  async insert(col, obj) { this.version++;
     check(col);
     const row = { id: randomUUID(), createdAt: new Date().toISOString(), ...structuredClone(obj) };
     this.db[col].set(row.id, row);
     return structuredClone(row);
   }
   async get(col, id) { check(col); const r = this.db[col].get(id); return r ? structuredClone(r) : null; }
-  async update(col, id, patch) {
+  async update(col, id, patch) { this.version++;
     check(col);
     const cur = this.db[col].get(id); if (!cur) return null;
     const row = { ...cur, ...structuredClone(patch), updatedAt: new Date().toISOString() };
     this.db[col].set(id, row);
     return structuredClone(row);
   }
-  async remove(col, id) { check(col); return this.db[col].delete(id); }
+  async remove(col, id) { this.version++; check(col); return this.db[col].delete(id); }
   async list(col, where = {}) {
     check(col);
     return [...this.db[col].values()]
-      .filter((r) => Object.entries(where).every(([k, v]) => r[k] === v))
+      .filter((r) => Object.entries(where).every(([k, v]) => (esRango(v) ? enRango(r[k], v) : r[k] === v)))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
       .map((r) => structuredClone(r));
   }
@@ -100,6 +116,8 @@ export class MemoryData {
 
 /** Implementación PostgreSQL. Solo columnas de la lista blanca; consultas parametrizadas. */
 export class PgData {
+  /** Sube con cada escritura: sirve para saber si un reporte guardado en memoria sigue al día. */
+  version = 0;
   constructor(pool) { this.pool = pool; }
   #row(col, r) {
     if (!r) return null;
@@ -113,7 +131,7 @@ export class PgData {
     }
     return out;
   }
-  async insert(col, obj) {
+  async insert(col, obj) { this.version++;
     const c = check(col);
     const keys = c.campos.filter((f) => obj[f] !== undefined);
     const vals = keys.map((f) => (c.json.includes(f) ? JSON.stringify(obj[f]) : obj[f]));
@@ -127,7 +145,7 @@ export class PgData {
     const { rows } = await this.pool.query(`SELECT * FROM ${c.tabla} WHERE id = $1`, [id]);
     return this.#row(col, rows[0]);
   }
-  async update(col, id, patch) {
+  async update(col, id, patch) { this.version++;
     const c = check(col);
     if (!UUID.test(String(id))) return null;
     const keys = c.campos.filter((f) => patch[f] !== undefined);
@@ -137,7 +155,7 @@ export class PgData {
     const { rows } = await this.pool.query(sql, [id, ...vals]);
     return this.#row(col, rows[0]);
   }
-  async remove(col, id) {
+  async remove(col, id) { this.version++;
     const c = check(col);
     if (!UUID.test(String(id))) return false;
     const { rowCount } = await this.pool.query(`DELETE FROM ${c.tabla} WHERE id = $1`, [id]);
@@ -146,8 +164,16 @@ export class PgData {
   async list(col, where = {}) {
     const c = check(col);
     const keys = Object.keys(where).filter((k) => c.campos.includes(k));
-    const cond = keys.length ? 'WHERE ' + keys.map((k, i) => `${snake(k)} = $${i + 1}`).join(' AND ') : '';
-    const { rows } = await this.pool.query(`SELECT * FROM ${c.tabla} ${cond} ORDER BY created_at`, keys.map((k) => where[k]));
+    // Igualdad (valor simple) o rango ({ desde, hasta }, ambos incluidos): el filtro lo hace la base de datos.
+    const conds = []; const vals = [];
+    for (const k of keys) {
+      const v = where[k];
+      if (esRango(v)) {
+        if (v.desde != null) { vals.push(v.desde); conds.push(`${snake(k)} >= $${vals.length}`); }
+        if (v.hasta != null) { vals.push(v.hasta); conds.push(`${snake(k)} <= $${vals.length}`); }
+      } else { vals.push(v); conds.push(`${snake(k)} = $${vals.length}`); }
+    }
+    const { rows } = await this.pool.query(`SELECT * FROM ${c.tabla} ${conds.length ? `WHERE ${conds.join(' AND ')}` : ''} ORDER BY created_at`, vals);
     return rows.map((r) => this.#row(col, r));
   }
 }

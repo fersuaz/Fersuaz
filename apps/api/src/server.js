@@ -45,6 +45,7 @@ import { createPlanRuta } from './plan-ruta.js';
 import { createMetas } from './metas.js';
 import { createMovimiento } from './movimiento.js';
 import { createProyeccion } from './proyeccion.js';
+import { crearMemoria } from './memoria.js';
 import { createKpis } from './kpis.js';
 import { createAportes } from './aportes.js';
 import { createSugerencias } from './sugerencias.js';
@@ -552,10 +553,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/previsualizar$/, async ({ me, p, body }) => aportes.previsualizar(me, p[1], body?.mes, body ?? {}));
   ruta('POST', '/api/aportes/importar', async ({ me, body }) => aportes.importarHistorial(me, body ?? {}), { limite: 24 * 1024 * 1024 });
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
-  ruta('GET', '/api/reportes/kpis', async ({ me, q }) => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined]))));
-  ruta('GET', '/api/reportes/territorio', async ({ me, q }) => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined }));
+  // Reportes pesados: se guardan en memoria hasta que alguien escriba algo (o 60 s). Clave por persona, rol y filtros.
+  const recordar = crearMemoria({ data });
+  const claveDe = (me, nombre, q) => `${nombre}|${me.id}|${me.role}|${me.position ?? ''}|${[...q.entries()].sort().map(([k, v]) => `${k}=${v}`).join('&')}`;
+  ruta('GET', '/api/reportes/kpis', async ({ me, q }) => recordar(claveDe(me, 'kpis', q), () => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined])))));
+  ruta('GET', '/api/reportes/territorio', async ({ me, q }) => recordar(claveDe(me, 'territorio', q), () => movimiento.reporte(me, { mes: q.get('mes'), provincia: q.get('provincia') || undefined })));
   // Proyección de ventas por provincia: recetado vs vendido (vouchers), diaria, semanal, quincenal y mensual.
-  ruta('GET', '/api/reportes/territorio/proyeccion', async ({ me, q }) => proyeccion.reporte(me, { mes: q.get('mes'), base: q.get('base') || 'mes', provincia: q.get('provincia') || undefined, vendedorId: q.get('vendedor') || undefined }));
+  ruta('GET', '/api/reportes/territorio/proyeccion', async ({ me, q }) => recordar(claveDe(me, 'proyeccion', q), () => proyeccion.reporte(me, { mes: q.get('mes'), base: q.get('base') || 'mes', provincia: q.get('provincia') || undefined, vendedorId: q.get('vendedor') || undefined })));
   ruta('GET', '/api/metas', async ({ me }) => ({ item: await metas.verConfig(me) }));
   ruta('POST', '/api/metas/posicion', async ({ me, body }) => ({ item: await metas.guardarPosicion(me, body ?? {}) }));
   ruta('POST', '/api/metas/recetas', async ({ me, body }) => ({ item: await metas.activarRecetas(me, body ?? {}) }));
@@ -1052,6 +1056,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   }
 
   const manejador = async (req, res) => {
+    // Consultas lentas (más de 1.5 s) quedan en el registro del servidor para encontrarlas a tiempo. Sin datos personales.
+    const t0 = Date.now();
+    res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); });
     const origin = req.headers.origin;
     const url = new URL(req.url, 'http://localhost');
     try {

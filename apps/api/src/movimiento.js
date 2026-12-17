@@ -9,6 +9,7 @@ import { ventasDeReportes } from './reportes-farmacia.js';
 // Además: ranking de médicos que más prescriben en el territorio.
 // Los representantes ven solo su zona (las provincias y municipios que tienen asignados); la gestión, todo el país.
 import { AuthError as HttpError } from './auth.js';
+import { fechaDelMes } from './data.js';
 import { dentroDeZona } from './territorio.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -75,10 +76,10 @@ export function createMovimiento({ data, users }) {
     const farmacias = new Map((await data.list('farmacias')).map((f) => [f.id, f]));
     const usuarios = new Map((await users.listUsers()).map((u) => [u.id, u]));
     const enProv = (x) => (!provincia || x.provincia === provincia) && (!zona || dentroDeZona(zona, x.provincia, x.municipio));
-    const recetas = (await data.list('recetas')).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes) && enProv(r));
+    const recetas = (await data.list('recetas', fechaDelMes(mes))).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes) && enProv(r));
     const farmaciaDe = (v) => { const d = usuarios.get(v.dependienteId); const f = d?.farmaciaId ? farmacias.get(d.farmaciaId) : null; return f && enProv(f) ? f : null; };
     // Vouchers del mes + reportes de farmacia aprobados con sus medicamentos (cuentan como ventas de esa farmacia).
-    const vouchers = [...(await data.list('vouchers')), ...(await ventasDeReportes(data))].filter((v) => String(v.fecha).startsWith(mes));
+    const vouchers = [...(await data.list('vouchers', fechaDelMes(mes))), ...(await ventasDeReportes(data))].filter((v) => String(v.fecha).startsWith(mes));
     const ventas = (await data.list('ventasFarmacia')).filter((s) => String(s.fecha).startsWith(mes) && enProv(s));
     const out = agruparMovimiento({ recetas, vouchers, ventas, farmaciaDe, precios, nombres });
     if (provincia || zona) out.sinUbicacion = 0; // con filtro, los vouchers de otras provincias no son "sin ubicación"
