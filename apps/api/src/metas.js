@@ -7,6 +7,7 @@ import { recetaCuenta } from './comercial.js';
 // - Promotora: recetas, medicamentos por receta, volumen recetado (RD$, precio del catálogo) y pacientes.
 // Una visita cuenta solo cuando el representante la marca como hecha en su jornada.
 import { AuthError as HttpError } from './auth.js';
+import { fechaDelMes } from './data.js';
 import { solapes, dentroDeZona, textoSolapes, excluidoDeRuta } from './territorio.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -163,7 +164,7 @@ export function createMetas({ data, users, audit, hoy }) {
     const { valor: config } = await leer();
     const precios = new Map((await data.list('medicamentos')).map((m) => [m.id, Number(m.precio) || 0]));
     const jornadas = (await data.list('jornadas')).filter((j) => j.fecha.startsWith(mes));
-    const recetas = (await data.list('recetas')).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
+    const recetas = (await data.list('recetas', fechaDelMes(mes))).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
     const dias = diasDe(mes);
     const zonas = new Map((await data.list('zonas')).map((z) => [z.representanteId, z]));
     const vivo = (x) => !['inactivo', 'inactiva'].includes(x.estado);
@@ -210,9 +211,9 @@ export function createMetas({ data, users, audit, hoy }) {
     const farmacias = new Map((await data.list('farmacias')).map((f) => [f.id, f]));
     const usuariosPor = new Map(usuarios.map((u) => [u.id, u]));
     const precios = new Map((await data.list('medicamentos')).map((m) => [m.id, Number(m.precio) || 0]));
-    const vouchers = (await data.list('vouchers')).filter((v) => String(v.fecha).startsWith(mes) && !['rechazado', 'anulado'].includes(v.estado));
+    const vouchers = (await data.list('vouchers', fechaDelMes(mes))).filter((v) => String(v.fecha).startsWith(mes) && !['rechazado', 'anulado'].includes(v.estado));
     const ventas = (await data.list('ventasFarmacia')).filter((v) => String(v.fecha).startsWith(mes));
-    const recetas = (await data.list('recetas')).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
+    const recetas = (await data.list('recetas', fechaDelMes(mes))).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
     const enEquipo = new Set();
     const lista = reps.filter((u) => u.position === 'Vendedor' && zonas.get(u.id)?.provincias?.length).map((ven) => {
       const zv = zonas.get(ven.id);
