@@ -7227,6 +7227,13 @@ V.cumpleanos = async () => {
       r.sinFecha ? h('p', { class: 'hint', style: 'margin:.8rem 0 0' }, `${fmtN.format(r.sinFecha)} persona(s) activa(s) no han puesto su fecha. Cada quien la agrega en Mi cuenta.`) : null));
 };
 /** Verificar el correo con el código de 6 dígitos (cuando la administración lo activó). */
+// Confirmar el correo ya no bloquea el panel: se recuerda con una franja y se hace cuando se pueda.
+V.confirmarCorreo = async () => (yo.confirmarCorreo ? vistaVerificarCorreo() : vista('Tu correo está confirmado', null, h('p', {}, h('a', { class: 'btn', href: '#inicio' }, 'Ir al inicio'))));
+function franjaCorreo(cont) {
+  cont.querySelector('.correo-franja')?.remove();
+  if (!yo.confirmarCorreo || location.hash.startsWith('#confirmarCorreo')) return;
+  cont.prepend(h('div', { class: 'correo-franja', role: 'status' }, h('span', {}, 'Confirma tu correo cuando puedas: te enviamos un código de 6 números.'), h('a', { href: '#confirmarCorreo' }, 'Confirmar ahora')));
+}
 function vistaVerificarCorreo() {
   const st = h('div', { class: 'aviso', role: 'status', hidden: true });
   const reenviar = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Enviarme otro código');
@@ -7269,7 +7276,8 @@ function vistaVerificarCorreo() {
   });
   const correoTxt = h('strong', {}, yo.email ?? '');
   setTimeout(() => { pedir(); f.codigo.focus(); }, 0);
-  return [h('h1', {}, `Hola, ${yo.fullName.split(' ')[0]}`), h('p', { class: 'vista-sub' }, 'Para proteger tu cuenta, confirma que este correo es tuyo: ', correoTxt, '.'), f, fc];
+  return [h('h1', {}, `Hola, ${yo.fullName.split(' ')[0]}`), h('p', { class: 'vista-sub' }, 'Para proteger tu cuenta, confirma que este correo es tuyo: ', correoTxt, '.'), f, fc,
+    h('p', {}, h('a', { href: '#inicio' }, 'Hacerlo después y seguir trabajando'))];
 }
 
 function vistaCambioClave() {
@@ -10368,7 +10376,7 @@ let rutaPintada = null; let turnoRouter = 0;
  */
 async function router() {
   const ruta = location.hash.slice(1).split('?')[0];
-  const permitidas = [...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta', 'campana']; // Mi cuenta y las campañas recibidas: para todos
+  const permitidas = [...secciones.flatMap(([, i]) => i.map(([id]) => id)), 'cuenta', 'campana', 'confirmarCorreo']; // Mi cuenta, las campañas recibidas y confirmar el correo: para todos
   // Las revisiones de antes (enlaces de avisos y tareas) ahora viven en Revisión global.
   const ALIAS_RG = { revisar: 'vouchers', revisarRecetas: 'recetas', reportesFarmacia: 'reportes' };
   if (ALIAS_RG[ruta] && permitidas.includes('revisionGlobal')) {
@@ -10392,6 +10400,7 @@ async function router() {
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
   cont.replaceChildren(...nodos);
   franjaVacaciones(cont);
+  franjaCorreo(cont);
   pintarBanners(cont, id);
   aplicarBusquedaGeneral(cont);
   abrirSoporteDesdeEnlace();

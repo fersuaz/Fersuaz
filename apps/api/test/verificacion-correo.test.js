@@ -47,10 +47,10 @@ test('verificación: apagada no molesta; activada pide código, bienvenida una v
     const act = await call('POST', '/api/correo/verificacion', { activa: true }, adm.t);
     assert.equal(act.status, 200); assert.equal(act.body.activa, true); assert.equal(act.body.verificados, 0);
 
-    // Activada: el médico solo puede pedir el código, escribirlo o corregir su correo.
-    assert.equal((await call('GET', '/api/auth/me', null, med.t)).body.user.verificarCorreo, true);
-    const bloq = await call('GET', '/api/aportes/mios', null, med.t);
-    assert.equal(bloq.status, 403); assert.equal(bloq.body.verificarCorreo, true);
+    // Activada: se le RECUERDA confirmar el correo, pero el panel nunca se bloquea (decisión de la gerencia, dic. 2026).
+    const yoMed = (await call('GET', '/api/auth/me', null, med.t)).body.user;
+    assert.deepEqual([yoMed.verificarCorreo, yoMed.confirmarCorreo], [false, true]);
+    assert.notEqual((await call('GET', '/api/aportes/mios', null, med.t)).status, 403, 'sigue trabajando sin confirmar');
 
     const env = await call('POST', '/api/auth/verificar-correo/enviar', null, med.t);
     assert.equal(env.status, 200); assert.equal(env.body.enviadoA, 'me•••@x.do');
@@ -80,7 +80,7 @@ test('verificación: apagada no molesta; activada pide código, bienvenida una v
     // Si cambia su correo, debe verificarlo de nuevo.
     reloj = new Date('2026-12-07T13:05:00Z');
     assert.equal((await call('POST', '/api/auth/mis-datos', { correo: 'med.nuevo@x.do' }, med.t)).status, 200);
-    assert.equal((await call('GET', '/api/auth/me', null, med.t)).body.user.verificarCorreo, true);
+    assert.equal((await call('GET', '/api/auth/me', null, med.t)).body.user.confirmarCorreo, true);
 
     // El código vence a los 15 minutos y 5 fallos lo anulan.
     await call('POST', '/api/auth/verificar-correo/enviar', null, rep.t);
@@ -158,7 +158,7 @@ test('verificación: si Amazon no entrega el código, nadie queda bloqueado y se
     await store.createUser({ fullName: 'Adm Ejemplo', email: 'adm@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'administrador' });
     const t = (await call('POST', '/api/auth/login', { email: 'adm@x.do', password: 'clave123456' })).body.token;
     assert.equal((await call('POST', '/api/correo/verificacion', { activa: true }, t)).status, 200);
-    assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.verificarCorreo, true);
+    assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.confirmarCorreo, true);
     const env = await call('POST', '/api/auth/verificar-correo/enviar', null, t);
     assert.equal(env.status, 200); assert.equal(env.body.noEnviado, true); assert.match(env.body.motivo, /modo de prueba/);
     assert.equal((await call('GET', '/api/auth/me', null, t)).body.user.verificarCorreo, false, 'ya no se le pide');

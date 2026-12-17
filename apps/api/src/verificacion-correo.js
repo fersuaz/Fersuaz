@@ -83,15 +83,13 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     cache = { activa: c?.valor?.activa === true, fila: c ?? null, hasta: t + 30e3 };
     return cache;
   }
-  /** ¿Hay que pedirle el código a esta persona antes de dejarla usar el panel? */
-  async function requiere(u) {
+  /** ¿Le falta confirmar su correo? Solo se le recuerda: nunca se le bloquea el panel (decisión de la gerencia, dic. 2026). */
+  async function pendiente(u) {
     if (!u?.email || u.correoVerificadoEn || u.status !== 'activo' || !correo?.activo) return false;
-    if (!(await configuracion()).activa) return false;
-    // Si Amazon no pudo entregarle el código en las últimas 24 horas, no se le bloquea: entra y se le recuerda.
-    const t = ahora().getTime();
-    const fallo = (await data.list('codigosCorreo', { userId: u.id })).some((x) => de(x, 'verificar') && x.usadoEn === 'fallo-envio' && t - momento(x) < 24 * 3600e3);
-    return !fallo;
+    return (await configuracion()).activa;
   }
+  /** Antes bloqueaba el panel hasta confirmar el correo. Ya no: todos trabajan y confirman cuando puedan. */
+  async function requiere() { return false; }
   async function activar(actor, activa) {
     if (!['administrador', 'gerencia'].includes(actor.role)) throw new AuthError(403, 'Solo la administración y la gerencia cambian esto.');
     if (activa && !correo?.activo) throw new AuthError(409, 'Primero hay que guardar las claves de Amazon SES: sin correo no llegan los códigos.');
@@ -215,5 +213,5 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     return { ok: true, usuario: u.email };
   }
 
-  return { requiere, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar };
+  return { requiere, pendiente, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar };
 }
