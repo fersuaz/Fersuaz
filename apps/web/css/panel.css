@@ -3048,3 +3048,5 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .py-etq { margin: 0 0 .35rem; font-size: .85rem; font-weight: 600; color: var(--texto-2); }
 .py-vend { margin: 0; min-width: 16rem; }
 .py-h2 { margin-top: 2.25rem; }
+.correo-franja { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; background: var(--panel); border: 1px solid var(--linea); border-radius: 14px; padding: .75rem 1rem; margin-bottom: 1.25rem; }
+.correo-franja a { font-weight: 600; color: var(--celeste-texto); }

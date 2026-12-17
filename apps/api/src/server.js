@@ -333,9 +333,9 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   }, { auth: false });
   ruta('POST', '/api/auth/login', async ({ body }) => {
     const user = await auth.login(body.email, body.password);
-    return { user: { ...user, verificarCorreo: await verifCorreo.requiere(user) }, token: signSession({ sub: user.id, role: user.role }, sessionSecret) };
+    return { user: { ...user, verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(user) }, token: signSession({ sub: user.id, role: user.role }, sessionSecret) };
   }, { auth: false });
-  ruta('GET', '/api/auth/me', async ({ me }) => ({ user: { ...publico(me), verificarCorreo: await verifCorreo.requiere(me) } }));
+  ruta('GET', '/api/auth/me', async ({ me }) => ({ user: { ...publico(me), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(me) } }));
   // Verificación del correo: código de 6 dígitos (vence en 15 min) y bienvenida al confirmarlo.
   ruta('POST', '/api/auth/verificar-correo/enviar', async ({ me }) => verifCorreo.enviar(me));
   // Recuperar la contraseña con un código al correo (sin sesión).
