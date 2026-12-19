@@ -170,6 +170,15 @@ async function enviar(form, boton, fn) {
   catch (e) { mostrarErrores(form, e); estado(st, 'error', e.message); return null; }
   finally { boton.disabled = false; boton.textContent = txt; }
 }
+/** Cambio de correo: si el servidor cree que está mal escrito (gmial.com), se pregunta antes de guardarlo así. */
+async function enviarCorreo(form, boton, cuerpo) {
+  let fallo = null;
+  const r = await enviar(form, boton, () => api('POST', '/api/auth/mis-datos', cuerpo).catch((e) => { fallo = e; throw e; }));
+  const m = fallo?.fields?.correo ?? '';
+  if (r || !m.startsWith('¿Quisiste decir')) return r;
+  const ok = await confirmar('Revisa tu correo', m, { okTexto: 'Mi correo está bien' });
+  return ok ? enviar(form, boton, () => api('POST', '/api/auth/mis-datos', { ...cuerpo, correoConfirmado: true })) : null;
+}
 function confirmar(titulo, cuerpo, { okTexto = 'Confirmar', pedirMotivo = false, etiquetaMotivo = 'Motivo', sugerencias = null, corregir = null, casilla = null, campos = null } = {}) {
   const d = $('#dialogo');
   $('#dialogo-titulo').textContent = titulo;
@@ -6652,7 +6661,7 @@ V.cuenta = async () => {
     h('p', { class: 'hint' }, 'Si tu nombre está mal escrito, pídele a la administración que lo corrija.'),
     h('div', { class: 'form-fila' }, campo('telefono', 'Teléfono', { type: 'tel', inputmode: 'tel', value: u.phone ?? '' }), campo('correo', 'Correo', { type: 'email', value: u.email ?? '', autocomplete: 'email' }, '(para recibir avisos y recuperar tu contraseña)')),
     h('div', { class: 'acciones' }, b));
-  f.addEventListener('submit', async (e) => { e.preventDefault(); await enviar(f, b, () => api('POST', '/api/auth/mis-datos', { telefono: f.telefono.value, correo: f.correo.value })); });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); await enviarCorreo(f, b, { telefono: f.telefono.value, correo: f.correo.value }); });
   const bc = h('button', { class: 'btn', type: 'submit' }, 'Cambiar mi contraseña');
   const fc = h('form', { class: 'tarjeta', novalidate: true }, h('h2', {}, 'Contraseña'),
     h('div', { class: 'form-fila' }, campo('actual', 'Contraseña actual', { type: 'password', autocomplete: 'current-password' }), campo('nueva', 'Nueva contraseña', { type: 'password', autocomplete: 'new-password' }, '(10 o más, letras y números)'), campo('repetir', 'Repite la nueva', { type: 'password', autocomplete: 'new-password' })),
@@ -7271,7 +7280,7 @@ function vistaVerificarCorreo() {
     campo('correo', 'Tu correo', { type: 'email', autocomplete: 'email', inputmode: 'email', value: yo.email ?? '' }), h('div', { class: 'acciones' }, bc));
   fc.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const r = await enviar(fc, bc, () => api('POST', '/api/auth/mis-datos', { correo: fc.correo.value.trim() }));
+    const r = await enviarCorreo(fc, bc, { correo: fc.correo.value.trim() });
     if (r) { yo.email = fc.correo.value.trim(); correoTxt.textContent = yo.email; f.codigo.value = ''; f.codigo.focus(); pedir(); }
   });
   const correoTxt = h('strong', {}, yo.email ?? '');

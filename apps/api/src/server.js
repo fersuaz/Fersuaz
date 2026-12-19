@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { SinRevisionDominio, crearRevisorDominios, revisarCorreo } from './correo-dominio.js';
 import { pathToFileURL } from 'node:url';
 import { MemoryStore, PostgresStore } from './store.js';
 import { MemoryData, PgData } from './data.js';
@@ -81,7 +82,7 @@ async function readJson(req, limit = MAX_BODY) {
 
 const publico = ({ passwordHash, ...u }) => u;
 
-export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null }) {
+export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, dominios = new SinRevisionDominio() }) {
   const n = createNotificaciones({ data, users: store, correo, sitio });
   const avisar = (fn) => fn().catch((e) => console.error('Notificación:', e.message));
   const t = createTerritorio({ data, users: store, audit: (e) => store.addAudit(e), now });
@@ -103,6 +104,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   };
   // El servicio de médicos se crea más abajo; el registro lo usa al llamar (después de crearse).
   const auth = createAuthService(store, { preregistro: { buscar: t.buscarPreregistro, confirmar: t.confirmarPreregistro }, farmaciaPara: farmaciaActiva, farmaciaNueva,
+    revisarCorreo: (email, input) => revisarCorreo(email, dominios, { confirmado: input?.correoConfirmado === true }),
     registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok, c) => medicos.alDecidirCuenta(u, ok, c) } });
   const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now });
   const hoteles = createHoteles({ data, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
@@ -290,6 +292,13 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // `archivos`: dónde se guardan las fotos. En producción debe ser "spaces": en disco se pierden en cada despliegue.
   ruta('GET', '/api/health', () => ({ ok: true, archivos: files.constructor.name === 'SpacesFiles' ? 'spaces' : files.constructor.name === 'LocalFiles' ? 'disco' : 'memoria', mapas: Boolean(mapas?.activo), correo: correo?.activo ? { activo: true, region: correo.region ?? null } : { activo: false } }), { auth: false });
   ruta('GET', '/api/auth/options', () => ({ roles: SELF_REGISTERABLE.map((r) => ({ value: r, label: ROLE_LABELS[r] })), positions: POSITIONS }), { auth: false });
+  // Revisión en vivo del correo del registro (al salir del campo). No dice si el correo ya tiene cuenta.
+  ruta('POST', '/api/auth/revisar-correo', async ({ body }) => {
+    const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 254);
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return { ok: false, mensaje: 'Escribe un correo válido, por ejemplo nombre@dominio.com.' };
+    const r = await revisarCorreo(email, dominios, { confirmado: body?.correoConfirmado === true });
+    return r ? { ok: false, motivo: r.motivo, mensaje: r.mensaje, sugerencia: r.sugerencia ?? null } : { ok: true };
+  }, { auth: false });
   ruta('POST', '/api/auth/register', async ({ body }) => {
     const user = await auth.register(body);
     // Foto opcional (representantes): sale en su ficha de ruta. Si falla, la sube después en Mi cuenta.
@@ -364,7 +373,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (body?.correo !== undefined && String(body.correo).trim()) {
       const c = String(body.correo).trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe un correo válido.';
-      else { const otro = await store.findUserByEmail(c); if (otro && otro.id !== me.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else patch.email = c; }
+      else {
+        const otro = await store.findUserByEmail(c);
+        const r = otro ? null : c !== String(me.email ?? '').toLowerCase() ? await revisarCorreo(c, dominios, { confirmado: body?.correoConfirmado === true }) : null;
+        if (otro && otro.id !== me.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else if (r) e.correo = r.mensaje; else patch.email = c;
+      }
     }
     // Sexo: el saludo de los correos (Sr./Sra.; en médicos, Dr./Dra., que también queda en su ficha).
     if (body?.sexo !== undefined) { const sx = String(body.sexo ?? '').trim().toUpperCase(); if (!['F', 'M'].includes(sx)) e.sexo = 'Elige femenino o masculino.'; else patch.sexo = sx; }
@@ -1109,7 +1122,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   else { store = new MemoryStore(); data = new MemoryData(); console.warn('⚠ Sin DATABASE_URL: usando memoria (solo desarrollo, los datos se pierden).'); }
   const secret = SESSION_SECRET ?? (NODE_ENV === 'production' ? null : 'dev-only-secret-change-me-0123456789abcdef');
   if (!secret) { console.error('SESSION_SECRET es obligatorio.'); process.exit(1); }
-  const app = createApp({ store, data, files: crearArchivos(process.env, UPLOAD_DIR), mapas: crearMapas(), lugares: crearLugares(), correo: crearCorreo(), lectorIA: createLectorIA({ apiKey: process.env.IA_LECTURA === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO || undefined }), sitio: process.env.SITIO_URL || 'https://fersuaz-web.pages.dev', sessionSecret: secret, allowedOrigins: ALLOWED_ORIGINS.split(',').filter(Boolean) });
+  const app = createApp({ store, data, dominios: crearRevisorDominios(), files: crearArchivos(process.env, UPLOAD_DIR), mapas: crearMapas(), lugares: crearLugares(), correo: crearCorreo(), lectorIA: createLectorIA({ apiKey: process.env.IA_LECTURA === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO || undefined }), sitio: process.env.SITIO_URL || 'https://fersuaz-web.pages.dev', sessionSecret: secret, allowedOrigins: ALLOWED_ORIGINS.split(',').filter(Boolean) });
   createServer(app).listen(PORT, () => console.log(`API FERSUAZ en :${PORT}`));
   // Tareas automáticas: con varios servidores, solo las corre el que tiene el candado (ver lider.js).
   const lider = crearLider(DATABASE_URL ? store.pool : null);
