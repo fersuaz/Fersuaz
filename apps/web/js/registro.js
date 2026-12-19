@@ -75,24 +75,49 @@ let lugaresZona = []; let mListo = false;
 const TIPO_TXT = { hospital: 'Hospital', clinica: 'Clínica', consultorio: 'Consultorio', diagnostico: 'Centro diagnóstico', cpn: 'Primer nivel', unap: 'UNAP' };
 const nodo = (tag, props = {}, ...hijos) => { const e = Object.assign(document.createElement(tag), props); e.append(...hijos.filter((x) => x != null)); return e; };
 const marca = (valor, texto, marcado, alCambiar) => { const c = nodo('input', { type: 'checkbox', value: valor, checked: marcado }); c.addEventListener('change', () => alCambiar(c.checked)); return nodo('label', { className: 'marca' }, c, nodo('span', { textContent: texto })); };
-// Caja moderna para las listas de marcar: buscador arriba y cuántas van elegidas junto al título
-function cajaMarcas(lista, nombre, singular, plural) {
+// Desglose para las listas de marcar: un botón muestra lo elegido; al abrirlo aparecen el buscador y la lista.
+// Así provincias y municipios no ocupan la pantalla hasta que se necesitan.
+const desgloses = [];
+function cajaMarcas(lista, nombre, singular, plural, { vacioTexto = `Elige ${plural === 'elegidas' ? 'tus provincias' : 'tus municipios'}`, sinOpciones = 'Elige primero la provincia' } = {}) {
   if (!lista || lista.closest('.marcas-caja')) return () => {};
-  const caja = nodo('div', { className: 'marcas-caja' });
+  const id = `${lista.id}-panel`;
+  const envoltura = nodo('div', { className: 'desglose' });
+  const texto = nodo('span', { className: 'desglose-texto' });
+  const boton = nodo('button', { type: 'button', className: 'desglose-boton' }, texto);
+  boton.insertAdjacentHTML('beforeend', '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+  boton.setAttribute('aria-expanded', 'false'); boton.setAttribute('aria-controls', id);
+  const caja = nodo('div', { className: 'marcas-caja desglose-panel', id, hidden: true });
   const filtro = nodo('input', { type: 'search', className: 'marcas-filtro', placeholder: `Buscar ${nombre}`, autocomplete: 'off' });
   filtro.setAttribute('aria-label', `Buscar ${nombre}`);
   const vacio = nodo('p', { className: 'marcas-vacio', hidden: true, textContent: 'Sin coincidencias.' });
-  lista.before(caja); caja.append(filtro, lista, vacio);
-  const etq = caja.parentElement.querySelector('.etq'); const cuenta = nodo('span', { className: 'cuenta' }); etq?.append(cuenta);
+  const listo = nodo('button', { type: 'button', className: 'desglose-listo', textContent: 'Listo' });
+  lista.before(envoltura); envoltura.append(boton, caja); caja.append(filtro, lista, vacio, listo);
+  const etq = envoltura.parentElement.querySelector('.etq'); const cuenta = nodo('span', { className: 'cuenta' }); etq?.append(cuenta);
+  if (etq) { etq.id ||= `${lista.id}-etq`; boton.setAttribute('aria-labelledby', `${etq.id} ${lista.id}-txt`); texto.id = `${lista.id}-txt`; }
+  const abrir = (si) => {
+    if (si) desgloses.forEach((d) => d !== control && d.abrir(false));
+    caja.hidden = !si; boton.setAttribute('aria-expanded', String(si)); envoltura.classList.toggle('abierto', si);
+    if (si) filtro.focus({ preventScroll: true });
+  };
   const aplicar = () => {
     const k = sinT(filtro.value.trim()); let vistos = 0;
     lista.querySelectorAll('.marca').forEach((m) => { const ve = !k || sinT(m.textContent).includes(k); m.hidden = !ve; if (ve) vistos++; });
     lista.querySelectorAll('.grupo').forEach((g) => { let n = g.nextElementSibling, alguno = false; while (n && !n.classList.contains('grupo')) { if (!n.hidden) alguno = true; n = n.nextElementSibling; } g.hidden = !alguno; });
     vacio.hidden = !k || vistos > 0;
-    const n = lista.querySelectorAll('.marca input:checked').length;
+    const elegidos = [...lista.querySelectorAll('.marca input:checked')].map((c) => c.closest('.marca').textContent.trim());
+    const n = elegidos.length;
     cuenta.textContent = n ? `${n} ${n === 1 ? singular : plural}` : '';
-    filtro.hidden = !lista.querySelector('.marca');
+    const hay = Boolean(lista.querySelector('.marca'));
+    boton.disabled = !hay; if (!hay && !caja.hidden) abrir(false);
+    texto.textContent = !hay ? sinOpciones : !n ? vacioTexto : n <= 2 ? elegidos.join(', ') : `${elegidos.slice(0, 2).join(', ')} y ${n - 2} más`;
+    envoltura.classList.toggle('con-eleccion', n > 0);
   };
+  const control = { abrir };
+  desgloses.push(control);
+  boton.addEventListener('click', () => abrir(caja.hidden));
+  listo.addEventListener('click', () => { abrir(false); boton.focus(); });
+  envoltura.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !caja.hidden) { e.preventDefault(); abrir(false); boton.focus(); } });
+  document.addEventListener('click', (e) => { if (!caja.hidden && !envoltura.contains(e.target)) abrir(false); });
   filtro.addEventListener('input', aplicar); lista.addEventListener('change', aplicar);
   new MutationObserver(aplicar).observe(lista, { childList: true });
   aplicar(); return aplicar;
