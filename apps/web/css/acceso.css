@@ -254,3 +254,4 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .codigo-reg .btn-sec:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 .codigo-reg #codigo-seguir { display: grid; gap: .4rem; justify-items: start; margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--linea); }
 .codigo-reg #codigo-seguir[hidden] { display: none; }
+.codigo-reg .codigo-input { font-size: 1.4rem; letter-spacing: .3em; max-width: 13rem; font-variant-numeric: tabular-nums; }
