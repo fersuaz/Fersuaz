@@ -15,7 +15,7 @@ test('registro con código al correo: obligatorio, verifica la cuenta y permite 
   const server = createServer(createApp({ store, data, files: new MemoryFiles(), correo, sessionSecret: 'x'.repeat(40), now: () => reloj })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (p, b) => { const r = await fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
-  const datos = (email, extra = {}) => ({ fullName: 'Ejemplo Registro', email, sexo: 'F', role: 'representante', position: 'Visitador', password: 'clave123456', acceptsPrivacy: true, ...extra });
+  const datos = (email, extra = {}) => ({ fullName: 'Ejemplo Registro', email, sexo: 'F', role: 'representante', position: 'Visitador', password: 'clave123456', acceptsPrivacy: true, phone: '8095550101', ...extra });
   try {
     // Sin código no se crea la cuenta.
     let r = await call('/api/auth/register', datos('uno@ejemplo.do'));
@@ -66,7 +66,7 @@ test('sin Amazon SES activo el registro sigue como antes', async () => {
   const call = async (p, b) => { const r = await fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
     assert.deepEqual((await call('/api/auth/registro/codigo', { email: 'cuatro@ejemplo.do' })).body, { sinCorreo: true });
-    const r = await call('/api/auth/register', { fullName: 'Ejemplo Cuatro', email: 'cuatro@ejemplo.do', sexo: 'M', role: 'representante', position: 'Visitador', password: 'clave123456', acceptsPrivacy: true });
+    const r = await call('/api/auth/register', { fullName: 'Ejemplo Cuatro', email: 'cuatro@ejemplo.do', sexo: 'M', role: 'representante', position: 'Visitador', password: 'clave123456', acceptsPrivacy: true, phone: '8095550101' });
     assert.equal(r.status, 201);
   } finally { server.close(); }
 });

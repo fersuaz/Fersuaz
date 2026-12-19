@@ -21,7 +21,7 @@ test('sexo: se elige al crear la cuenta, el médico queda Dr./Dra., y se cambia 
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
-    const base = { password: 'clave123456', acceptsPrivacy: true, acceptsTerms: true };
+    const base = { password: 'clave123456', acceptsPrivacy: true, phone: '8095550101', acceptsTerms: true };
     assert.equal((await call('POST', '/api/auth/register', { ...base, fullName: 'Rosa Ejemplo', email: 'r@x.do', role: 'supervisor', sexo: 'X' })).body.fields.sexo, 'Elige femenino o masculino.');
     const confirmar = async (email) => { await call('POST', '/api/auth/registro/codigo', { email }); const c = enviados.findLast((m) => m.para === email).asunto.slice(0, 6); await call('POST', '/api/auth/registro/verificar', { email, codigo: c }); };
     await confirmar('r@x.do'); await confirmar('a@x.do');

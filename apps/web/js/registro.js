@@ -323,7 +323,8 @@ function localValidate(d) {
   if (d.fullName.trim().length < 3) e.fullName = 'Escribe tu nombre completo.';
   if (!['F', 'M'].includes(d.sexo)) e.sexo = 'Elige femenino o masculino.';
   if (!correoValido(d.email)) e.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
-  if (d.phone && !/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
+  if (!d.phone.trim()) e.phone = 'Escribe tu teléfono: 10 dígitos que empiecen por 809, 829 o 849.';
+  else if (!/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   if (d.role === 'representante' && !d.position) e.position = 'Elige tu posición.';
   if (d.role === 'dependiente' && !d.position) e.cargo = 'Elige tu cargo: Dependiente o Encargado.';
   if (d.role === 'dependiente' && !d.province) e.province = 'Elige la provincia de tu farmacia.';
