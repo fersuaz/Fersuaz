@@ -602,6 +602,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Dependientes: vouchers y comisiones
   ruta('GET', '/api/vouchers', async ({ me, q }) => ({ items: await c.vouchers.listar(me, { estado: q.get('estado') || undefined, dependienteId: q.get('dependienteId') || undefined }) }));
+  ruta('GET', '/api/vouchers/fechas-carga', async ({ me, q }) => c.vouchers.fechasCarga(me, q.get('dependienteId') || undefined));
   ruta('POST', '/api/vouchers', async ({ me, body }) => {
     const item = await c.vouchers.crear(me, body ?? {});
     if (item.dependienteId !== me.id) avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: 'Voucher cargado a tu nombre', texto: `${me.fullName} cargó un voucher${item.referencia ? ` (${item.referencia})` : ''} por RD$${item.total.toLocaleString('es-DO', { minimumFractionDigits: 2 })}. Queda en revisión.`, enlace: '#misVouchers' }));
