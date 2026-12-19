@@ -10,7 +10,7 @@ import { completarRevision } from './ayuda/revision.js';
 
 test('voucher con médico: la dependiente lo agrega una vez y después solo lo elige', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
-  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-11-20T16:00:00Z') })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {

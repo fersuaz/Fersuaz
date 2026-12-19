@@ -3050,3 +3050,4 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .py-h2 { margin-top: 2.25rem; }
 .correo-franja { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; background: var(--panel); border: 1px solid var(--linea); border-radius: 14px; padding: .75rem 1rem; margin-bottom: 1.25rem; }
 .correo-franja a { font-weight: 600; color: var(--celeste-texto); }
+.aviso.regla-fechas { background: #E9F0F6; color: #0F2A44; border: 1px solid #C7D6E3; } .aviso.regla-fechas strong { color: #003463; }

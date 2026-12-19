@@ -556,7 +556,7 @@ function cargaMasiva(cfg) {
   // Si uno es de otro día, se cambia en ese voucher y ya no lo toca la fecha común.
   let pasoFecha = null; let fechaComun = null;
   if (cfg.fechaComun) {
-    fechaComun = h('input', { type: 'date', id: 'cm-fecha-comun', max: hoy(), required: true });
+    fechaComun = h('input', { type: 'date', id: 'cm-fecha-comun', max: hoy(), min: (typeof cfg.fechaMin === 'function' ? cfg.fechaMin() : cfg.fechaMin) ?? null, required: true });
     const nota = h('p', { class: 'hint', id: 'cm-fecha-nota' }, 'Se pone a todos los vouchers. Si alguno es de otro día, cámbialo en ese voucher.');
     fechaComun.setAttribute('aria-describedby', 'cm-fecha-nota');
     const listo = () => !!fechaComun.value && fechaComun.value <= hoy();
@@ -632,7 +632,7 @@ function cargaMasiva(cfg) {
       f.num = h('strong', {});
       f.msg = h('p', { class: 'cm-msg', role: 'status' });
       f.cajaLineas = h('div', { class: 'cm-lineas' });
-      f.fecha = cfg.nombre === 'voucher' || cfg.fechaReceta ? h('input', { type: 'date', value: hoy(), max: hoy(), min: cfg.fechaMin ?? null, 'aria-label': `Fecha ${cfg.nombre === 'voucher' ? 'del voucher' : 'de la receta'}` }) : null;
+      f.fecha = cfg.nombre === 'voucher' || cfg.fechaReceta ? h('input', { type: 'date', value: hoy(), max: hoy(), min: (typeof cfg.fechaMin === 'function' ? cfg.fechaMin() : cfg.fechaMin) ?? null, 'aria-label': `Fecha ${cfg.nombre === 'voucher' ? 'del voucher' : 'de la receta'}` }) : null;
       if (f.fecha && fechaComun?.value) { f.fecha.value = fechaComun.value; f.fecha.addEventListener('input', () => { f.fechaPropia = f.fecha.value !== fechaComun.value; }); }
       f.totalEl = cfg.conPrecio ? h('strong', {}, RD(0)) : null;
       f.extras = cfg.extras ? cfg.extras(f) : null;
@@ -1107,11 +1107,27 @@ V.voucher = async () => {
     sel.replaceChildren(h('option', { value: '' }, 'Elige la dependiente'), ...[...grupos].sort(([a], [b]) => a.localeCompare(b, 'es')).map(([k, ds]) => h('optgroup', { label: k }, ds.map((d) => h('option', { value: d.id }, `${d.nombre} (${d.farmacia})`)))));
     selDep.querySelector('label').append(h('span', { class: 'hint' }, ` ${fmtN.format(deps.length)} de tu zona`));
   }
+  // Reglas de fecha: solo vouchers del mes en curso y posteriores al último pago de FERSUAZ.
+  const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const diaL = (f) => `${Number(f.slice(8, 10))} de ${MESES_L[Number(f.slice(5, 7)) - 1]}`;
+  let rango = { desde: `${hoy().slice(0, 7)}-01`, hasta: hoy(), ultimoPago: null };
+  const reglaTexto = h('p', { class: 'regla-fechas-texto' });
+  const pintarRegla = () => {
+    const mes = MESES_L[Number(hoy().slice(5, 7)) - 1];
+    reglaTexto.replaceChildren(h('strong', {}, `Puedes cargar vouchers del ${diaL(rango.desde)} al ${diaL(rango.hasta)}.`), ' ',
+      `El período de recolección va del 1 al último día de cada mes: los vouchers de ${mes} se cargan en ${mes}; si no, el sistema los rechaza.`,
+      rango.ultimoPago ? ` FERSUAZ ya pagó hasta el ${diaL(rango.ultimoPago)}.` : '');
+    const fc = document.getElementById('cm-fecha-comun'); if (fc) fc.min = rango.desde;
+  };
+  const cargarRango = async (depId) => { try { rango = await api('GET', `/api/vouchers/fechas-carga${depId ? `?dependienteId=${depId}` : ''}`); } catch { /* el servidor igual revisa */ } pintarRegla(); };
+  const regla = h('div', { class: 'aviso info regla-fechas', role: 'note' }, reglaTexto);
+  if (!carga) await cargarRango(); else pintarRegla();
   let cm;
+  selDep?.querySelector('select').addEventListener('change', (e) => { if (e.target.value) cargarRango(e.target.value); });
   selDep?.querySelector('select').addEventListener('change', async (e) => { pct = null; if (e.target.value) { try { pct = (await api('GET', `/api/vouchers/porcentaje?dependienteId=${e.target.value}`)).item.porcentaje; } catch { /* sin porcentaje */ } } cm.recalcular(); });
   cm = cargaMasiva({
     // Las promotoras registran medicamento, médico, centro y especialidad, sin precio ni margen.
-    nombre: 'voucher', fechaComun: true, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: carga ? () => pct : undefined, medsOpcional: true,
+    nombre: 'voucher', fechaComun: true, fechaMin: () => rango.desde, meds, conPrecio: !(yo.role === 'representante' && yo.position === 'Promotora'), etiquetaCant: 'Cantidad', porcentaje: carga ? () => pct : undefined, medsOpcional: true,
     // A la dependiente no se le piden datos del médico ni del paciente: solo el medicamento y el monto.
     extras: yo.role === 'dependiente' ? null : () => {
       const depElegida = () => deps?.find((d) => d.id === selDep?.querySelector('select').value) ?? (yo.farmacia ?? {});
@@ -1120,7 +1136,7 @@ V.voucher = async () => {
       enlazarMedicoEst(med, est, catMed);
       return { nodos: h('div', { class: 'cm-extras cm-extras-med' }, ...med.nodos, ...est.nodos), valores: () => ({ medico: med, establecimientoId: est.valor() }), valido: () => med.valido() };
     },
-    arriba: selDep ? h('div', { class: 'form-fila' }, selDep) : null,
+    arriba: h('div', {}, regla, selDep ? h('div', { class: 'form-fila' }, selDep) : null),
     despues: yo.role === 'dependiente' ? ({ ok }) => avisoComisionCuenta(ok) : null,
     antes: async (n) => { if (selDep && !selDep.querySelector('select').value) { aviso('Elige la dependiente de la farmacia.', 'error'); selDep.querySelector('select').focus(); return false; } return true; },
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, // La dependiente no elige médico ni lugar: su farmacia va por defecto en el servidor.
