@@ -4653,7 +4653,21 @@ V.revisionGlobal = async () => {
     h('div', { class: 'mv-dona-fila' },
       h('div', { class: 'mv-dona', role: 'img', 'aria-label': porTipo.map(([, t, n]) => `${t}: ${n}`).join('; '), style: `background:${seg.length ? `conic-gradient(${seg.join(', ')})` : '#E9F0F6'}` }, h('div', {}, h('strong', {}, fmtN.format(delTipo.length)), h('small', {}, 'por revisar'))),
       h('ul', { class: 'mv-ley' }, ...porTipo.map(([k, t, n]) => h('li', {}, h('span', { style: `background:${RG_COLOR[k]}` }), t, h('strong', {}, fmtN.format(n)))))));
-  const tablero = [kpis, h('div', { class: 'rg-graficos' }, dona, barras('Pendientes por municipio', cuenta(delTipo, (f) => f.municipio), '#3085AC'), barras('Pendientes por quien cargó', cuenta(delTipo, (f) => f.quien), '#003463'))];
+  // Vouchers fuera de su período (de otro mes o anteriores a noviembre de 2026): la gestión los rechaza de una vez.
+  let fueraPer = null;
+  if (['administrador', 'gerencia'].includes(yo.role) && ['todos', 'vouchers'].includes(tipo)) {
+    const fp = await api('GET', '/api/vouchers/fuera-periodo').catch(() => null);
+    if (fp?.total) {
+      const b = h('button', { class: 'btn btn-peq', type: 'button', onclick: async () => {
+        if (!(await confirmar(`Rechazar ${fmtN.format(fp.total)} voucher(s) fuera del período`, `Se rechazan ${fmtN.format(fp.total)} voucher(s) pendientes (${RD(fp.monto)}) que son anteriores al 1 de noviembre de 2026 o de un mes distinto al mes en que se cargaron. Cada uno lleva el motivo y la dependiente lo ve. Los cargados a tiempo en su mes no se tocan.`, { okTexto: `Rechazar ${fmtN.format(fp.total)}` }))) return;
+        b.disabled = true;
+        try { const r = await api('POST', '/api/vouchers/fuera-periodo/rechazar'); aviso(`Listo: ${fmtN.format(r.rechazados)} voucher(s) rechazados por estar fuera del período.${r.errores.length ? ` ${fmtN.format(r.errores.length)} no se pudieron.` : ''}`, r.errores.length ? 'error' : 'ok'); router(); }
+        catch (e) { b.disabled = false; aviso(e.message, 'error'); }
+      } }, `Rechazar ${fmtN.format(fp.total)}`);
+      fueraPer = h('div', { class: 'aviso fuera-periodo', role: 'note' }, h('p', {}, h('strong', {}, `${fmtN.format(fp.total)} voucher(s) fuera del período (${RD(fp.monto)}).`), ' Son anteriores al 1 de noviembre de 2026 o de un mes distinto al mes en que se cargaron. No se pueden aprobar.'), b);
+    }
+  }
+  const tablero = [fueraPer, kpis, h('div', { class: 'rg-graficos' }, dona, barras('Pendientes por municipio', cuenta(delTipo, (f) => f.municipio), '#3085AC'), barras('Pendientes por quien cargó', cuenta(delTipo, (f) => f.quien), '#003463'))];
   const selTipo = segmentos('Tipo de revisión', tipos.map(([k, t]) => [k, k === 'todos' ? `${t} (${fmtN.format(todas.length)})` : `${t} (${fmtN.format(todas.filter((f) => f.tipo === k).length)})`]), tipo, (k) => irA('revisionGlobal', { tipo: k }));
   const rgTitulo = 'Revisión global'; const rgSub = 'Recetas, vouchers y reportes de farmacia por revisar en un solo lugar. Solo lo aprobado cuenta en metas, comisiones y pagos.';
 

@@ -605,6 +605,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Dependientes: vouchers y comisiones
   ruta('GET', '/api/vouchers', async ({ me, q }) => ({ items: await c.vouchers.listar(me, { estado: q.get('estado') || undefined, dependienteId: q.get('dependienteId') || undefined }) }));
+  ruta('GET', '/api/vouchers/fuera-periodo', async ({ me }) => c.vouchers.fueraPeriodo(me));
+  ruta('POST', '/api/vouchers/fuera-periodo/rechazar', async ({ me }) => c.vouchers.rechazarFueraPeriodo(me));
   ruta('GET', '/api/vouchers/fechas-carga', async ({ me, q }) => c.vouchers.fechasCarga(me, q.get('dependienteId') || undefined));
   ruta('POST', '/api/vouchers', async ({ me, body }) => {
     const item = await c.vouchers.crear(me, body ?? {});
