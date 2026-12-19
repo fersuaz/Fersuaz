@@ -95,6 +95,14 @@
               <label><input type="radio" name="role" value="finanzas"><span>Finanzas</span><small>Desembolsos y liquidaciones</small></label>
             </div>
             <p class="error" id="role-error" role="alert"></p>
+            <div class="cargo-farmacia" data-for="dependiente" hidden>
+              <p class="cargo-titulo" id="cargo-titulo">¿Cuál es tu cargo en la farmacia?</p>
+              <div class="segmentado-cargo" role="radiogroup" aria-labelledby="cargo-titulo" aria-describedby="cargo-error">
+                <label><input type="radio" name="cargo" value="Dependiente"><span>Dependiente</span><small>Cargo los vouchers de cada venta</small></label>
+                <label><input type="radio" name="cargo" value="Encargado"><span>Encargado</span><small>Cargo el reporte de ventas en Excel o PDF</small></label>
+              </div>
+              <p class="error" id="cargo-error" role="alert"></p>
+            </div>
           </fieldset>
 
           <div class="field">
@@ -113,15 +121,33 @@
           <div class="row2">
             <div class="field">
               <label for="email">Correo electrónico</label>
-              <input id="email" name="email" type="email" autocomplete="email" placeholder="usuario@fersuaz.net" required aria-describedby="email-error">
-              <p class="error" id="email-error"></p>
+              <input id="email" name="email" type="email" autocomplete="email" placeholder="usuario@fersuaz.net" required aria-describedby="email-ayuda email-error">
+              <p class="hint" id="email-ayuda">Te enviaremos un código a este correo para confirmarlo.</p>
+              <p class="error" id="email-error" aria-live="polite"></p>
             </div>
             <div class="field">
-              <label for="phone">Teléfono <span class="hint">(opcional)</span></label>
-              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="809-555-0000" maxlength="12" aria-describedby="phone-error">
+              <label for="phone">Teléfono</label>
+              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="809-555-0000" maxlength="12" required aria-describedby="phone-error">
               <p class="error" id="phone-error"></p>
             </div>
           </div>
+          <fieldset class="farmacia-buscar codigo-reg">
+            <legend>Revisa tu correo</legend>
+            <p id="codigo-texto">Te enviamos un código de 6 números a <strong id="codigo-correo"></strong>. Si no lo ves en tu bandeja, revisa la carpeta de <strong>correo no deseado</strong>.</p>
+            <div class="field">
+              <label for="codigoCorreo">Código</label>
+              <input id="codigoCorreo" name="codigoCorreo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*"  class="codigo-input" aria-describedby="codigoCorreo-error">
+              <p class="error" id="codigoCorreo-error" aria-live="polite"></p>
+            </div>
+            <p class="codigo-acciones">
+              <button type="button" class="btn-sec" id="codigo-reenviar">Enviar otro código</button>
+              <button type="button" class="btn-sec" id="codigo-cambiar">Corregir mi correo</button>
+            </p>
+            <div id="codigo-seguir" hidden>
+              <p class="hint">¿No te llega? Puedes seguir y confirmar tu correo después, dentro de la plataforma.</p>
+              <button type="button" class="btn-sec" id="codigo-sin">Seguir sin el código</button>
+            </div>
+          </fieldset>
           <div class="field" data-for="representante" hidden>
             <label for="position">Posición</label>
             <select id="position" name="position" aria-describedby="position-error">
@@ -129,11 +155,6 @@
               <option>Visitador</option><option>PVC</option><option>Vendedor</option><option>Promotora</option>
             </select>
             <p class="error" id="position-error"></p>
-          </div>
-          <div class="field" data-for="representante" hidden>
-            <label for="foto">Tu foto <span class="hint">(opcional; sale en tu ficha de ruta)</span></label>
-            <input id="foto" name="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="foto-error">
-            <p class="error" id="foto-error"></p>
           </div>
           <fieldset class="farmacia-buscar" data-for="dependiente" hidden>
             <legend>¿En qué farmacia trabajas?</legend>
@@ -182,14 +203,13 @@
                 <div id="med-municipios" class="lista-marcas" role="group" aria-label="Municipios donde trabajas"><p class="hint">Elige primero la provincia.</p></div>
               </div>
             </div>
-            <div class="field">
-              <label for="med-buscar">Buscar clínica u hospital</label>
-              <input id="med-buscar" type="search" autocomplete="off" placeholder="Escribe parte del nombre" disabled>
+            <div class="field med-lugares-campo">
+              <span class="etq" id="med-resultados-etq">Clínicas, hospitales y consultorios</span>
+              <div id="med-resultados" class="lista-marcas lugares-lista" role="group" aria-label="Clínicas y hospitales de tu provincia"></div>
             </div>
-            <div id="med-resultados" class="farmacia-resultados" role="group" aria-label="Clínicas y hospitales encontrados"></div>
             <div id="med-elegidos" class="chips-elegidos" aria-live="polite"></div>
             <p class="error" id="lugares-error"></p>
-            <label class="check"><input type="checkbox" id="med-no-esta"> <span>No encuentro un lugar donde trabajo</span></label>
+            <label class="check"><input type="checkbox" id="med-no-esta"> <span>No está mi lugar: quiero agregar su nombre</span></label>
             <div id="med-manual" class="med-manual" hidden>
               <div class="row2">
                 <div class="field"><label for="med-m-nombre">Nombre del lugar</label><input id="med-m-nombre" type="text" autocomplete="off"></div>

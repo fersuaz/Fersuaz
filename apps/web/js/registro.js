@@ -300,10 +300,10 @@ async function verificarCodigo() {
     return true;
   } catch { setStatus('error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); return false; }
 }
-reenviar.addEventListener('click', () => { if (cod.email) pedirCodigo(cod.email, true); });
-document.getElementById('codigo-cambiar').addEventListener('click', () => { const i = pasosVisibles().findIndex((p) => p.id === 'datos'); cod = { ...COD0 }; irA(i); emailIn.focus(); emailIn.select(); });
-document.getElementById('codigo-sin').addEventListener('click', () => { cod.sinCodigo = true; siguiente(); });
-codIn.addEventListener('input', () => { if (codErr.textContent) { codErr.textContent = ''; codIn.removeAttribute('aria-invalid'); } if (codIn.value.replace(/\D/g, '').length === 6 && !cod.verificado) siguiente(); });
+reenviar?.addEventListener('click', () => { if (cod.email) pedirCodigo(cod.email, true); });
+document.getElementById('codigo-cambiar')?.addEventListener('click', () => { const i = pasosVisibles().findIndex((p) => p.id === 'datos'); cod = { ...COD0 }; irA(i); emailIn.focus(); emailIn.select(); });
+document.getElementById('codigo-sin')?.addEventListener('click', () => { cod.sinCodigo = true; siguiente(); });
+codIn?.addEventListener('input', () => { if (codErr.textContent) { codErr.textContent = ''; codIn.removeAttribute('aria-invalid'); } if (codIn.value.replace(/\D/g, '').length === 6 && !cod.verificado) siguiente(); });
 
 function showErrors(errors = {}) {
   for (const f of FIELDS) {
