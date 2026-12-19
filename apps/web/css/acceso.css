@@ -255,3 +255,25 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .codigo-reg #codigo-seguir { display: grid; gap: .4rem; justify-items: start; margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--linea); }
 .codigo-reg #codigo-seguir[hidden] { display: none; }
 .codigo-reg .codigo-input { font-size: 1.4rem; letter-spacing: .3em; max-width: 13rem; font-variant-numeric: tabular-nums; }
+
+/* Desglose de provincias y municipios: cerrado muestra lo elegido; abierto, el buscador y la lista */
+.desglose { display: grid; gap: .45rem; }
+.desglose-boton { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 50px; padding: .55rem .95rem; border: 1.5px solid var(--linea); border-radius: 14px; background: #fff; color: var(--texto-2); font: 500 1rem/1.35 var(--sans); text-align: left; cursor: pointer; transition: border-color .2s, box-shadow .2s; }
+.desglose-boton:hover { border-color: var(--celeste); }
+.desglose-boton:focus-visible { outline: none; border-color: var(--celeste); box-shadow: 0 0 0 4px rgba(48,133,172,.18); }
+.desglose-boton svg { flex: none; color: var(--marino); transition: transform .2s; }
+.desglose.abierto .desglose-boton { border-color: var(--celeste); }
+.desglose.abierto .desglose-boton svg { transform: rotate(180deg); }
+.desglose.con-eleccion .desglose-boton { color: var(--marino); font-weight: 600; }
+.desglose-boton:disabled { cursor: default; background: #F5F8FB; color: #52677A; }
+.desglose-boton:disabled svg { opacity: .4; }
+.desglose-panel[hidden] { display: none; }
+.desglose-listo { display: block; width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--linea); background: #F5F8FB; color: var(--marino); font: 600 .95rem/1 var(--sans); cursor: pointer; }
+.desglose-listo:hover { background: var(--panel); }
+.desglose-listo:focus-visible { outline: 2px solid var(--celeste-texto); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .desglose-boton, .desglose-boton svg { transition: none; } }
+.medico-zona .desglose .desglose-panel, .desglose .desglose-panel { background: #fff; border: 1.5px solid var(--linea); border-radius: 14px; padding: .55rem; display: grid; gap: .45rem; overflow: hidden; box-shadow: 0 14px 30px -18px rgba(15,42,68,.35); }
+.medico-zona .desglose .desglose-panel[hidden], .desglose .desglose-panel[hidden] { display: none; }
+.medico-zona .desglose .desglose-panel:focus-within { box-shadow: 0 14px 30px -18px rgba(15,42,68,.35); }
+.acceso .medico-zona .desglose .field .marcas-filtro, .acceso .medico-zona .desglose .marcas-filtro { margin-bottom: 0; }
+.desglose .desglose-panel .desglose-listo { margin: .1rem -.55rem -.55rem; width: calc(100% + 1.1rem); }
