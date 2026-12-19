@@ -277,3 +277,11 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .medico-zona .desglose .desglose-panel:focus-within { box-shadow: 0 14px 30px -18px rgba(15,42,68,.35); }
 .acceso .medico-zona .desglose .field .marcas-filtro, .acceso .medico-zona .desglose .marcas-filtro { margin-bottom: 0; }
 .desglose .desglose-panel .desglose-listo { margin: .1rem -.55rem -.55rem; width: calc(100% + 1.1rem); }
+/* Clínicas y hospitales en desglose */
+.desglose-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lugares-lista { max-height: 20rem; }
+.desglose-agregar { margin-left: .25rem; padding: .35rem .8rem; border-radius: 999px; border: 1.5px solid var(--marino); background: #fff; color: var(--marino); font: 600 .9rem/1.2 var(--sans); cursor: pointer; }
+.desglose-agregar:hover { background: var(--panel); }
+.desglose-agregar:focus-visible { outline: 2px solid var(--celeste-texto); outline-offset: 2px; }
+.marcas-vacio { margin: 0; padding: .6rem .7rem; color: var(--texto-2); font-size: .92rem; }
+.lista-marcas.sin-vistos { display: none; }

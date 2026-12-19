@@ -202,14 +202,13 @@
                 <div id="med-municipios" class="lista-marcas" role="group" aria-label="Municipios donde trabajas"><p class="hint">Elige primero la provincia.</p></div>
               </div>
             </div>
-            <div class="field">
-              <label for="med-buscar">Buscar clínica u hospital</label>
-              <input id="med-buscar" type="search" autocomplete="off" placeholder="Escribe parte del nombre" disabled>
+            <div class="field med-lugares-campo">
+              <span class="etq" id="med-resultados-etq">Clínicas, hospitales y consultorios</span>
+              <div id="med-resultados" class="lista-marcas lugares-lista" role="group" aria-label="Clínicas y hospitales de tu provincia"></div>
             </div>
-            <div id="med-resultados" class="farmacia-resultados" role="group" aria-label="Clínicas y hospitales encontrados"></div>
             <div id="med-elegidos" class="chips-elegidos" aria-live="polite"></div>
             <p class="error" id="lugares-error"></p>
-            <label class="check"><input type="checkbox" id="med-no-esta"> <span>No encuentro un lugar donde trabajo</span></label>
+            <label class="check"><input type="checkbox" id="med-no-esta"> <span>No está mi lugar: quiero agregar su nombre</span></label>
             <div id="med-manual" class="med-manual" hidden>
               <div class="row2">
                 <div class="field"><label for="med-m-nombre">Nombre del lugar</label><input id="med-m-nombre" type="text" autocomplete="off"></div>

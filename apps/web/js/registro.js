@@ -68,7 +68,7 @@ if (['dependiente', 'medico'].includes(form.role.value)) cargarDivision().then(p
 
 // ---- Médico: especialidad, varias provincias y municipios, y sus clínicas u hospitales
 const mEsp = document.getElementById('med-especialidad'); const mProv = document.getElementById('med-provincias'); const mMun = document.getElementById('med-municipios');
-const mBuscar = document.getElementById('med-buscar'); const mRes = document.getElementById('med-resultados'); const mEleg = document.getElementById('med-elegidos');
+const mRes = document.getElementById('med-resultados'); const mEleg = document.getElementById('med-elegidos');
 const mNoEsta = document.getElementById('med-no-esta'); const mManual = document.getElementById('med-manual');
 const provs = new Set(); const muns = new Set(); const lugares = new Map(); // clave → { establecimientoId } o { nombre, tipo, provincia, municipio }
 let lugaresZona = []; let mListo = false;
@@ -78,7 +78,7 @@ const marca = (valor, texto, marcado, alCambiar) => { const c = nodo('input', { 
 // Desglose para las listas de marcar: un botón muestra lo elegido; al abrirlo aparecen el buscador y la lista.
 // Así provincias y municipios no ocupan la pantalla hasta que se necesitan.
 const desgloses = [];
-function cajaMarcas(lista, nombre, singular, plural, { vacioTexto = `Elige ${plural === 'elegidas' ? 'tus provincias' : 'tus municipios'}`, sinOpciones = 'Elige primero la provincia' } = {}) {
+function cajaMarcas(lista, nombre, singular, plural, { vacioTexto = `Elige ${plural === 'elegidas' ? 'tus provincias' : 'tus municipios'}`, sinOpciones = 'Elige primero la provincia', agregar = null } = {}) {
   if (!lista || lista.closest('.marcas-caja')) return () => {};
   const id = `${lista.id}-panel`;
   const envoltura = nodo('div', { className: 'desglose' });
@@ -104,12 +104,19 @@ function cajaMarcas(lista, nombre, singular, plural, { vacioTexto = `Elige ${plu
     lista.querySelectorAll('.marca').forEach((m) => { const ve = !k || sinT(m.textContent).includes(k); m.hidden = !ve; if (ve) vistos++; });
     lista.querySelectorAll('.grupo').forEach((g) => { let n = g.nextElementSibling, alguno = false; while (n && !n.classList.contains('grupo')) { if (!n.hidden) alguno = true; n = n.nextElementSibling; } g.hidden = !alguno; });
     vacio.hidden = !k || vistos > 0;
+    lista.classList.toggle('sin-vistos', Boolean(k) && vistos === 0);
+    if (agregar && !vacio.hidden) {
+      const escrito = filtro.value.trim();
+      const b = nodo('button', { type: 'button', className: 'desglose-agregar', textContent: `Agregar «${escrito}»` });
+      b.addEventListener('click', () => { abrir(false); agregar(escrito); });
+      vacio.replaceChildren('No está en la lista. ', b);
+    }
     const elegidos = [...lista.querySelectorAll('.marca input:checked')].map((c) => c.closest('.marca').textContent.trim());
     const n = elegidos.length;
     cuenta.textContent = n ? `${n} ${n === 1 ? singular : plural}` : '';
     const hay = Boolean(lista.querySelector('.marca'));
     boton.disabled = !hay; if (!hay && !caja.hidden) abrir(false);
-    texto.textContent = !hay ? sinOpciones : !n ? vacioTexto : n <= 2 ? elegidos.join(', ') : `${elegidos.slice(0, 2).join(', ')} y ${n - 2} más`;
+    texto.textContent = !hay ? (typeof sinOpciones === 'function' ? sinOpciones() : sinOpciones) : !n ? vacioTexto : n <= 2 ? elegidos.join(', ') : `${elegidos.slice(0, 2).join(', ')} y ${n - 2} más`;
     envoltura.classList.toggle('con-eleccion', n > 0);
   };
   const control = { abrir };
@@ -134,33 +141,45 @@ function pintarMunicipios() {
   mMun.replaceChildren(...[...provs].flatMap((p) => [nodo('strong', { className: 'grupo', textContent: p }), ...(division.municipios[p] ?? []).map((m) => marca(m, m, muns.has(m), (si) => { si ? muns.add(m) : muns.delete(m); cargarLugares(); document.getElementById('med-m-prov').dispatchEvent(new Event('change')); }))]));
   const mp = document.getElementById('med-m-prov'); mp.replaceChildren(...[...provs].map((p) => opcion(p, p))); mp.dispatchEvent(new Event('change'));
 }
+// Clínicas y hospitales: todos los de las provincias elegidas, primero los de sus municipios, en un desglose con buscador.
+let aplicarLugares = () => {};
 async function cargarLugares() {
-  mBuscar.disabled = !provs.size;
-  if (!provs.size) { lugaresZona = []; mRes.replaceChildren(); return; }
-  const q = new URLSearchParams({ provincia: [...provs].join(','), municipio: [...muns].join(',') });
+  if (!provs.size) { lugaresZona = []; pintarLugares(); return; }
+  const q = new URLSearchParams({ provincia: [...provs].join(',') });
   try { lugaresZona = (await (await fetch(`${baseApi()}/api/publico/establecimientos?${q}`)).json()).items ?? []; } catch { lugaresZona = []; }
   pintarLugares();
 }
 const sinT = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function pintarLugares() {
-  const k = sinT(mBuscar.value.trim());
-  const vis = lugaresZona.filter((x) => !k || sinT(x.nombre).includes(k));
-  mRes.replaceChildren(...(vis.length ? vis.slice(0, 80).map((x) => marca(x.id, `${x.nombre} · ${TIPO_TXT[x.tipo] ?? x.tipo}, ${x.municipio}`, lugares.has(x.id), (si) => { si ? lugares.set(x.id, { establecimientoId: x.id, nombre: x.nombre }) : lugares.delete(x.id); pintarElegidos(); }))
-    : [nodo('p', { className: 'hint', textContent: lugaresZona.length ? 'Ningún lugar con ese nombre.' : 'No hay clínicas ni hospitales registrados aquí. Usa "No encuentro un lugar donde trabajo".' })]));
-  if (vis.length > 80) mRes.append(nodo('p', { className: 'hint', textContent: `Mostrando 80 de ${vis.length}. Escribe parte del nombre para afinar.` }));
+  const grupos = new Map();
+  const orden = [...lugaresZona].sort((a, b) => (muns.has(b.municipio) - muns.has(a.municipio)) || a.municipio.localeCompare(b.municipio, 'es') || a.nombre.localeCompare(b.nombre, 'es'));
+  for (const x of orden) { const g = provs.size > 1 ? `${x.municipio}, ${x.provincia}` : x.municipio; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(x); }
+  mRes.replaceChildren(...[...grupos].flatMap(([g, xs]) => [nodo('strong', { className: 'grupo', textContent: g }),
+    ...xs.map((x) => marca(x.id, `${x.nombre} · ${TIPO_TXT[x.tipo] ?? x.tipo}`, lugares.has(x.id), (si) => { si ? lugares.set(x.id, { establecimientoId: x.id, nombre: x.nombre }) : lugares.delete(x.id); pintarElegidos(); }))]));
+  aplicarLugares();
 }
+/** "Agregar «nombre»" desde el buscador: abre el formulario del lugar nuevo con el nombre ya escrito. */
+function agregarDesdeBuscador(nombre) {
+  mNoEsta.checked = true; modoNoEsta();
+  const inp = document.getElementById('med-m-nombre'); inp.value = nombre; setTimeout(() => inp.focus(), 0);
+}
+aplicarLugares = cajaMarcas(mRes, 'clínica u hospital', 'elegido', 'elegidos', {
+  vacioTexto: 'Elige tus clínicas u hospitales',
+  sinOpciones: () => (provs.size ? 'No hay lugares registrados en tu provincia: agrega el tuyo' : 'Elige primero tu provincia'),
+  agregar: agregarDesdeBuscador,
+});
 function pintarElegidos() {
   mEleg.replaceChildren(...(lugares.size ? [nodo('span', { className: 'hint', textContent: 'Trabajas en: ' })] : []),
     ...[...lugares].map(([k, l]) => { const b = nodo('button', { type: 'button', className: 'chip-quitar', textContent: `${l.nombre} ×`, ariaLabel: `Quitar ${l.nombre}` }); b.addEventListener('click', () => { lugares.delete(k); pintarElegidos(); pintarLugares(); }); return b; }));
 }
-mBuscar.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(pintarLugares, 150); });
 // "No encuentro un lugar": se oculta la lista y queda solo el formulario para agregar el lugar.
 function modoNoEsta() {
   const on = mNoEsta.checked;
   mManual.hidden = !on;
-  mBuscar.closest('.field').hidden = on; mRes.hidden = on;
+  mRes.closest('.field').hidden = on;
   const lg = mManual.closest('fieldset')?.querySelector('legend');
   if (lg) lg.textContent = on ? 'Agrega tu lugar de trabajo' : 'Clínicas u hospitales donde trabajas';
+  if (!on) aplicarLugares();
   if (on) setTimeout(() => document.getElementById('med-m-nombre').focus(), 0);
 }
 mNoEsta.addEventListener('change', modoNoEsta);
@@ -313,7 +332,7 @@ function localValidate(d) {
   if (d.role === 'dependiente' && noEsta.checked && d.pharmacy.trim().length < 2) e.pharmacy = 'Escribe el nombre de la farmacia donde trabajas.';
   if (d.role === 'medico' && !d.especialidad) e.especialidad = 'Elige tu especialidad.';
   if (d.role === 'medico' && !provs.size) e.zona = 'Toca al menos una provincia donde trabajas.';
-  if (d.role === 'medico' && !d.lugares.length) e.lugares = mNoEsta.checked ? 'Escribe el nombre del lugar donde trabajas, o toca uno de la lista.' : 'Toca al menos una clínica u hospital donde trabajas. Si no está, marca "No encuentro un lugar donde trabajo".';
+  if (d.role === 'medico' && !d.lugares.length) e.lugares = mNoEsta.checked ? 'Escribe el nombre del lugar donde trabajas, o toca uno de la lista.' : 'Elige al menos una clínica u hospital donde trabajas. Si no está, marca "No está mi lugar" y escribe su nombre.';
   if (d.role === 'medico' && !d.aporteTipo) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
   if (d.password.length < 10) e.password = 'La contraseña necesita al menos 10 caracteres.';
   else if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(d.password) || !/\d/.test(d.password)) e.password = 'La contraseña debe combinar letras y números.';
