@@ -77,3 +77,25 @@ test('"No son la misma persona": el grupo deja de salir como repetido y no se bo
   assert.equal(g(meds).length, 0, 'ya no sale como repetido');
   assert.deepEqual(meds.map((m) => m.estado), ['validado', 'validado'], 'ninguno se borra ni se inactiva');
 });
+
+test('unir médicos con el mismo tipo de aporte: avisa y, si el del repetido está vacío, lo cierra al pedirlo', async () => {
+  const data = new MemoryData();
+  const dup = createMedicosDup({ data });
+  const ger = { id: 'g1', role: 'gerencia' };
+  const a = await data.insert('medicos', { nombre: 'Ejemplo Rafael Prueba', especialidad: 'Pediatría', provincia: 'Santiago', municipio: 'Santiago', estado: 'validado' });
+  const b = await data.insert('medicos', { nombre: 'PRUEBA EJEMPLO RAFAEL', especialidad: 'Pediatría', provincia: 'Santiago', municipio: 'Santiago', estado: 'validado' });
+  await data.insert('aporteParticipaciones', { medicoId: a.id, tipo: 'anual' });
+  const pb = await data.insert('aporteParticipaciones', { medicoId: b.id, tipo: 'anual' });
+  await assert.rejects(dup.unir(ger, { conservar: a.id, quitar: [b.id] }), (e) => e.status === 409 && e.fields.motivo === 'aporte_doble' && e.fields.vacio === true);
+  const r = await dup.unir(ger, { conservar: a.id, quitar: [b.id], cerrarVacias: true });
+  assert.equal(r.unidos, 1);
+  assert.equal((await data.get('medicos', b.id)).estado, 'inactivo');
+  assert.equal((await data.get('aporteParticipaciones', pb.id)).estadoManual, 'cerrado');
+  // Con meses o pagos no se cierra solo.
+  const c = await data.insert('medicos', { nombre: 'Ejemplo Luisa Prueba', especialidad: 'Pediatría', provincia: 'Santiago', municipio: 'Santiago', estado: 'validado' });
+  const d = await data.insert('medicos', { nombre: 'PRUEBA EJEMPLO LUISA', especialidad: 'Pediatría', provincia: 'Santiago', municipio: 'Santiago', estado: 'validado' });
+  await data.insert('aporteParticipaciones', { medicoId: c.id, tipo: 'mensual' });
+  const pd = await data.insert('aporteParticipaciones', { medicoId: d.id, tipo: 'mensual' });
+  await data.insert('aportePagos', { participacionId: pd.id, monto: 100 });
+  await assert.rejects(dup.unir(ger, { conservar: c.id, quitar: [d.id], cerrarVacias: true }), (e) => e.status === 409 && e.fields.vacio === false);
+});

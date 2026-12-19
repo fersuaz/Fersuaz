@@ -6129,8 +6129,19 @@ async function seccionMedicosRepetidos() {
       const conservar = op.map((l) => l.querySelector('input')).find((x) => x.checked).value;
       const k = g.items.find((m) => m.id === conservar); const otros = g.items.filter((m) => m.id !== conservar);
       if (!(await confirmar('Unir médicos', `Se conserva ${k.nombre}. Las recetas, vouchers, aportes, cuenta de banco y carteras de ${otros.map((m) => m.nombre).join(', ')} pasan a él, y ${otros.length === 1 ? 'ese queda inactivo' : 'esos quedan inactivos'}. Si los dos tienen cuenta de banco, se queda la del conservado.`, { okTexto: 'Unir médicos' }))) return;
-      accionPendiente = 'unir médicos';
-      try { await api('POST', '/api/catalogo/medicos/repetidos', { conservar, quitar: otros.map((m) => m.id) }); router(); } catch (e) { alert(e.message); }
+      const enviar = (extra = {}) => api('POST', '/api/catalogo/medicos/repetidos', { conservar, quitar: otros.map((m) => m.id), ...extra });
+      b.disabled = true;
+      try {
+        accionPendiente = 'unir médicos'; await enviar(); router();
+      } catch (e) {
+        // Los dos tienen el mismo tipo de aporte: si el del repetido está vacío (sin meses ni pagos), se puede cerrar y unir.
+        if (e.fields?.motivo === 'aporte_doble' && e.fields?.vacio) {
+          if (await confirmar('Los dos tienen el mismo aporte', `${e.message} El aporte de ${otros.map((m) => m.nombre).join(', ')} no tiene meses ni pagos: se cierra y se unen los médicos.`, { okTexto: 'Cerrar ese aporte y unir' })) {
+            try { accionPendiente = 'unir médicos'; await enviar({ cerrarVacias: true }); router(); return; } catch (e2) { aviso(e2.message, 'error'); }
+          }
+        } else aviso(e.message, 'error');
+        b.disabled = false;
+      }
     } }, 'Conservar el marcado y unir los demás');
     const no = h('button', { class: 'btn-enlace', type: 'button', onclick: async () => {
       if (!(await confirmar('No son la misma persona', `${g.items.map((m) => m.nombre).join(' y ')} quedan como médicos distintos y este grupo deja de salir como repetido. No se borra ni se cambia ninguno.`, { okTexto: 'No son la misma persona' }))) return;

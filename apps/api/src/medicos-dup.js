@@ -107,7 +107,7 @@ export function createMedicosDup({ data, audit = async () => {} }) {
     for (const x of quitar) {
       if (x.usuarioId && k.usuarioId && x.usuarioId !== k.usuarioId) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen cada uno su cuenta en el portal. No se pueden unir aquí: desactiva una de las cuentas primero.`);
       for (const p of await data.list('aporteParticipaciones', { medicoId: x.id })) {
-        if (tiposK.has(p.tipo) && !(cerrarVacias && (await sinMovimientos(p)))) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen los dos aporte ${p.tipo}. Revisa cuál es el bueno y cierra o corrige el otro antes de unirlos.`);
+        if (tiposK.has(p.tipo) && !(cerrarVacias && (await sinMovimientos(p)))) throw new HttpError(409, `${x.nombre} y ${k.nombre} tienen los dos aporte ${p.tipo}. Revisa cuál es el bueno y cierra o corrige el otro antes de unirlos.`, { motivo: 'aporte_doble', vacio: await sinMovimientos(p) });
         tiposK.add(p.tipo);
       }
     }
@@ -162,14 +162,15 @@ export function createMedicosDup({ data, audit = async () => {} }) {
   }
 
   /** `auto`: solo los repetidos exactos (mismo nombre en la misma zona); los que choquen se saltan y se informan. */
-  async function unir(actor, { auto = false, conservar, quitar = [] } = {}) {
+  /** `cerrarVacias`: si los dos tienen el mismo tipo de aporte y el del repetido no tiene meses ni pagos, se cierra y se unen. */
+  async function unir(actor, { auto = false, conservar, quitar = [], cerrarVacias = false } = {}) {
     gestion(actor);
     if (!auto) {
       const vigentes = gruposMedicosRepetidos(await data.list('medicos'), await usos());
       const g = vigentes.find((x) => x.items.some((m) => m.id === conservar));
       if (!g) throw new HttpError(422, 'Ese grupo de repetidos ya no existe. Vuelve a cargar la lista.');
       const enGrupo = new Set(g.items.map((m) => m.id));
-      return unirUno(actor, conservar, (Array.isArray(quitar) ? quitar : []).filter((x) => enGrupo.has(x)));
+      return unirUno(actor, conservar, (Array.isArray(quitar) ? quitar : []).filter((x) => enGrupo.has(x)), { cerrarVacias: cerrarVacias === true });
     }
     const grupos = gruposMedicosRepetidos(await data.list('medicos'), await usos()).filter((g) => g.exacto);
     let unidos = 0; const saltados = [];
