@@ -153,7 +153,7 @@ test('PDF: 100 vouchers de Tio-Dex a RD$500 al 10 % = RD$5,000; cierre inmutable
     assert.equal(c.status, 201); assert.equal(c.body.item.comision, 5000);
     assert.equal((await call('POST', '/api/comisiones/cierres', { dependienteId: depId, periodo: '2026-11-Q1' }, t.finanzas)).status, 409);
     const tarde = await call('POST', '/api/vouchers', { referencia: 'tarde', fecha: '2026-11-03', items: [{ medicamentoId: tioDex.id, cantidad: 1, monto: 500 }] }, t.dep);
-    assert.equal(tarde.status, 409);
+    assert.equal(tarde.status, 422); assert.match(tarde.body.error, /Solo puedes cargar vouchers desde el 16 de noviembre/);
 
     // porcentaje propio por dependiente
     await call('POST', '/api/comisiones/config', { dependienteId: depId, porcentaje: 12.5 }, t.gerente);

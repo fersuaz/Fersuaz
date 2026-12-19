@@ -24,7 +24,7 @@ test('voucher rechazado para corregir: la dependiente lo corrige en el mes; si n
     const a = await data.insert('medicamentos', { nombre: 'Jarabe Ejemplo', precio: 100, activo: true });
     const b = await data.insert('medicamentos', { nombre: 'Tableta Ejemplo', precio: 80, activo: true });
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `v-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n]).toString('base64') });
-    const v1 = (await call('POST', '/api/vouchers', { fecha: '2026-10-30', foto: jpg(1), items: [{ medicamentoId: a.id, cantidad: 1, precio: 100 }] }, td)).body.item;
+    const v1 = (await call('POST', '/api/vouchers', { fecha: '2026-11-03', foto: jpg(1), items: [{ medicamentoId: a.id, cantidad: 1, precio: 100 }] }, td)).body.item;
     const v2 = (await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(2), items: [{ medicamentoId: a.id, cantidad: 1, precio: 100 }] }, td)).body.item;
     const v3 = (await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: jpg(3), items: [{ medicamentoId: a.id, cantidad: 1, precio: 100 }] }, td)).body.item;
     // Rechazo con opción de corregir; aprobar con nota

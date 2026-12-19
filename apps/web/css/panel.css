@@ -3086,3 +3086,4 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .rf-fila-estado .chip { white-space: nowrap; }
 .rf-fila-detalle .rf-rev-cab, .rf-fila-detalle .rf-datos { display: none; }
 .rf-fila-detalle { border-top: 1px solid #E9F0F6; padding-top: 1rem; }
+.aviso.regla-fechas { background: #E9F0F6; color: #0F2A44; border: 1px solid #C7D6E3; } .aviso.regla-fechas strong { color: #003463; }

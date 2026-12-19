@@ -351,9 +351,35 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     const propio = await config(`comision_dep_${dependienteId}`);
     return { periodo: global.periodo, porcentaje: propio?.porcentaje ?? global.porcentaje, origen: propio ? 'dependiente' : 'global' };
   }
-  async function periodoCerrado(dependienteId, fecha) {
-    const cierres = await data.list('cierres', { dependienteId });
-    return cierres.find((c) => fecha >= c.desde && fecha <= c.hasta) ?? null;
+  /** ¿El voucher ya entró en un pago o cierre? Solo entonces no se puede cambiar su estado. */
+  async function voucherCerrado(v) {
+    return (await data.list('cierres', { dependienteId: v.dependienteId })).find((c) => (c.voucherIds ?? []).includes(v.id)) ?? null;
+  }
+  /**
+   * Reglas de fecha al cargar un voucher (desde el 1 de noviembre de 2026; lo cargado antes no se toca):
+   * - El período de recolección es el mes: del 1 al último día. Solo se cargan vouchers del mes en curso.
+   * - Solo se cargan vouchers posteriores al último pago o corte de FERSUAZ (si se pagó el 13, desde el 14).
+   */
+  const MES_TXT = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const mesTxt = (f) => `${MES_TXT[Number(String(f).slice(5, 7)) - 1]} de ${String(f).slice(0, 4)}`;
+  const diaTxt = (f) => `${Number(String(f).slice(8, 10))} de ${mesTxt(f)}`;
+  const diaSiguiente = (f) => new Date(Date.parse(`${f}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  async function reglasFechaVoucher(dependienteId, fecha) {
+    const h = hoy();
+    if (fecha.slice(0, 7) !== h.slice(0, 7)) {
+      return { fecha: `Este voucher es de ${mesTxt(fecha)}. En ${mesTxt(h)} solo se cargan vouchers de ${mesTxt(h)}: el período de recolección va del 1 al último día de cada mes.` };
+    }
+    const cortes = (await data.list('cierres', { dependienteId })).map((c) => String(c.hasta ?? '').slice(0, 10)).filter(esFechaISO);
+    const ultimo = cortes.sort().at(-1);
+    if (ultimo && fecha <= ultimo) return { fecha: `FERSUAZ ya pagó hasta el ${diaTxt(ultimo)}. Solo puedes cargar vouchers desde el ${diaTxt(diaSiguiente(ultimo))}.` };
+    return null;
+  }
+  /** Desde cuándo puede cargar vouchers hoy (para mostrarlo en la pantalla). */
+  async function desdeCargaVoucher(dependienteId) {
+    const h = hoy(); const inicioMes = `${h.slice(0, 7)}-01`;
+    const ultimo = (await data.list('cierres', { dependienteId })).map((c) => String(c.hasta ?? '').slice(0, 10)).filter(esFechaISO).sort().at(-1);
+    const desde = ultimo && diaSiguiente(ultimo) > inicioMes ? diaSiguiente(ultimo) : inicioMes;
+    return { desde, hasta: h, ultimoPago: ultimo ?? null };
   }
 
   const comisiones = {
@@ -507,6 +533,13 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const cfg = await configComision(id);
       return cfg ? { porcentaje: cfg.porcentaje, periodo: cfg.periodo } : { porcentaje: null, periodo: null };
     },
+    /** Fechas permitidas hoy para cargar vouchers de una dependiente: del mes en curso y después del último pago. */
+    async fechasCarga(actor, dependienteId) {
+      const id = String(dependienteId || actor.id);
+      const permitido = (esDependiente(actor) && actor.id === id) || tieneRol(actor, GESTION) || (cargaPorDependiente(actor) && (await dependientesDeZona(actor)).some((d) => d.id === id));
+      permitir(permitido);
+      return desdeCargaVoucher(id);
+    },
     async crear(actor, input) {
       permitir(esDependiente(actor) || cargaPorDependiente(actor), 'Solo los dependientes de farmacia y los representantes (vendedor, PVC, visitador o promotora) cargan vouchers.');
       let dep = actor;
@@ -539,7 +572,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       // La misma foto no entra dos veces, la cargue quien la cargue (los rechazados y anulados se pueden volver a subir).
       const rep = (huella || dhash) && buscarRepetida((await data.list('vouchers')).filter((v) => !['anulado', 'rechazado'].includes(v.estado)), { huella, dhash });
       if (rep) throw new HttpError(409, textoRepetida(rep, 'voucher', actor.id), { foto: 'Foto repetida.' });
-      if (await periodoCerrado(dep.id, input.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.', { fecha: 'El período de esa fecha ya se cerró.' });
+      const regla = await reglasFechaVoucher(dep.id, input.fecha);
+      if (regla) throw new HttpError(422, regla.fecha, regla);
       const foto = input.foto ? await guardarAdjunto(files, actor, input.foto, 'voucher') : null;
       const v = await data.insert('vouchers', {
         dependienteId: dep.id, farmacia: await nombreFarmacia(dep), referencia, fecha: input.fecha, foto, fotoHuella: huella, fotoDhash: dhash,
@@ -586,7 +620,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const v = await data.get('vouchers', id);
       if (!v) throw new HttpError(404, 'El voucher no existe.');
       if (v.estado !== 'pendiente') throw new HttpError(409, 'Este voucher ya fue revisado.');
-      if (await periodoCerrado(v.dependienteId, v.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.');
+      // Un pago "hasta hoy" cubre solo los vouchers que llevaba; los pendientes de esas fechas se revisan y van al próximo pago.
+      if (await voucherCerrado(v)) throw new HttpError(409, 'Este voucher ya entró en un pago o cierre.');
       const m = normalizeName(motivo);
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
       if (aprobar && faltaParaAprobar(v).length) throw new HttpError(409, `Antes de aprobar este voucher, pon ${textoFalta(faltaParaAprobar(v))} (botón Corregir datos).`, { items: 'Completa los datos.' });
@@ -666,7 +701,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const { lineas, medico } = await contenidoVoucher(input, e, { opcional: true, sinPrecio: esPromotora(await users.findUserById(v.registradoPor)) });
       const establecimiento = input.establecimientoId !== undefined ? await establecimientoDe(e, input.establecimientoId) : undefined;
       if (Object.keys(e).length) invalido(e);
-      if (await periodoCerrado(v.dependienteId, input.fecha)) throw new HttpError(409, 'Ese período de comisión ya está cerrado.', { fecha: 'El período de esa fecha ya se cerró.' });
+      if (input.fecha !== v.fecha) { const regla = await reglasFechaVoucher(v.dependienteId, input.fecha); if (regla) throw new HttpError(422, regla.fecha, regla); }
       const out = await data.update('vouchers', v.id, {
         fecha: input.fecha, items: lineas, total: round2(lineas.reduce((s, l) => s + l.monto, 0)), estado: 'pendiente', corregible: false, motivo: null,
         medicoId: medico?.id ?? null, medico: medico ? `${medico.nombre}${medico.especialidad ? `, ${medico.especialidad}` : ''}` : null,

@@ -231,7 +231,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const tienda = createTienda({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), ventas, hoy: () => hoyRD(now ? now() : new Date()) });
   const banco = createBanco({ data, users: store, audit: (e) => store.addAudit(e) });
   const reportesF = createReportesFarmacia({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), cuentaFarmacia: (id) => banco.cuentaFarmacia(id), lineasVenta: (items) => c.lineasVenta(items), lector: lectorIA, now: now ?? (() => new Date()) });
-  const altas = createAltaRepresentantes({ store, t, v, data });
+  const altas = createAltaRepresentantes({ store, t, v, data, notificar: (id, msg) => n.notificar(id, msg, { conCorreo: false }) });
   const acceso = createAcceso({ store, altas, data });
   const miProgreso = createMiProgreso({ data, users: store, hoy: () => hoyRD(now ? now() : new Date()) });
   const inicio = createInicio({ data, users: store, v, c, t, kpis, metas, now: now ?? (() => new Date()) });
@@ -406,7 +406,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (patch.sexo && me.role === 'medico') { const m = await medicos.deCuenta(me.id); if (m) await data.update('medicos', m.id, { tratamiento: tratamientoPorSexo(patch.sexo, true) }); }
     return { item: { fullName: u.fullName, username: u.username ?? null, email: u.email ?? null, phone: u.phone ?? null, sexo: u.sexo ?? null, fechaNacimiento: u.fechaNacimiento ?? null, tratamiento: tratamientoPorSexo(u.sexo, u.role === 'medico') } };
   });
-  ruta('POST', '/api/auth/cambiar-clave', async ({ me, body }) => ({ item: await auth.cambiarMiClave(me, body?.actual, body?.nueva) }));
+  ruta('POST', '/api/auth/cambiar-clave', async ({ me, body }) => ({ item: await auth.cambiarMiClave(me, body?.actual, body?.nueva, { correo: body?.correo, nombre: body?.nombre }) }));
   // Alta de representantes por el administrador
   /** Envía al representante su usuario, los pasos y el enlace (si tiene correo). Responde cómo quedó el envío. */
   async function correoBienvenida(userId, cred, motivo) {
@@ -432,9 +432,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/representantes/importar-paquete', async ({ me, body }) => altas.importarPaquete(me, body ?? {}), { limite: 12 * 1024 * 1024 });
   ruta('GET', '/api/representantes/plan-dias', async ({ me }) => ({ items: await altas.planesDias(me) }));
   ruta('GET', /^\/api\/representantes\/([\w-]+)\/plan-dias$/, async ({ me, p }) => ({ item: await altas.planDias(me, p[1]) }));
+  ruta('GET', /^\/api\/representantes\/([\w-]+)\/reemplazo-candidatos$/, async ({ me, p }) => ({ items: await altas.candidatos(me, p[1]) }));
+  ruta('POST', /^\/api\/representantes\/([\w-]+)\/reemplazar$/, async ({ me, p, body }) => altas.reemplazar(me, p[1], body ?? {}));
   ruta('GET', '/api/representantes/inactivos', async ({ me }) => {
     if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Sin permiso.');
-    return { items: (await store.listUsersByStatus('inactivo')).filter((u) => u.role === 'representante').map((u) => ({ id: u.id, fullName: u.fullName, position: u.position ?? null, username: u.username ?? null })) };
+    const definitivas = await altas.bajasDefinitivas();
+    return { items: (await store.listUsersByStatus('inactivo')).filter((u) => u.role === 'representante' && !definitivas.has(u.id)).map((u) => ({ id: u.id, fullName: u.fullName, position: u.position ?? null, username: u.username ?? null })) };
   });
   ruta('POST', /^\/api\/representantes\/([\w-]+)\/clave$/, async ({ me, p }) => { const r = await altas.restablecerClave(me, p[1]); return { ...r, correoBienvenida: await correoBienvenida(p[1], r, 'clave') }; });
   // Vehículos: rendimiento de FuelEconomy.gov (EPA)
@@ -602,6 +605,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Dependientes: vouchers y comisiones
   ruta('GET', '/api/vouchers', async ({ me, q }) => ({ items: await c.vouchers.listar(me, { estado: q.get('estado') || undefined, dependienteId: q.get('dependienteId') || undefined }) }));
+  ruta('GET', '/api/vouchers/fechas-carga', async ({ me, q }) => c.vouchers.fechasCarga(me, q.get('dependienteId') || undefined));
   ruta('POST', '/api/vouchers', async ({ me, body }) => {
     const item = await c.vouchers.crear(me, body ?? {});
     if (item.dependienteId !== me.id) avisar(() => n.notificar(item.dependienteId, { tipo: 'voucher', titulo: 'Voucher cargado a tu nombre', texto: `${me.fullName} cargó un voucher${item.referencia ? ` (${item.referencia})` : ''} por RD$${item.total.toLocaleString('es-DO', { minimumFractionDigits: 2 })}. Queda en revisión.`, enlace: '#misVouchers' }));
