@@ -75,14 +75,27 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
     },
 
     /** Cambio de contraseña del propio usuario (obligatorio la primera vez si la creó el administrador). */
-    async cambiarMiClave(user, actual, nueva) {
+    async cambiarMiClave(user, actual, nueva, { correo, nombre } = {}) {
       if (!user) throw new AuthError(401, 'Inicia sesión.');
       const u = await store.findUserById(user.id);
       if (!(await verifyPassword(String(actual ?? ''), u.passwordHash))) throw new AuthError(422, 'Revisa los campos marcados.', { actual: 'La contraseña actual no es correcta.' });
       const err = errorClave(nueva);
       if (err) throw new AuthError(422, 'Revisa los campos marcados.', { nueva: err });
       if (String(nueva) === String(actual)) throw new AuthError(422, 'Revisa los campos marcados.', { nueva: 'Elige una contraseña distinta de la temporal.' });
-      await store.updateUser(u.id, { passwordHash: await hashPassword(String(nueva)), debeCambiarClave: false });
+      // Cuenta temporal (o sin correo): al elegir su contraseña escribe también su correo, y su nombre si la cuenta lo trae genérico.
+      const patch = {}; const e = {};
+      const c = String(correo ?? '').trim().toLowerCase();
+      if (c || (!u.email && /^Representante temporal\b/.test(u.fullName ?? ''))) {
+        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe tu correo, por ejemplo nombre@gmail.com.';
+        else if (c !== String(u.email ?? '').toLowerCase()) { const otro = await store.findUserByEmail(c); if (otro && otro.id !== u.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else patch.email = c; }
+      }
+      if (/^Representante temporal\b/.test(u.fullName ?? '')) {
+        const nm = String(nombre ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+        if (nm.length < 5 || !nm.includes(' ')) e.nombre = 'Escribe tu nombre y apellido.'; else patch.fullName = nm;
+      }
+      if (Object.keys(e).length) throw new AuthError(422, 'Revisa los campos marcados.', e);
+      await store.updateUser(u.id, { ...patch, passwordHash: await hashPassword(String(nueva)), debeCambiarClave: false });
+      if (Object.keys(patch).length) await store.addAudit({ actorId: u.id, action: 'datos_primera_entrada', entity: 'user', entityId: u.id, before: { email: u.email ?? null, fullName: u.fullName }, after: patch });
       await store.addAudit({ actorId: u.id, action: 'clave_cambiada', entity: 'user', entityId: u.id });
       return { ok: true };
     },
