@@ -34,6 +34,10 @@ export function validateRegistration(input = {}) {
   else if (fullName.length > 120) errors.fullName = 'El nombre no puede pasar de 120 caracteres.';
 
   if (!EMAIL_RE.test(email) || EMAIL_MAL.test(email) || email.length > 254) errors.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
+  // "Repite tu correo": atrapa los errores antes de la @ (chritopher en vez de christopher). Formularios viejos no lo envían.
+  if (input.emailConfirm !== undefined && !errors.email && String(input.emailConfirm ?? '').trim().toLowerCase() !== email) {
+    errors.emailConfirm = 'Los dos correos no son iguales. Escríbelo otra vez con cuidado.';
+  }
 
   if (phone && !DO_PHONE_RE.test(phone)) {
     errors.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';

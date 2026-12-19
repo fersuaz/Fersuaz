@@ -1,12 +1,12 @@
 // Registro por tipo de usuario. La validación aquí ayuda al usuario;
 // la que manda es la del servidor (apps/api/src/validation.js).
 import { apiBase } from './api.js';
-import { activarTelefono, activarCorreo, correoValido } from './campos.js';
+import { activarTelefono, correoValido, sugerirCorreo } from './campos.js';
 
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'emailConfirm', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -177,7 +177,40 @@ async function agregarLugar() {
 }
 document.getElementById('med-m-agregar').addEventListener('click', () => { agregando ??= agregarLugar().finally(() => { agregando = null; }); });
 activarTelefono(form.elements.phone);
-activarCorreo(form.elements.email, document.getElementById('email-error'));
+
+// ---- Correo: forma, error típico (gmial.com), dominio que exista y reciba correo, y "Repite tu correo".
+// Ningún sistema puede confirmar que el buzón existe sin enviarle un correo; esto atrapa los errores al escribirlo.
+const emailIn = form.elements.email; const emailErr = document.getElementById('email-error');
+let correoConfirmado = false; let revisado = { email: '', ok: false };
+function mostrarRevision(r, email) {
+  emailErr.replaceChildren();
+  if (!r || r.ok) { emailIn.removeAttribute('aria-invalid'); return; }
+  emailIn.setAttribute('aria-invalid', 'true');
+  emailErr.append(r.mensaje ?? 'Revisa tu correo.');
+  if (r.sugerencia) {
+    const usar = document.createElement('button'); usar.type = 'button'; usar.className = 'sugerencia'; usar.textContent = `Usar ${r.sugerencia}`;
+    usar.addEventListener('click', () => { emailIn.value = r.sugerencia; form.elements.emailConfirm.value = ''; correoConfirmado = false; revisado = { email: '', ok: false }; emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); form.elements.emailConfirm.focus(); });
+    const bien = document.createElement('button'); bien.type = 'button'; bien.className = 'sugerencia'; bien.textContent = 'Mi correo está bien';
+    bien.addEventListener('click', async () => { correoConfirmado = true; mostrarRevision(await revisarCorreoServidor(email), email); });
+    emailErr.append(' ', usar, ' ', bien);
+  }
+}
+/** Pregunta al servidor si el dominio existe y recibe correo. Sin conexión, solo la revisión local. */
+async function revisarCorreoServidor(email) {
+  const local = !correoValido(email) ? { ok: false, mensaje: 'Revisa el correo: debe ser como nombre@dominio.com, sin espacios.' }
+    : (!correoConfirmado && sugerirCorreo(email)) ? { ok: false, sugerencia: sugerirCorreo(email), mensaje: `¿Quisiste decir ${sugerirCorreo(email)}? Si tu correo está bien escrito, confírmalo.` } : null;
+  if (local) { revisado = { email, ok: false }; return local; }
+  const base = baseApi();
+  if (!base) { revisado = { email, ok: true }; return { ok: true }; }
+  try {
+    const res = await fetch(`${base}/api/auth/revisar-correo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, correoConfirmado }) });
+    const r = res.ok ? await res.json() : { ok: true };
+    revisado = { email, ok: Boolean(r.ok) }; return r;
+  } catch { revisado = { email, ok: true }; return { ok: true }; }
+}
+emailIn.addEventListener('blur', async () => { const v = emailIn.value.trim().toLowerCase(); if (v) mostrarRevision(await revisarCorreoServidor(v), v); });
+emailIn.addEventListener('input', () => { correoConfirmado = false; revisado = { email: '', ok: false }; if (emailErr.textContent) { emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); } });
+form.elements.emailConfirm.addEventListener('paste', () => setStatus('', 'Escríbelo otra vez en vez de pegarlo: así notamos si hay un error.'));
 
 function showErrors(errors = {}) {
   for (const f of FIELDS) {
@@ -197,6 +230,7 @@ function localValidate(d) {
   if (d.fullName.trim().length < 3) e.fullName = 'Escribe tu nombre completo.';
   if (!['F', 'M'].includes(d.sexo)) e.sexo = 'Elige femenino o masculino.';
   if (!correoValido(d.email)) e.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
+  else if (d.emailConfirm.trim().toLowerCase() !== d.email.trim().toLowerCase()) e.emailConfirm = d.emailConfirm.trim() ? 'Los dos correos no son iguales. Escríbelo otra vez con cuidado.' : 'Repite tu correo.';
   if (d.phone && !/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   if (d.role === 'representante' && !d.position) e.position = 'Elige tu posición.';
   if (d.role === 'dependiente' && !d.position) e.cargo = 'Elige tu cargo: Dependiente o Encargado.';
@@ -219,10 +253,11 @@ function setStatus(kind, text) { statusEl.dataset.kind = kind; statusEl.textCont
 function leerDatos() {
   const fd = new FormData(form);
   const data = {
-    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '',
+    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '', emailConfirm: fd.get('emailConfirm') ?? '',
     phone: fd.get('phone') ?? '', position: (fd.get('role') === 'dependiente' ? fd.get('cargo') : fd.get('position')) ?? '', pharmacy: noEsta.checked ? fd.get('pharmacy') ?? '' : '',
     province: sp.value, municipio: sm.value, farmaciaId: noEsta.checked ? '' : (elegida ?? ''), password: fd.get('password') ?? '', acceptsPrivacy: form.acceptsPrivacy.checked,
   };
+  if (correoConfirmado) data.correoConfirmado = true;
   if (data.role !== 'dependiente') { delete data.farmaciaId; delete data.municipio; data.province = ''; }
   if (data.role === 'medico') { data.aporteTipo = fd.get('aporteTipo') ?? ''; data.especialidad = mEsp.value; data.lugares = [...lugares.values()].map((l) => (l.establecimientoId ? { establecimientoId: l.establecimientoId } : l)); }
   return data;
@@ -248,13 +283,14 @@ form.addEventListener('submit', async (ev) => {
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       const correo = String(data.email ?? '');
-      form.reset(); syncRoleFields(); showErrors(); pasoMax = 0; irA(0, false); resultados.replaceChildren(); elegida = null; manual.hidden = true; resultados.hidden = false;
+      form.reset(); correoConfirmado = false; revisado = { email: '', ok: false }; syncRoleFields(); showErrors(); pasoMax = 0; irA(0, false); resultados.replaceChildren(); elegida = null; manual.hidden = true; resultados.hidden = false;
       lugares.clear(); provs.clear(); muns.clear(); pintarElegidos(); mListo = false;
       setStatus('ok', body.message ?? 'Solicitud enviada. Te avisaremos cuando sea aprobada.');
       // Cuenta creada: pasa a Iniciar sesión con su correo escrito y el mensaje (activa o por aprobar).
       document.dispatchEvent(new CustomEvent('fz:registrado', { detail: { email: correo, message: body.message, activa: body.user?.status === 'activo' } }));
     } else {
       showErrors(body.fields); irAlPasoDe(body.fields ?? {});
+      if (body.fields?.email) mostrarRevision({ ok: false, mensaje: body.fields.email, sugerencia: body.fields.emailSugerencia }, String(data.email).trim().toLowerCase());
       setStatus('error', body.error ?? 'No pudimos enviar tu solicitud. Revisa los datos e intenta de nuevo.');
     }
   } catch {
@@ -268,7 +304,7 @@ form.addEventListener('submit', async (ev) => {
 // ---- Registro por pasos: barra de progreso; no se ve ni se pasa al siguiente sin completar el actual.
 const PASOS = [
   { id: 'funcion', titulo: 'Tu función', campos: ['role', 'cargo'] },
-  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'phone', 'position'] },
+  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'emailConfirm', 'phone', 'position'] },
   { id: 'lugar', titulo: 'Tu farmacia', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy'], solo: ['dependiente'] },
   // Médico: pasos cortos, uno por pantalla (especialidad, zona, lugares y aporte).
   { id: 'medEsp', titulo: 'Especialidad', campos: ['especialidad'], solo: ['medico'] },
@@ -366,6 +402,11 @@ async function siguiente() {
   if (p.id === 'medLugares' && !(await agregarLugarEscrito())) { setStatus('error', 'Revisa el lugar que escribiste.'); return; }
   const e = erroresDelPaso(p); showErrors(e);
   if (Object.keys(e).length) { setStatus('error', `Para seguir: ${Object.values(e)[0]}`); return; }
+  if (p.id === 'datos') {
+    const v = emailIn.value.trim().toLowerCase();
+    const r = revisado.email === v && revisado.ok ? { ok: true } : await revisarCorreoServidor(v);
+    if (!r.ok) { mostrarRevision(r, v); emailIn.focus(); setStatus('error', `Para seguir: ${r.mensaje}`); return; }
+  }
   pasoMax = Math.max(pasoMax, pasoActual + 1);
   irA(pasoActual + 1);
 }

@@ -9,7 +9,8 @@ export class AuthError extends Error {
 const publicUser = ({ passwordHash, ...u }) => u;
 
 /** `preregistro`: { buscar(email, role), confirmar(user, p) } — opcional, para representantes cargados por Excel. */
-export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNueva, registroMedico } = {}) {
+/** `revisarCorreo(email, input)`: opcional; devuelve null o { mensaje, sugerencia } si el dominio no recibe correo o parece mal escrito. */
+export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNueva, registroMedico, revisarCorreo } = {}) {
   return {
     async register(input) {
       // Dependiente que elige su farmacia del catálogo: queda ligada y activa de inmediato.
@@ -25,7 +26,13 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
         if (r.errores) throw new AuthError(422, 'Revisa los campos marcados.', r.errores);
         nueva = r.farmacia;
       }
-      const { ok, errors, data } = validateRegistration(input);
+      const v = validateRegistration(input);
+      let { ok, errors } = v; const { data } = v;
+      // El correo bien escrito en su forma se revisa además por su dominio (que exista y reciba correo).
+      if (revisarCorreo && !errors?.email) {
+        const r = await revisarCorreo(String(input?.email ?? '').trim().toLowerCase(), input);
+        if (r) { errors = { ...(errors ?? {}), email: r.mensaje, ...(r.sugerencia ? { emailSugerencia: r.sugerencia } : {}) }; ok = false; }
+      }
       // Médico: especialidad y lugares de trabajo (varias provincias, municipios y establecimientos).
       let medico = null;
       if (String(input?.role ?? '').toLowerCase() === 'medico' && registroMedico) {
