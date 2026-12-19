@@ -24,6 +24,12 @@ jobs:
         run: sed -i 's#<meta name="fersuaz-api" content="">#<meta name="fersuaz-api" content="https://api.fersuaz.net">#' apps/web/*.html
       - name: Marcar la versión publicada (el panel avisa cuando hay una nueva)
         run: echo "${{ github.sha }}" > apps/web/version.txt
+      - name: Versión en cada archivo (el navegador nunca mezcla un HTML nuevo con JS o CSS viejos)
+        run: |
+          V="${GITHUB_SHA::12}"
+          sed -i -E "s#(href|src)=\"((css|js)/[^\"?]+\.(css|js))\"#\1=\"\2?v=$V\"#g" apps/web/*.html
+          sed -i -E "s#(from |import |import\()'\./([A-Za-z0-9_-]+\.js)'#\1'./\2?v=$V'#g" apps/web/js/*.js
+          grep -c "?v=$V" apps/web/registro.html apps/web/js/acceso.js
       - name: Versión de la app instalable (renueva la copia guardada en los celulares)
         run: sed -i "s#__VERSION__#${{ github.sha }}#" apps/web/sw.js
       - uses: cloudflare/wrangler-action@v3
