@@ -14,7 +14,6 @@
 
   const VIDEO_URL = 'assets/hero/hero-scrub.mp4';
   const POSTER_URL = 'assets/hero/hero-poster.jpg';
-  const ENDING_URL = new URL('assets/hero/hero-ending.jpg', document.baseURI).href;
   const VIDEO_BYTES = 11895011; // respaldo si el servidor no envía Content-Length
 
   // ---------- partir el texto en palabras/letras (semilla fija) ----------
@@ -155,7 +154,7 @@
     updateCaptions(heroProgress()); onScroll();
   }
   function disableScrub() {
-    if (!staticBgSet) { section.style.setProperty('--hero-static', `url('${ENDING_URL}'), radial-gradient(ellipse at 70% 30%, #3085AC, #003463 70%)`); staticBgSet = true; }
+    if (!staticBgSet) { section.style.setProperty('--hero-static', `url('${new URL(POSTER_URL, document.baseURI).href}'), radial-gradient(ellipse at 70% 30%, #3085AC, #003463 70%)`); staticBgSet = true; }
     if (!scrubOn) return; scrubOn = false;
     removeEventListener('scroll', onScroll); removeEventListener('resize', onScroll);
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
