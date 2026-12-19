@@ -1034,6 +1034,49 @@ function tarjetaRevisarReporte(r, meds = []) {
     conPaginas ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => revisarEnPaginas(r, meds) }, `Revisar en ${r.paginas.length === 1 ? 'la página' : `las ${r.paginas.length} páginas`}`))
       : (() => { const pr = panelReporte(r, meds, { alDecidir: () => router() }); return [pr.panel, h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => pr.decidir(true) }, 'Aprobar'), h('button', { class: 'btn-sec btn-peligro', type: 'button', onclick: () => pr.decidir(false) }, 'Rechazar'))]; })());
 }
+/** Reportes por revisar: filas compactas, buscador y páginas de 10. "Revisar" abre las páginas o el detalle. */
+function listaReportesRevisar(pend, meds) {
+  const POR = 10; let pagina = 1; let q = '';
+  const buscar = h('input', { type: 'search', class: 'rf-buscar', placeholder: 'Buscar farmacia, municipio o quién cargó…', 'aria-label': 'Buscar reportes por revisar' });
+  const cuerpo = h('div', { class: 'rf-filas' }); const pie = h('nav', { class: 'rf-paginas-nav', 'aria-label': 'Páginas de reportes' });
+  const cuenta = h('p', { class: 'rf-cuenta', 'aria-live': 'polite' });
+  const fila = (r) => {
+    const conPaginas = r.paginas.some((p) => p.clave);
+    const detalle = h('div', { class: 'rf-fila-detalle', hidden: true });
+    const meds_ = (r.items ?? []).length ? `${r.items.length} medicamento(s)` : 'Sin medicamentos';
+    const falta = !(r.items ?? []).length;
+    const btn = h('button', { class: 'btn btn-peq', type: 'button', 'aria-expanded': conPaginas ? null : 'false', onclick: () => {
+      if (conPaginas) { revisarEnPaginas(r, meds); return; }
+      if (!detalle.firstChild) detalle.append(tarjetaRevisarReporte(r, meds));
+      detalle.hidden = !detalle.hidden; btn.setAttribute('aria-expanded', String(!detalle.hidden)); btn.textContent = detalle.hidden ? 'Revisar' : 'Cerrar';
+    } }, 'Revisar');
+    return h('article', { class: 'rf-fila' },
+      h('div', { class: 'rf-fila-main' },
+        h('div', { class: 'rf-fila-quien' }, h('h3', {}, r.farmacia), h('p', {}, [r.municipio, r.provincia].filter(Boolean).join(', '))),
+        h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Período'), h('strong', {}, periodoTxt(r))),
+        h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Monto'), h('strong', {}, RD(r.montoDeclarado))),
+        h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Cargó'), h('strong', {}, r.cargadoPorNombre ?? '—'), h('small', {}, fecha(r.createdAt))),
+        h('div', { class: 'rf-fila-estado' }, h('span', { class: `chip ${falta ? 'pendiente' : 'ok-suave'}` }, meds_), conPaginas ? h('small', {}, `${r.paginas.length} página(s)`) : null),
+        h('div', { class: 'rf-fila-accion' }, btn)),
+      detalle);
+  };
+  const pintar = () => {
+    const k = sinTilde(q.trim());
+    const lista = k ? pend.filter((r) => sinTilde(`${r.farmacia} ${r.municipio} ${r.provincia} ${r.cargadoPorNombre}`).includes(k)) : pend;
+    const total = Math.max(1, Math.ceil(lista.length / POR)); pagina = Math.min(pagina, total);
+    const ini = (pagina - 1) * POR; const ver = lista.slice(ini, ini + POR);
+    cuerpo.replaceChildren(...(ver.length ? ver.map(fila) : [h('p', { class: 'rf-vacio' }, 'Ningún reporte con esa búsqueda.')]));
+    cuenta.textContent = lista.length ? `Mostrando ${fmtN.format(ini + 1)} a ${fmtN.format(ini + ver.length)} de ${fmtN.format(lista.length)}` : '';
+    const ir = (n) => { pagina = n; pintar(); cuerpo.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+    pie.replaceChildren(...(total > 1 ? [
+      h('button', { class: 'btn-sec btn-peq', type: 'button', disabled: pagina === 1, onclick: () => ir(pagina - 1) }, 'Anterior'),
+      ...Array.from({ length: total }, (_, i) => h('button', { class: `rf-pag ${i + 1 === pagina ? 'activa' : ''}`, type: 'button', 'aria-current': i + 1 === pagina ? 'page' : null, 'aria-label': `Página ${i + 1}`, onclick: () => ir(i + 1) }, String(i + 1))),
+      h('button', { class: 'btn-sec btn-peq', type: 'button', disabled: pagina === total, onclick: () => ir(pagina + 1) }, 'Siguiente')] : []));
+  };
+  buscar.addEventListener('input', () => { q = buscar.value; pagina = 1; pintar(); });
+  pintar();
+  return h('div', { class: 'rf-revisar-lista' }, h('div', { class: 'rf-barra-buscar' }, buscar, cuenta), cuerpo, pie);
+}
 V.reportesFarmacia = async () => {
   if (!puedeRevisarReportes()) return vista('Reportes de farmacia', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Esta sección es de la revisión'), 'La revisan supervisión, finanzas, gerencia y administración.'));
   const [items, meds] = await Promise.all([api('GET', '/api/reportes-farmacia').then((x) => x.items), medicamentos()]);
@@ -1053,7 +1096,7 @@ V.reportesFarmacia = async () => {
     { t: 'Estado', v: (r) => [chipReporte(r), r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] }, { t: 'Pago', v: (r) => pagoReporte(r) }, { t: '', v: (r) => verPaginas(r) },
   ], items, ['Todavía no hay reportes', 'Aparecen cuando una farmacia carga su primer reporte.'], { exportar: { nombre: 'reportes-farmacia', titulo: 'Reportes de farmacia' } });
   return vistaS('reportesFarmacia', ['revisar', 'pagar', 'todos'], 'Reportes de farmacia', 'Cada farmacia sube su reporte de ventas de un período. Apruébalo con el monto del reporte o corrígelo con un motivo, o recházalo. FERSUAZ le paga el monto aprobado a la farmacia.',
-    S('revisar', `Por revisar (${fmtN.format(pend.length)})`, pend.length ? h('div', { class: 'rf-lista' }, pend.map((r) => tarjetaRevisarReporte(r, meds))) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay reportes por revisar'), 'Cuando una farmacia cargue uno, aparece aquí.')),
+    S('revisar', `Por revisar (${fmtN.format(pend.length)})`, pend.length ? listaReportesRevisar(pend, meds) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No hay reportes por revisar'), 'Cuando una farmacia cargue uno, aparece aquí.')),
     S('pagar', `Por pagar (${fmtN.format(porPagar.length)})`, tablaPagar),
     S('todos', `Todos (${fmtN.format(items.length)})`, todos));
 };
