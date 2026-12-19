@@ -236,6 +236,8 @@ test('notificaciones: una solicitud nueva avisa a quienes pueden aprobar, con ca
       await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role });
       tok[k] = (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token;
     }
+    const confirmar = async (email) => { await call('POST', '/api/auth/registro/codigo', { email }); const c = enviados.findLast((m) => m.para === email).asunto.slice(0, 6); await call('POST', '/api/auth/registro/verificar', { email, codigo: c }); };
+    await confirmar('rosa@ejemplo.do'); enviados.length = 0;
     await call('POST', '/api/auth/register', { fullName: 'Rosa Ejemplo', email: 'rosa@ejemplo.do', password: 'ClaveEjemplo2026', role: 'representante', position: 'PVC', acceptsPrivacy: true });
     await new Promise((r) => setTimeout(r, 50));
     const g = (await call('GET', '/api/notificaciones', null, tok.ger)).body;

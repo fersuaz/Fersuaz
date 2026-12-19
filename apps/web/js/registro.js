@@ -6,7 +6,7 @@ import { activarTelefono, correoValido, sugerirCorreo } from './campos.js';
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
 const submit = document.getElementById('submit');
-const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'emailConfirm', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
+const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'codigoCorreo', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
 const preset = new URLSearchParams(location.search).get('rol');
@@ -189,7 +189,7 @@ function mostrarRevision(r, email) {
   emailErr.append(r.mensaje ?? 'Revisa tu correo.');
   if (r.sugerencia) {
     const usar = document.createElement('button'); usar.type = 'button'; usar.className = 'sugerencia'; usar.textContent = `Usar ${r.sugerencia}`;
-    usar.addEventListener('click', () => { emailIn.value = r.sugerencia; form.elements.emailConfirm.value = ''; correoConfirmado = false; revisado = { email: '', ok: false }; emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); form.elements.emailConfirm.focus(); });
+    usar.addEventListener('click', () => { emailIn.value = r.sugerencia; correoConfirmado = false; revisado = { email: '', ok: false }; emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); emailIn.focus(); });
     const bien = document.createElement('button'); bien.type = 'button'; bien.className = 'sugerencia'; bien.textContent = 'Mi correo está bien';
     bien.addEventListener('click', async () => { correoConfirmado = true; mostrarRevision(await revisarCorreoServidor(email), email); });
     emailErr.append(' ', usar, ' ', bien);
@@ -209,8 +209,57 @@ async function revisarCorreoServidor(email) {
   } catch { revisado = { email, ok: true }; return { ok: true }; }
 }
 emailIn.addEventListener('blur', async () => { const v = emailIn.value.trim().toLowerCase(); if (v) mostrarRevision(await revisarCorreoServidor(v), v); });
-emailIn.addEventListener('input', () => { correoConfirmado = false; revisado = { email: '', ok: false }; if (emailErr.textContent) { emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); } });
-form.elements.emailConfirm.addEventListener('paste', () => setStatus('', 'Escríbelo otra vez en vez de pegarlo: así notamos si hay un error.'));
+emailIn.addEventListener('input', () => { correoConfirmado = false; cod = { ...COD0 }; revisado = { email: '', ok: false }; if (emailErr.textContent) { emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); } });
+
+// ---- Código al correo: prueba que el correo existe y es de la persona antes de crear la cuenta.
+// Obligatorio; si después de 2 envíos no le llega (o Amazon SES no pudo enviarlo), puede seguir y confirmarlo luego.
+const COD0 = { email: '', verificado: false, sinCodigo: false, puedeSeguir: false };
+let cod = { ...COD0 }; let sinCorreoServidor = false; let esperaReenvio;
+const codIn = form.elements.codigoCorreo; const codErr = document.getElementById('codigoCorreo-error');
+const reenviar = document.getElementById('codigo-reenviar'); const seguirCaja = document.getElementById('codigo-seguir');
+const pintarCodigo = () => { document.getElementById('codigo-correo').textContent = cod.email; seguirCaja.hidden = !cod.puedeSeguir; };
+function contarReenvio(seg = 60) {
+  clearInterval(esperaReenvio); reenviar.disabled = true;
+  const paso = () => { reenviar.textContent = seg > 0 ? `Enviar otro código (${seg} s)` : 'Enviar otro código'; if (seg-- <= 0) { clearInterval(esperaReenvio); reenviar.disabled = false; } };
+  paso(); esperaReenvio = setInterval(paso, 1000);
+}
+/** Envía el código. Devuelve true si se puede pasar al paso del código (o saltarlo si el servidor no envía correos). */
+async function pedirCodigo(email, reenvio = false) {
+  const base = baseApi();
+  if (!base) { sinCorreoServidor = true; return true; }
+  codErr.textContent = '';
+  try {
+    const res = await fetch(`${base}/api/auth/registro/codigo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, fullName: form.elements.fullName.value, correoConfirmado }) });
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (b.fields?.email) { if (!reenvio) { mostrarRevision({ ok: false, mensaje: b.fields.email, sugerencia: b.fields.emailSugerencia }, email); emailIn.focus(); } else codErr.textContent = b.fields.email; setStatus('error', `Para seguir: ${b.fields.email}`); return false; }
+      const m = b.fields?.codigoCorreo ?? b.error ?? 'No pudimos enviar el código. Intenta de nuevo.';
+      if (reenvio) { codErr.textContent = m; return false; }
+      setStatus('error', m); return false;
+    }
+    if (b.sinCorreo) { sinCorreoServidor = true; pintarPasos(); return true; }
+    cod = { ...COD0, email, puedeSeguir: Boolean(b.puedeSeguir) }; codIn.value = '';
+    pintarCodigo(); contarReenvio();
+    if (b.noEnviado) codErr.textContent = b.mensaje;
+    else if (reenvio) setStatus('ok', `Te enviamos otro código a ${email}.`);
+    return true;
+  } catch { setStatus('error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); return false; }
+}
+async function verificarCodigo() {
+  const codigo = codIn.value.replace(/\D/g, '');
+  if (codigo.length !== 6) { codErr.textContent = 'Escribe los 6 números del código.'; codIn.setAttribute('aria-invalid', 'true'); codIn.focus(); setStatus('error', 'Para seguir: escribe el código que te enviamos.'); return false; }
+  try {
+    const res = await fetch(`${baseApi()}/api/auth/registro/verificar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: cod.email, codigo }) });
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok) { codErr.textContent = b.fields?.codigoCorreo ?? b.error ?? 'El código no es correcto.'; codIn.setAttribute('aria-invalid', 'true'); codIn.focus(); setStatus('error', `Para seguir: ${codErr.textContent}`); return false; }
+    cod.verificado = true; codErr.textContent = ''; codIn.removeAttribute('aria-invalid'); setStatus('ok', 'Listo, tu correo quedó confirmado.');
+    return true;
+  } catch { setStatus('error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); return false; }
+}
+reenviar.addEventListener('click', () => { if (cod.email) pedirCodigo(cod.email, true); });
+document.getElementById('codigo-cambiar').addEventListener('click', () => { const i = pasosVisibles().findIndex((p) => p.id === 'datos'); cod = { ...COD0 }; irA(i); emailIn.focus(); emailIn.select(); });
+document.getElementById('codigo-sin').addEventListener('click', () => { cod.sinCodigo = true; siguiente(); });
+codIn.addEventListener('input', () => { if (codErr.textContent) { codErr.textContent = ''; codIn.removeAttribute('aria-invalid'); } if (codIn.value.replace(/\D/g, '').length === 6 && !cod.verificado) siguiente(); });
 
 function showErrors(errors = {}) {
   for (const f of FIELDS) {
@@ -230,7 +279,6 @@ function localValidate(d) {
   if (d.fullName.trim().length < 3) e.fullName = 'Escribe tu nombre completo.';
   if (!['F', 'M'].includes(d.sexo)) e.sexo = 'Elige femenino o masculino.';
   if (!correoValido(d.email)) e.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
-  else if (d.emailConfirm.trim().toLowerCase() !== d.email.trim().toLowerCase()) e.emailConfirm = d.emailConfirm.trim() ? 'Los dos correos no son iguales. Escríbelo otra vez con cuidado.' : 'Repite tu correo.';
   if (d.phone && !/^(?:\+?1)?(809|829|849)\d{7}$/.test(d.phone.replace(/[\s\-().]/g, ''))) e.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   if (d.role === 'representante' && !d.position) e.position = 'Elige tu posición.';
   if (d.role === 'dependiente' && !d.position) e.cargo = 'Elige tu cargo: Dependiente o Encargado.';
@@ -253,11 +301,12 @@ function setStatus(kind, text) { statusEl.dataset.kind = kind; statusEl.textCont
 function leerDatos() {
   const fd = new FormData(form);
   const data = {
-    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '', emailConfirm: fd.get('emailConfirm') ?? '',
+    role: fd.get('role') ?? '', fullName: fd.get('fullName') ?? '', sexo: fd.get('sexo') ?? '', email: fd.get('email') ?? '',
     phone: fd.get('phone') ?? '', position: (fd.get('role') === 'dependiente' ? fd.get('cargo') : fd.get('position')) ?? '', pharmacy: noEsta.checked ? fd.get('pharmacy') ?? '' : '',
     province: sp.value, municipio: sm.value, farmaciaId: noEsta.checked ? '' : (elegida ?? ''), password: fd.get('password') ?? '', acceptsPrivacy: form.acceptsPrivacy.checked,
   };
   if (correoConfirmado) data.correoConfirmado = true;
+  if (cod.sinCodigo && !cod.verificado) data.sinCodigo = true;
   if (data.role !== 'dependiente') { delete data.farmaciaId; delete data.municipio; data.province = ''; }
   if (data.role === 'medico') { data.aporteTipo = fd.get('aporteTipo') ?? ''; data.especialidad = mEsp.value; data.lugares = [...lugares.values()].map((l) => (l.establecimientoId ? { establecimientoId: l.establecimientoId } : l)); }
   return data;
@@ -283,7 +332,7 @@ form.addEventListener('submit', async (ev) => {
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       const correo = String(data.email ?? '');
-      form.reset(); correoConfirmado = false; revisado = { email: '', ok: false }; syncRoleFields(); showErrors(); pasoMax = 0; irA(0, false); resultados.replaceChildren(); elegida = null; manual.hidden = true; resultados.hidden = false;
+      form.reset(); correoConfirmado = false; cod = { ...COD0 }; sinCorreoServidor = false; revisado = { email: '', ok: false }; syncRoleFields(); showErrors(); pasoMax = 0; irA(0, false); resultados.replaceChildren(); elegida = null; manual.hidden = true; resultados.hidden = false;
       lugares.clear(); provs.clear(); muns.clear(); pintarElegidos(); mListo = false;
       setStatus('ok', body.message ?? 'Solicitud enviada. Te avisaremos cuando sea aprobada.');
       // Cuenta creada: pasa a Iniciar sesión con su correo escrito y el mensaje (activa o por aprobar).
@@ -304,7 +353,8 @@ form.addEventListener('submit', async (ev) => {
 // ---- Registro por pasos: barra de progreso; no se ve ni se pasa al siguiente sin completar el actual.
 const PASOS = [
   { id: 'funcion', titulo: 'Tu función', campos: ['role', 'cargo'] },
-  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'emailConfirm', 'phone', 'position'] },
+  { id: 'datos', titulo: 'Tus datos', campos: ['fullName', 'sexo', 'email', 'phone', 'position'] },
+  { id: 'correo', titulo: 'Confirma tu correo', campos: ['codigoCorreo'] },
   { id: 'lugar', titulo: 'Tu farmacia', campos: ['province', 'municipio', 'farmaciaId', 'pharmacy'], solo: ['dependiente'] },
   // Médico: pasos cortos, uno por pantalla (especialidad, zona, lugares y aporte).
   { id: 'medEsp', titulo: 'Especialidad', campos: ['especialidad'], solo: ['medico'] },
@@ -319,6 +369,7 @@ const cajas = {};
   const hijos = [...form.children].filter((el) => el.id !== 'status');
   const de = (el) => {
     if (el.querySelector?.('input[name="role"]')) return 'funcion';
+    if (el.matches('.codigo-reg')) return 'correo';
     if (el.matches('.aporte-tipo')) return 'medAporte';
     if (el.matches('.medico-reg')) return 'medLugares';
     if (el.matches('[data-for="dependiente"]')) return 'lugar';
@@ -350,7 +401,7 @@ const cajas = {};
   nav.querySelector('.atras').addEventListener('click', () => irA(pasoActual - 1));
   nav.querySelector('.adelante').addEventListener('click', siguiente);
 })();
-function pasosVisibles() { const r = form.role.value; return PASOS.filter((p) => !p.solo || !r || p.solo.includes(r)); }
+function pasosVisibles() { const r = form.role.value; return PASOS.filter((p) => (!p.solo || !r || p.solo.includes(r)) && !(p.id === 'correo' && sinCorreoServidor)); }
 function pintarPasos() {
   const vis = pasosVisibles(); const p = vis[pasoActual];
   for (const x of PASOS) cajas[x.id].hidden = x !== p;
@@ -406,7 +457,9 @@ async function siguiente() {
     const v = emailIn.value.trim().toLowerCase();
     const r = revisado.email === v && revisado.ok ? { ok: true } : await revisarCorreoServidor(v);
     if (!r.ok) { mostrarRevision(r, v); emailIn.focus(); setStatus('error', `Para seguir: ${r.mensaje}`); return; }
+    if (cod.email !== v && !(await pedirCodigo(v))) return;
   }
+  if (p.id === 'correo' && !cod.verificado && !cod.sinCodigo && !(await verificarCodigo())) return;
   pasoMax = Math.max(pasoMax, pasoActual + 1);
   irA(pasoActual + 1);
 }

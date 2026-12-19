@@ -105,6 +105,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // El servicio de médicos se crea más abajo; el registro lo usa al llamar (después de crearse).
   const auth = createAuthService(store, { preregistro: { buscar: t.buscarPreregistro, confirmar: t.confirmarPreregistro }, farmaciaPara: farmaciaActiva, farmaciaNueva,
     revisarCorreo: (email, input) => revisarCorreo(email, dominios, { confirmado: input?.correoConfirmado === true }),
+    pruebaCorreo: { revisar: (email, input) => verifCorreo.registroPrueba(email, { sinCodigo: input?.sinCodigo === true }), usada: (p, id) => verifCorreo.registroUsado(p, id) },
     registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok, c) => medicos.alDecidirCuenta(u, ok, c) } });
   const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now });
   const hoteles = createHoteles({ data, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
@@ -299,6 +300,20 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     const r = await revisarCorreo(email, dominios, { confirmado: body?.correoConfirmado === true });
     return r ? { ok: false, motivo: r.motivo, mensaje: r.mensaje, sugerencia: r.sugerencia ?? null } : { ok: true };
   }, { auth: false });
+  // Registro: código al correo antes de crear la cuenta (prueba que el correo existe y es suyo).
+  const correoRegistro = async (body) => {
+    const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 254);
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) throw new AuthError(422, 'Escribe un correo válido.', { email: 'Escribe un correo válido, por ejemplo nombre@dominio.com.' });
+    return email;
+  };
+  ruta('POST', '/api/auth/registro/codigo', async ({ body }) => {
+    const email = await correoRegistro(body);
+    const r = await revisarCorreo(email, dominios, { confirmado: body?.correoConfirmado === true });
+    if (r) throw new AuthError(422, r.mensaje, { email: r.mensaje, ...(r.sugerencia ? { emailSugerencia: r.sugerencia } : {}) });
+    if (await store.findUserByEmail(email)) throw new AuthError(409, 'Ya existe una cuenta con ese correo.', { email: 'Este correo ya está registrado. Inicia sesión.' });
+    return verifCorreo.registroEnviar(email, body?.fullName);
+  }, { auth: false });
+  ruta('POST', '/api/auth/registro/verificar', async ({ body }) => verifCorreo.registroVerificar(await correoRegistro(body), body?.codigo), { auth: false });
   ruta('POST', '/api/auth/register', async ({ body }) => {
     const user = await auth.register(body);
     // Foto opcional (representantes): sale en su ficha de ruta. Si falla, la sube después en Mi cuenta.

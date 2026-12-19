@@ -213,5 +213,68 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     return { ok: true, usuario: u.email };
   }
 
-  return { requiere, pendiente, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar };
+  // ------------------------------------------------ código al correo durante el registro (antes de crear la cuenta)
+  // Prueba que el correo existe y es de la persona. Si no le llega después de 2 envíos, puede seguir y confirmarlo luego.
+  const ENVIOS_PARA_SEGUIR = 2;
+  const huellaReg = (email, codigo) => createHmac('sha256', String(secreto)).update(`registro:${email}:${codigo}`).digest('hex');
+  const delCorreo = async (email, horas = 2) => { const t = ahora().getTime(); return (await data.list('codigosRegistro', { correo: email })).filter((x) => t - momento(x) < horas * 3600e3).sort((a, b) => momento(b) - momento(a)); };
+  /** Envía el código. Sin Amazon SES activo responde { sinCorreo: true } y el registro sigue como antes. */
+  async function registroEnviar(email, nombre) {
+    if (!correo?.activo) return { sinCorreo: true };
+    const t = ahora().getTime();
+    const previos = (await delCorreo(email, 1)).filter((x) => x.usadoEn !== 'fallo-envio');
+    const ultimo = previos[0];
+    if (ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) {
+      const s = Math.ceil((ESPERA_REENVIO_S * 1e3 - (t - momento(ultimo))) / 1e3);
+      throw new AuthError(429, `Ya te enviamos un código. Puedes pedir otro en ${s} segundos.`, { codigoCorreo: `Puedes pedir otro en ${s} segundos.` });
+    }
+    if (previos.length >= MAX_POR_HORA) throw new AuthError(429, 'Pediste muchos códigos seguidos. Espera una hora e intenta de nuevo.', { codigoCorreo: 'Pediste muchos códigos. Espera una hora.' });
+    for (const x of previos) if (!x.usadoEn) await data.update('codigosRegistro', x.id, { usadoEn: 'reemplazado' });
+    const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
+    const fila = await data.insert('codigosRegistro', { correo: email, hash: huellaReg(email, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, verificadoEn: null });
+    try { await correo.enviar({ para: email, ...correoCodigo({ nombre: String(nombre ?? '').trim().split(' ')[0] || 'Hola', codigo }) }); }
+    catch (e) {
+      log.error?.('Código de registro no enviado:', e.message);
+      await data.update('codigosRegistro', fila.id, { usadoEn: 'fallo-envio' });
+      await store.addAudit({ actorId: null, action: 'codigo_registro_no_enviado', entity: 'registro', entityId: enmascarar(email), after: { motivo: explicarSes(e.message, enmascarar(email)) } });
+      // El envío falló (Amazon SES rechazó la dirección o no está disponible): puede seguir y confirmarlo luego.
+      return { noEnviado: true, puedeSeguir: true, mensaje: 'No pudimos enviar el código a ese correo. Revisa que esté bien escrito o sigue y confírmalo después.' };
+    }
+    const envios = previos.length + 1;
+    return { enviadoA: email, venceMin: VENCE_MIN, envios, puedeSeguir: envios >= ENVIOS_PARA_SEGUIR };
+  }
+  async function registroVerificar(email, codigoTexto) {
+    const codigo = String(codigoTexto ?? '').replace(/\D/g, '');
+    if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigoCorreo: 'Escribe los 6 números del código.' });
+    const t = ahora().toISOString();
+    const vivo = (await delCorreo(email)).find((x) => !x.usadoEn && x.expira > t);
+    if (!vivo) throw new AuthError(410, 'El código venció o ya no es válido. Pide uno nuevo.', { codigoCorreo: 'El código venció. Pide uno nuevo.' });
+    if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigoCorreo: 'Pide un código nuevo.' });
+    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huellaReg(email, codigo), 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const intentos = (vivo.intentos ?? 0) + 1;
+      await data.update('codigosRegistro', vivo.id, { intentos });
+      const quedan = MAX_INTENTOS - intentos;
+      const m = quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.';
+      throw new AuthError(422, m, { codigoCorreo: m });
+    }
+    await data.update('codigosRegistro', vivo.id, { usadoEn: t, verificadoEn: t });
+    return { verificado: true };
+  }
+  /**
+   * Antes de crear la cuenta: ¿confirmó su correo? Devuelve { verificadoEn, fila } o { verificadoEn: null } si sigue sin código
+   * (permitido solo tras 2 envíos o si el envío falló). Sin Amazon SES activo no se exige nada.
+   */
+  async function registroPrueba(email, { sinCodigo = false } = {}) {
+    if (!correo?.activo) return { verificadoEn: null };
+    const filas = await delCorreo(email);
+    const ok = filas.find((x) => x.verificadoEn && !x.cuentaId);
+    if (ok) return { verificadoEn: ok.verificadoEn, fila: ok };
+    const enviados = filas.filter((x) => x.usadoEn !== 'fallo-envio').length;
+    if (sinCodigo && (enviados >= ENVIOS_PARA_SEGUIR || filas.some((x) => x.usadoEn === 'fallo-envio'))) return { verificadoEn: null };
+    throw new AuthError(422, 'Confirma tu correo con el código que te enviamos.', { codigoCorreo: enviados ? 'Escribe el código que te enviamos.' : 'Te enviamos un código: escríbelo para seguir.' });
+  }
+  async function registroUsado(prueba, cuentaId) { if (prueba?.fila) await data.update('codigosRegistro', prueba.fila.id, { cuentaId }); }
+
+  return { requiere, pendiente, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar, registroEnviar, registroVerificar, registroPrueba, registroUsado };
 }
