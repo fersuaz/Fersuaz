@@ -7302,8 +7302,10 @@ function vistaVerificarCorreo() {
 
 function vistaCambioClave() {
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mi contraseña');
-  const f = h('form', { class: 'tarjeta cambio-clave', novalidate: true }, h('h2', {}, 'Elige tu contraseña'),
+  const f = h('form', { class: 'tarjeta cambio-clave', novalidate: true }, h('h2', {}, /^Representante temporal\b/.test(yo.fullName ?? '') || !yo.email ? 'Completa tu cuenta' : 'Elige tu contraseña'),
     h('p', { class: 'hint' }, 'Entraste con una contraseña temporal. Escribe una nueva de al menos 10 caracteres, con letras y números.'),
+    /^Representante temporal\b/.test(yo.fullName ?? '') ? campo('nombre', 'Tu nombre y apellido', { autocomplete: 'name' }) : null,
+    !yo.email || /^Representante temporal\b/.test(yo.fullName ?? '') ? campo('correo', 'Tu correo', { type: 'email', autocomplete: 'email', inputmode: 'email', value: yo.email ?? '' }, '(ahí te llegan los avisos y la recuperación de tu contraseña)') : null,
     campo('actual', 'Contraseña temporal', { type: 'password', autocomplete: 'current-password' }),
     campo('nueva', 'Nueva contraseña', { type: 'password', autocomplete: 'new-password' }),
     campo('repetir', 'Repite la nueva contraseña', { type: 'password', autocomplete: 'new-password' }),
@@ -7311,7 +7313,7 @@ function vistaCambioClave() {
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (f.nueva.value !== f.repetir.value) { const st = f.querySelector('.aviso') ?? f.appendChild(h('div', { class: 'aviso', role: 'status' })); estado(st, 'error', 'Las contraseñas nuevas no coinciden.'); return; }
-    if (await enviar(f, b, () => api('POST', '/api/auth/cambiar-clave', { actual: f.actual.value, nueva: f.nueva.value }))) location.reload();
+    if (await enviar(f, b, () => api('POST', '/api/auth/cambiar-clave', { actual: f.actual.value, nueva: f.nueva.value, ...(f.correo ? { correo: f.correo.value } : {}), ...(f.nombre ? { nombre: f.nombre.value } : {}) }))) location.reload();
   });
   return [h('h1', {}, `Hola, ${yo.fullName.split(' ')[0]}`), h('p', { class: 'vista-sub' }, `Tu usuario es ${yo.username ?? yo.email}.`), f];
 }
@@ -7505,6 +7507,23 @@ V.representantes = async () => {
     if (m == null) return;
     try { const x = await api('POST', `/api/representantes/${r.id}/baja`, { motivo: m }); alert(`${r.fullName} quedó dado de baja.${x.cronogramasAnulados ? ` Se anularon ${x.cronogramasAnulados} día(s) futuros de su cronograma.` : ''}`); router(); } catch (e) { alert(e.fields ? Object.values(e.fields).join(' ') : e.message); }
   };
+  // Reemplazar (solo administración): el que se va queda de baja definitiva; su zona y su historial pasan al nuevo.
+  const reemplazar = async (r) => {
+    let cands = [];
+    try { cands = (await api('GET', `/api/representantes/${r.id}/reemplazo-candidatos`)).items; } catch (e) { aviso(e.message, 'error'); return; }
+    const v = await confirmar(`Reemplazar a ${r.fullName}`, `${r.fullName} queda de baja definitiva: no podrá entrar y no se podrá reactivar. Su zona, cartera, plan de ruta, plan de días, metas, recetas, pedidos y días de cronograma pendientes pasan al nuevo. Sus jornadas ya trabajadas, viáticos y pagos se quedan a su nombre, porque se le pagaron a esa persona.`, { okTexto: 'Reemplazar', campos: [
+      { name: 'nuevoId', label: 'Quién recibe la zona', value: '', opciones: [['', 'Crear una cuenta temporal nueva'], ...cands.map((c) => [c.id, `${c.fullName}${c.position ? ` (${c.position})` : ''}`])] },
+      { name: 'nombre', label: 'Nombre del nuevo, si ya lo sabes (opcional)', value: '' },
+      { name: 'motivo', label: 'Motivo', value: 'Ya no trabaja en la empresa' }] });
+    if (!v) return;
+    try {
+      const x = await api('POST', `/api/representantes/${r.id}/reemplazar`, { nuevoId: v.nuevoId || undefined, nombre: v.nuevoId ? undefined : v.nombre, motivo: v.motivo });
+      const pasaron = Object.values(x.movido ?? {}).reduce((a, b) => a + b, 0);
+      if (x.usuario) mostrarCredenciales(`Cuenta temporal para la zona de ${r.fullName}`, x, () => router());
+      else { aviso(`Listo: la zona y el historial de ${r.fullName} pasaron a ${x.nuevo.nombre} (${fmtN.format(pasaron)} registro(s)).`, 'ok'); router(); }
+      if (x.perfilCopiado) setTimeout(() => aviso('Revisa la residencia y el vehículo del nuevo en "Configurar todo": se copiaron del anterior.', 'info'), 400);
+    } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+  };
   const inactivos = ES_GER() ? await api('GET', '/api/representantes/inactivos').then((x) => x.items).catch(() => []) : [];
   const reactivar = async (r) => {
     if (!(await confirmar('Reactivar', `${r.fullName} podrá entrar de nuevo con una contraseña temporal. Revisa su zona después: si otro de su posición ya cubre ese territorio, deberás ajustarla.`, { okTexto: 'Reactivar' }))) return;
@@ -7523,6 +7542,7 @@ V.representantes = async () => {
       { t: '', v: (r) => [GESTION_T() ? h('a', { class: 'btn btn-peq', href: `#configurar?rep=${r.id}` }, 'Configurar todo') : null, GESTION_T() ? h('a', { class: 'btn-sec btn-peq', href: `#representantes?rep=${r.id}` }, texto(zonas[reps.indexOf(r)]) ? 'Editar zona' : 'Asignar zona') : null,
         ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => editarDatos(r) }, 'Editar datos') : null,
         ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-suave', type: 'button', onclick: () => nuevaClave(r) }, 'Nueva clave') : null,
+        yo.role === 'administrador' ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => reemplazar(r) }, 'Reemplazar') : null,
         ES_GER() ? h('button', { class: 'btn-sec btn-peq btn-peligro', type: 'button', onclick: () => darBaja(r) }, 'Dar de baja') : null] }], reps, ['Aún no hay representantes activos', 'Regístralos en "Nuevo representante".']), bajas);
 };
 

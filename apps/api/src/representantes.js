@@ -207,11 +207,99 @@ export function createAltaRepresentantes({ store, t, v, data, notificar }) {
     const u = await representante(id);
     if (u.status === STATUS.ACTIVO) throw new HttpError(409, 'Este representante ya está activo.');
     if (u.status !== STATUS.INACTIVO) throw new HttpError(409, 'Solo se reactivan representantes dados de baja.');
+    if ((await bajasDefinitivas()).has(u.id)) throw new HttpError(409, 'Este representante fue reemplazado: su baja es definitiva.');
     await store.updateUser(u.id, { status: STATUS.ACTIVO });
     await store.addAudit({ actorId: actor.id, action: 'representante_reactivado', entity: 'user', entityId: u.id, before: { status: u.status }, after: { status: STATUS.ACTIVO } });
     const cred = await restablecerClave(actor, u.id);
     return { item: vistaRep(await store.findUserById(u.id)), ...cred };
   }
+  // ------------------------------------------------------------ reemplazar a un representante que ya no trabaja
+  // Lo que es del trabajo de la zona pasa al nuevo. Lo que es de la persona (pagos, viáticos, presupuestos, noches fuera,
+  // cuenta de banco, vehículo propio, vacaciones, notificaciones) se queda con la persona: un pago no se reasigna a quien
+  // no lo recibió. La cuenta vieja queda de baja definitiva: no entra, no sale en las listas y no se puede reactivar.
+  // Pasan al nuevo: zona y cartera, plan de ruta, plan de días, metas, equipo del territorio, recetas, operativos, pedidos,
+  // eventos del calendario y los días de cronograma que todavía no se trabajaron. Las jornadas ya hechas llevan viáticos
+  // de la persona: se quedan con ella (siguen contando en el historial de la zona).
+  const PASAN = [
+    ['planesRuta', 'representanteId'], ['recetas', 'promotoraId'], ['operativos', 'promotoraId'], ['pedidos', 'vendedorId'], ['calendario', 'responsableId'],
+  ];
+  const UNO_POR_PERSONA = ['planDias', 'metasRepresentante', 'perfiles'];
+  const TEMPORAL = /^Representante temporal\b/;
+  async function bajasDefinitivas() { return data ? new Set((await data.list('configuracion', { clave: 'baja_definitiva' })).map((x) => x.valor?.usuarioId)) : new Set(); }
+  async function reemplazar(actor, viejoId, input = {}) {
+    if (!(actor?.status === STATUS.ACTIVO && actor.role === 'administrador')) throw new HttpError(403, 'Solo la administración reemplaza representantes.');
+    const viejo = await representante(viejoId);
+    if ((await bajasDefinitivas()).has(viejo.id)) throw new HttpError(409, 'Este representante ya fue reemplazado.');
+    const m = normalizeName(input.motivo) || 'Ya no trabaja en la empresa';
+    let nuevo; let cred = null;
+    if (input.nuevoId) {
+      nuevo = await representante(String(input.nuevoId));
+      if (nuevo.id === viejo.id) throw new HttpError(422, 'Revisa los campos marcados.', { nuevoId: 'Elige a otra persona.' });
+      if (nuevo.status !== STATUS.ACTIVO) throw new HttpError(422, 'Revisa los campos marcados.', { nuevoId: 'Ese representante no está activo.' });
+    } else {
+      // Cuenta temporal: usuario y contraseña automáticos. Al entrar escribe su nombre, su correo y su contraseña.
+      const zonaVieja = (await data.list('zonas', { representanteId: viejo.id }))[0];
+      const prov = zonaVieja?.provincias?.[0] ?? '';
+      const nombre = normalizeName(input.nombre);
+      const usuario = await usuarioLibre(`rep${sinTilde(prov).replace(/[^a-z]/g, '').slice(0, 16)}` || 'rep');
+      const ini = await claveInicial();
+      nuevo = await store.createUser({ fullName: nombre.length >= 3 ? nombre : `Representante temporal${prov ? ` ${prov}` : ''}`, email: null, phone: null, role: 'representante', position: viejo.position,
+        username: usuario, debeCambiarClave: true, passwordHash: ini.passwordHash, status: STATUS.ACTIVO });
+      cred = credenciales(usuario, ini);
+      await store.addAudit({ actorId: actor.id, action: 'representante_creado', entity: 'user', entityId: nuevo.id, after: { usuario, posicion: nuevo.position, temporal: true, reemplazaA: viejo.id } });
+    }
+    const movido = {}; const suma = (k, n = 1) => { movido[k] = (movido[k] ?? 0) + n; };
+    // Zona y cartera: si el nuevo ya tenía zona, se suman (provincias, municipios, médicos y farmacias).
+    const zv = (await data.list('zonas', { representanteId: viejo.id }))[0];
+    if (zv) {
+      const zn = (await data.list('zonas', { representanteId: nuevo.id }))[0];
+      if (!zn) { await data.update('zonas', zv.id, { representanteId: nuevo.id, actualizadoPor: actor.id }); suma('zonas'); }
+      else {
+        const unicos = (xs, k) => xs.filter((c, i, a) => a.findIndex((d) => k(d) === k(c)) === i);
+        await data.update('zonas', zn.id, {
+          provincias: [...new Set([...(zn.provincias ?? []), ...(zv.provincias ?? [])])], municipios: { ...(zv.municipios ?? {}), ...(zn.municipios ?? {}) },
+          cartera: { ...(zv.cartera ?? {}), ...(zn.cartera ?? {}), medicos: unicos([...(zn.cartera?.medicos ?? []), ...(zv.cartera?.medicos ?? [])], (d) => d.medicoId),
+            farmacias: unicos([...(zn.cartera?.farmacias ?? []), ...(zv.cartera?.farmacias ?? [])], (d) => d.farmaciaId ?? d.id) }, actualizadoPor: actor.id });
+        await data.remove('zonas', zv.id); suma('zonas');
+      }
+    }
+    for (const [col, campo] of PASAN) for (const x of await data.list(col, { [campo]: viejo.id })) { await data.update(col, x.id, { [campo]: nuevo.id }); suma(col); }
+    for (const col of UNO_POR_PERSONA) {
+      const x = (await data.list(col, { representanteId: viejo.id }))[0];
+      if (!x || (await data.list(col, { representanteId: nuevo.id })).length) continue;
+      if (col === 'perfiles') { const { id, createdAt, updatedAt, ...resto } = x; await data.insert('perfiles', { ...resto, representanteId: nuevo.id }); suma('perfiles'); continue; } // la persona conserva el suyo
+      await data.update(col, x.id, { representanteId: nuevo.id }); suma(col);
+    }
+    // Equipo del territorio: el nuevo entra donde estaba el anterior.
+    for (const x of await data.list('territorioEquipo', { representanteId: viejo.id })) {
+      if (!x.activo) continue;
+      const ya = (await data.list('territorioEquipo', { territorioId: x.territorioId, representanteId: nuevo.id })).some((y) => y.activo);
+      await data.update('territorioEquipo', x.id, { activo: false, hasta: new Date().toISOString().slice(0, 10), motivo: `Reemplazado por ${nuevo.fullName}`, quitadoPor: actor.id });
+      if (!ya) { await data.insert('territorioEquipo', { territorioId: x.territorioId, representanteId: nuevo.id, activo: true, desde: new Date().toISOString().slice(0, 10), agregadoPor: actor.id }); suma('territorioEquipo'); }
+    }
+    // Cronograma: pasan los días de hoy en adelante que no tienen jornada y que el nuevo tiene libres.
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santo_Domingo' });
+    const js = await data.list('jornadas', { representanteId: viejo.id });
+    const ocupados = new Set((await data.list('cronogramas', { representanteId: nuevo.id })).filter((c) => c.estado === 'aprobado').map((c) => c.fecha));
+    for (const c of await data.list('cronogramas', { representanteId: viejo.id })) {
+      if (c.fecha < hoy || js.some((j) => j.cronogramaId === c.id && j.estado !== 'cancelada')) continue;
+      if (c.estado === 'aprobado' && ocupados.has(c.fecha)) continue;
+      await data.update('cronogramas', c.id, { representanteId: nuevo.id }); suma('cronogramas');
+    }
+    const perfilCopiado = Boolean(movido.perfiles);
+    await store.updateUser(viejo.id, { status: STATUS.INACTIVO });
+    await data.insert('configuracion', { clave: 'baja_definitiva', valor: { usuarioId: viejo.id, reemplazo: nuevo.id, motivo: m, fecha: new Date().toISOString() }, actualizadoPor: actor.id });
+    await store.addAudit({ actorId: actor.id, action: 'representante_reemplazado', entity: 'user', entityId: viejo.id, before: { status: viejo.status, nombre: viejo.fullName }, after: { status: STATUS.INACTIVO, definitiva: true, motivo: m, nuevo: { id: nuevo.id, nombre: nuevo.fullName }, movido, perfilCopiado } });
+    notificar?.(nuevo.id, { tipo: 'zona', titulo: 'Tienes una zona asignada', texto: `Recibiste la zona y el historial de ${viejo.fullName}.`, enlace: '#inicio' })?.catch?.(() => {});
+    return { anterior: { id: viejo.id, nombre: viejo.fullName }, nuevo: { id: nuevo.id, nombre: nuevo.fullName, posicion: nuevo.position, usuario: nuevo.username ?? null, temporal: Boolean(cred) }, movido, perfilCopiado, ...(cred ?? {}) };
+  }
+  /** Representantes activos para elegir como reemplazo (sin el que se va). */
+  async function candidatos(actor, viejoId) {
+    if (!(actor?.status === STATUS.ACTIVO && actor.role === 'administrador')) throw new HttpError(403, 'Solo la administración reemplaza representantes.');
+    return (await store.listUsersByStatus(STATUS.ACTIVO)).filter((u) => u.role === 'representante' && u.id !== viejoId)
+      .map((u) => ({ id: u.id, fullName: u.fullName, position: u.position ?? null, username: u.username ?? null })).sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'));
+  }
+
   // ------------------------------------------------------------ importar desde el paquete de viáticos (Excel)
   /**
    * Lee un Excel con columnas "Representante", "Posición", "Días fuera de la zona" y "Días en la zona"
@@ -297,5 +385,5 @@ export function createAltaRepresentantes({ store, t, v, data, notificar }) {
     return (await data.list('planDias')).map((p) => ({ representanteId: p.representanteId, diasDentro: Number(p.diasDentro), diasFuera: Number(p.diasFuera), fuente: p.fuente ?? null, actualizado: p.updatedAt ?? p.createdAt ?? null }));
   }
 
-  return { alta, restablecerClave, editar, baja, reactivar, verClaveInicial, guardarClaveInicial, importarPaquete, planDias, planesDias, claveInicial, credenciales, usuarioLibre };
+  return { alta, restablecerClave, editar, baja, reactivar, reemplazar, candidatos, bajasDefinitivas, TEMPORAL, verClaveInicial, guardarClaveInicial, importarPaquete, planDias, planesDias, claveInicial, credenciales, usuarioLibre };
 }
