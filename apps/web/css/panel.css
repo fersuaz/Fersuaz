@@ -3087,3 +3087,6 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .rf-fila-detalle .rf-rev-cab, .rf-fila-detalle .rf-datos { display: none; }
 .rf-fila-detalle { border-top: 1px solid #E9F0F6; padding-top: 1rem; }
 .aviso.regla-fechas { background: #E9F0F6; color: #0F2A44; border: 1px solid #C7D6E3; } .aviso.regla-fechas strong { color: #003463; }
+.aviso.fuera-periodo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; background: #fff; color: #0F2A44; border: 1.5px solid #C0462C; border-radius: 16px; padding: 1rem 1.25rem; }
+.aviso.fuera-periodo p { margin: 0; flex: 1 1 28rem; }
+.aviso.fuera-periodo strong { color: #C0462C; }

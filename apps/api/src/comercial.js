@@ -364,7 +364,12 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
   const mesTxt = (f) => `${MES_TXT[Number(String(f).slice(5, 7)) - 1]} de ${String(f).slice(0, 4)}`;
   const diaTxt = (f) => `${Number(String(f).slice(8, 10))} de ${mesTxt(f)}`;
   const diaSiguiente = (f) => new Date(Date.parse(`${f}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const INICIO_VOUCHERS = '2026-11-01'; // antes de esta fecha no se acepta ningún voucher, ni a mano
+  const MSG_INICIO = 'No se aceptan vouchers anteriores al 1 de noviembre de 2026.';
+  /** Pendiente fuera de su período: anterior a noviembre de 2026, o de un mes distinto al mes en que se cargó. */
+  const fueraDePeriodo = (v) => v.estado === 'pendiente' && (String(v.fecha) < INICIO_VOUCHERS || String(v.fecha).slice(0, 7) !== hoyRD(new Date(v.createdAt ?? now())).slice(0, 7));
   async function reglasFechaVoucher(dependienteId, fecha) {
+    if (fecha < INICIO_VOUCHERS) return { fecha: MSG_INICIO };
     const h = hoy();
     if (fecha.slice(0, 7) !== h.slice(0, 7)) {
       return { fecha: `Este voucher es de ${mesTxt(fecha)}. En ${mesTxt(h)} solo se cargan vouchers de ${mesTxt(h)}: el período de recolección va del 1 al último día de cada mes.` };
@@ -622,6 +627,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (v.estado !== 'pendiente') throw new HttpError(409, 'Este voucher ya fue revisado.');
       // Un pago "hasta hoy" cubre solo los vouchers que llevaba; los pendientes de esas fechas se revisan y van al próximo pago.
       if (await voucherCerrado(v)) throw new HttpError(409, 'Este voucher ya entró en un pago o cierre.');
+      if (aprobar && String(v.fecha) < INICIO_VOUCHERS) throw new HttpError(409, `${MSG_INICIO} Recházalo.`);
       const m = normalizeName(motivo);
       if (!aprobar && m.length < 3) throw new HttpError(422, 'Explica por qué se rechaza.', { motivo: 'Escribe el motivo del rechazo.' });
       if (aprobar && faltaParaAprobar(v).length) throw new HttpError(409, `Antes de aprobar este voucher, pon ${textoFalta(faltaParaAprobar(v))} (botón Corregir datos).`, { items: 'Completa los datos.' });
@@ -675,6 +681,23 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       return out;
     },
     /** Aprobar o rechazar varios a la vez. Cada uno pasa por las mismas reglas que uno solo. */
+    /** Vouchers pendientes fuera de su período (para revisarlos y rechazarlos de una vez). */
+    async fueraPeriodo(actor) {
+      permitir(tieneRol(actor, ['administrador', 'gerencia']), 'Solo la administración o la gerencia.');
+      const xs = (await data.list('vouchers', { estado: 'pendiente' })).filter(fueraDePeriodo);
+      return { total: xs.length, monto: round2(xs.reduce((t, v) => t + (Number(v.total) || 0), 0)), ids: xs.map((v) => v.id) };
+    },
+    async rechazarFueraPeriodo(actor) {
+      permitir(tieneRol(actor, ['administrador', 'gerencia']), 'Solo la administración o la gerencia.');
+      let rechazados = 0; const errores = [];
+      for (const v of (await data.list('vouchers', { estado: 'pendiente' })).filter(fueraDePeriodo)) {
+        const cargado = hoyRD(new Date(v.createdAt ?? now()));
+        const motivo = String(v.fecha) < INICIO_VOUCHERS ? `${MSG_INICIO}` : `Fuera del período: el voucher es de ${mesTxt(v.fecha)} y se cargó en ${mesTxt(cargado)}. Cada mes solo se cargan vouchers de ese mes.`;
+        try { await this.decidir(actor, v.id, false, motivo, { corregible: false }); rechazados++; } catch (e) { errores.push({ id: v.id, error: e.message }); }
+      }
+      await audit({ actorId: actor.id, action: 'vouchers_fuera_periodo_rechazados', entity: 'voucher', entityId: 'lote', after: { rechazados, errores: errores.length } });
+      return { rechazados, errores };
+    },
     async decidirLote(actor, { ids, aprobar, motivo, corregible } = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');
       if (!Array.isArray(ids) || !ids.length || ids.length > 1000) invalido({ ids: 'Elige de 1 a 1,000 vouchers.' });

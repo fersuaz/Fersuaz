@@ -38,3 +38,34 @@ test('vouchers: solo del mes en curso, después del último pago; los pendientes
     assert.equal(ap.status, 200, JSON.stringify(ap.body));
   } finally { server.close(); }
 });
+
+test('vouchers fuera de período: nada antes de noviembre 2026; la gestión rechaza de una vez los pendientes fuera de su mes', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const app = createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-19T15:00:00Z') });
+  const server = createServer(app).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'activa' });
+    const dep = await store.createUser({ fullName: 'Dep Ejemplo', email: 'd@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'dependiente', farmaciaId: f.id });
+    await store.createUser({ fullName: 'Ger Ejemplo', email: 'g@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'gerencia' });
+    const td = (await call('POST', '/api/auth/login', { email: 'd@x.do', password: 'clave123456' })).body.token;
+    const tg = (await call('POST', '/api/auth/login', { email: 'g@x.do', password: 'clave123456' })).body.token;
+    const r = await call('POST', '/api/vouchers', { fecha: '2026-08-03', foto: { tipo: 'image/jpeg', nombre: 'a.jpg', base64: Buffer.from([0xff, 0xd8, 0xff, 9]).toString('base64') } }, td);
+    assert.equal(r.status, 422); assert.match(r.body.error, /anteriores al 1 de noviembre de 2026/);
+    const viejo = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-08-19', estado: 'pendiente', total: 549.9, items: [{ monto: 549.9 }], createdAt: '2026-12-10T12:00:00Z' });
+    const otroMes = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-11-28', estado: 'pendiente', total: 100, items: [{ monto: 100 }], createdAt: '2026-12-02T12:00:00Z' });
+    const aTiempo = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-11-28', estado: 'pendiente', total: 100, items: [{ monto: 100 }], createdAt: '2026-11-29T12:00:00Z' });
+    const bien = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-12-15', estado: 'pendiente', total: 100, items: [{ monto: 100 }], createdAt: '2026-12-16T12:00:00Z' });
+    assert.equal((await call('POST', `/api/vouchers/${viejo.id}/aprobar`, {}, tg)).status, 409, 'no se aprueba un voucher de agosto');
+    const fp = (await call('GET', '/api/vouchers/fuera-periodo', null, tg)).body;
+    assert.equal(fp.total, 2); assert.deepEqual(fp.ids.sort(), [viejo.id, otroMes.id].sort());
+    assert.equal((await call('GET', '/api/vouchers/fuera-periodo', null, td)).status, 403);
+    const rr = (await call('POST', '/api/vouchers/fuera-periodo/rechazar', {}, tg)).body;
+    assert.equal(rr.rechazados, 2);
+    assert.equal((await data.get('vouchers', viejo.id)).estado, 'rechazado');
+    assert.match((await data.get('vouchers', otroMes.id)).motivo, /Fuera del período/);
+    assert.equal((await data.get('vouchers', aTiempo.id)).estado, 'pendiente', 'cargado a tiempo en su mes');
+    assert.equal((await data.get('vouchers', bien.id)).estado, 'pendiente');
+  } finally { server.close(); }
+});
