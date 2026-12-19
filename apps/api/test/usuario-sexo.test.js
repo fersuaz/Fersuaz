@@ -23,6 +23,8 @@ test('sexo: se elige al crear la cuenta, el médico queda Dr./Dra., y se cambia 
   try {
     const base = { password: 'clave123456', acceptsPrivacy: true, acceptsTerms: true };
     assert.equal((await call('POST', '/api/auth/register', { ...base, fullName: 'Rosa Ejemplo', email: 'r@x.do', role: 'supervisor', sexo: 'X' })).body.fields.sexo, 'Elige femenino o masculino.');
+    const confirmar = async (email) => { await call('POST', '/api/auth/registro/codigo', { email }); const c = enviados.findLast((m) => m.para === email).asunto.slice(0, 6); await call('POST', '/api/auth/registro/verificar', { email, codigo: c }); };
+    await confirmar('r@x.do'); await confirmar('a@x.do');
     const sup = await call('POST', '/api/auth/register', { ...base, fullName: 'Rosa Ejemplo', email: 'r@x.do', role: 'supervisor', sexo: 'f' });
     assert.equal(sup.status, 201); assert.equal((await store.findUserById(sup.body.user.id)).sexo, 'F');
 

@@ -121,20 +121,32 @@
             <div class="field">
               <label for="email">Correo electrónico</label>
               <input id="email" name="email" type="email" autocomplete="email" placeholder="usuario@fersuaz.net" required aria-describedby="email-ayuda email-error">
-              <p class="hint" id="email-ayuda">Ahí te llega el código para confirmar tu cuenta. Revísalo bien.</p>
+              <p class="hint" id="email-ayuda">Te enviaremos un código a este correo para confirmarlo.</p>
               <p class="error" id="email-error" aria-live="polite"></p>
             </div>
             <div class="field">
-              <label for="emailConfirm">Repite tu correo</label>
-              <input id="emailConfirm" name="emailConfirm" type="email" autocomplete="off" required aria-describedby="emailConfirm-error">
-              <p class="error" id="emailConfirm-error"></p>
+              <label for="phone">Teléfono <span class="hint">(opcional)</span></label>
+              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="809-555-0000" maxlength="12" aria-describedby="phone-error">
+              <p class="error" id="phone-error"></p>
             </div>
           </div>
-          <div class="field">
-            <label for="phone">Teléfono <span class="hint">(opcional)</span></label>
-            <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="809-555-0000" maxlength="12" aria-describedby="phone-error">
-            <p class="error" id="phone-error"></p>
-          </div>
+          <fieldset class="farmacia-buscar codigo-reg">
+            <legend>Revisa tu correo</legend>
+            <p id="codigo-texto">Te enviamos un código de 6 números a <strong id="codigo-correo"></strong>. Si no lo ves en tu bandeja, revisa la carpeta de <strong>correo no deseado</strong>.</p>
+            <div class="field">
+              <label for="codigoCorreo">Código</label>
+              <input id="codigoCorreo" name="codigoCorreo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*"  class="codigo-input" aria-describedby="codigoCorreo-error">
+              <p class="error" id="codigoCorreo-error" aria-live="polite"></p>
+            </div>
+            <p class="codigo-acciones">
+              <button type="button" class="btn-sec" id="codigo-reenviar">Enviar otro código</button>
+              <button type="button" class="btn-sec" id="codigo-cambiar">Corregir mi correo</button>
+            </p>
+            <div id="codigo-seguir" hidden>
+              <p class="hint">¿No te llega? Puedes seguir y confirmar tu correo después, dentro de la plataforma.</p>
+              <button type="button" class="btn-sec" id="codigo-sin">Seguir sin el código</button>
+            </div>
+          </fieldset>
           <div class="field" data-for="representante" hidden>
             <label for="position">Posición</label>
             <select id="position" name="position" aria-describedby="position-error">

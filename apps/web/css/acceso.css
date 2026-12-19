@@ -245,3 +245,13 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .acceso .segmentado-cargo label:has(input:checked) span, .acceso .segmentado-cargo label:has(input:checked) small { color: #fff; }
 .acceso .segmentado-cargo label:has(input:focus-visible) { outline: 3px solid var(--celeste-texto); outline-offset: 2px; }
 @media (max-width: 480px) { .acceso .segmentado-cargo { grid-template-columns: 1fr; } }
+
+/* Registro: código al correo antes de crear la cuenta */
+.codigo-reg .codigo-acciones { display: flex; flex-wrap: wrap; gap: .6rem; margin: .25rem 0 0; }
+.codigo-reg .btn-sec { font: inherit; font-weight: 600; min-height: 44px; color: var(--marino); background: #fff; border: 1.5px solid var(--marino); border-radius: 999px; padding: .55rem 1.15rem; cursor: pointer; }
+.codigo-reg .btn-sec:hover { background: var(--panel); }
+.codigo-reg .btn-sec:disabled { opacity: .55; cursor: default; }
+.codigo-reg .btn-sec:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
+.codigo-reg #codigo-seguir { display: grid; gap: .4rem; justify-items: start; margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--linea); }
+.codigo-reg #codigo-seguir[hidden] { display: none; }
+.codigo-reg .codigo-input { font-size: 1.4rem; letter-spacing: .3em; max-width: 13rem; font-variant-numeric: tabular-nums; }

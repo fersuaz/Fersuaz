@@ -18,6 +18,7 @@ export const COLECCIONES = {
   planDias: { tabla: 'plan_dias_representante', campos: ['representanteId', 'diasDentro', 'diasFuera', 'fuente', 'actualizadoPor'], json: [] },
   ventasFarmacia: { tabla: 'ventas_farmacia', campos: ['farmaciaId', 'medicamentoId', 'unidades', 'precioUnitario', 'monto', 'fecha', 'factura', 'provincia', 'municipio', 'lote', 'fuente', 'archivo', 'cargadoPor'], json: [] },
   codigosCorreo: { tabla: 'codigos_correo', campos: ['userId', 'correo', 'hash', 'expira', 'intentos', 'usadoEn', 'proposito'], json: [] },
+  codigosRegistro: { tabla: 'codigos_registro', campos: ['correo', 'hash', 'expira', 'intentos', 'usadoEn', 'verificadoEn', 'cuentaId'], json: [] },
   configuracion: { tabla: 'configuracion', campos: ['clave', 'valor', 'actualizadoPor'], json: ['valor'] },
   perfiles: { tabla: 'perfiles_viatico', campos: ['representanteId', 'residencia', 'vehiculo', 'tarifaAlimentacion', 'reembolsoPorKm', 'topeCombustible', 'publico', 'comidaDesglose', 'actualizadoPor'], json: ['residencia', 'vehiculo', 'publico', 'comidaDesglose'] },
   precios: { tabla: 'precios_combustible', campos: ['combustible', 'precioGalon', 'vigenteDesde', 'fuente', 'enlace', 'registradoPor'], json: [] },

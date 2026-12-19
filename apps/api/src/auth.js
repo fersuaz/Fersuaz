@@ -10,7 +10,8 @@ const publicUser = ({ passwordHash, ...u }) => u;
 
 /** `preregistro`: { buscar(email, role), confirmar(user, p) } — opcional, para representantes cargados por Excel. */
 /** `revisarCorreo(email, input)`: opcional; devuelve null o { mensaje, sugerencia } si el dominio no recibe correo o parece mal escrito. */
-export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNueva, registroMedico, revisarCorreo } = {}) {
+/** `pruebaCorreo`: opcional; { revisar(email, input) → { verificadoEn, fila } (o lanza si falta el código), usada(prueba, userId) }. */
+export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNueva, registroMedico, revisarCorreo, pruebaCorreo } = {}) {
   return {
     async register(input) {
       // Dependiente que elige su farmacia del catálogo: queda ligada y activa de inmediato.
@@ -43,9 +44,11 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       if (await store.findUserByEmail(data.email)) {
         throw new AuthError(409, 'Ya existe una cuenta con ese correo.', { email: 'Este correo ya está registrado. Inicia sesión.' });
       }
+      // Código al correo: se revisa después de los demás campos, para que los errores salgan en orden.
+      const prueba = pruebaCorreo ? await pruebaCorreo.revisar(data.email, input) : null;
       const { password, ...rest } = data;
       const pre = await preregistro?.buscar(data.email, data.role);
-      const user = await store.createUser({
+      let user = await store.createUser({
         ...rest, ...(pre ? { position: pre.posicion } : {}), ...(farmacia ? { farmaciaId: farmacia.id } : nueva ? { farmaciaId: nueva.id } : {}),
         // Las dependientes entran de inmediato (con farmacia del catálogo o una nueva por validar): no esperan aprobación.
         passwordHash: await hashPassword(password), status: pre || data.role === 'dependiente' ? STATUS.ACTIVO : STATUS.PENDIENTE,
@@ -53,6 +56,7 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       await store.addAudit({ action: pre ? 'registro_preaprobado' : data.role === 'dependiente' ? 'registro_dependiente_farmacia' : 'registro_solicitado', entity: 'user', entityId: user.id, after: { role: user.role, ...(pre ? { position: user.position } : {}), ...(farmacia ? { farmaciaId: farmacia.id, farmacia: farmacia.nombre } : {}), ...(nueva ? { farmaciaId: nueva.id, farmaciaNueva: nueva.nombre } : {}) } });
       if (pre) await preregistro.confirmar(user, pre);
       if (medico) await registroMedico.crear(user, { ...medico.datos, sexo: data.sexo ?? null });
+      if (prueba?.verificadoEn) { user = { ...user, ...(await store.updateUser(user.id, { correoVerificadoEn: prueba.verificadoEn })) }; await pruebaCorreo.usada(prueba, user.id); }
       return publicUser(user);
     },
 
