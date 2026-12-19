@@ -9,7 +9,7 @@ import { hashPassword } from '../src/security.js';
 import { validateRegistration } from '../src/validation.js';
 
 test('registro: cuenta de farmacia como Dependiente o Encargado', () => {
-  const base = { fullName: 'Ana Ejemplo', email: 'a@x.do', password: 'clave123456', role: 'dependiente', pharmacy: 'Farmacia Ejemplo', province: 'La Vega', acceptsPrivacy: true };
+  const base = { fullName: 'Ana Ejemplo', email: 'a@x.do', password: 'clave123456', role: 'dependiente', pharmacy: 'Farmacia Ejemplo', province: 'La Vega', acceptsPrivacy: true, phone: '8095550101' };
   assert.equal(validateRegistration({ ...base, position: 'Encargado' }).data.position, 'Encargado');
   assert.equal(validateRegistration({ ...base, position: 'dependiente' }).data.position, 'Dependiente');
   assert.equal(validateRegistration(base).data.position, 'Dependiente', 'sin cargo: Dependiente');

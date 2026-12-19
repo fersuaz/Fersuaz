@@ -8,7 +8,7 @@ import { hashPassword } from '../src/security.js';
 import { canApprove } from '../src/roles.js';
 
 const SECRET = 'test-secret-0123456789abcdef0123456789';
-const base = { fullName: '  Ana   Pérez ', email: 'Ana@Fersuaz.net', password: 'claveSegura12', acceptsPrivacy: true };
+const base = { fullName: '  Ana   Pérez ', email: 'Ana@Fersuaz.net', password: 'claveSegura12', acceptsPrivacy: true, phone: '8095550101' };
 
 test('normaliza nombre y correo', () => {
   const r = validateRegistration({ ...base, role: 'finanzas' });

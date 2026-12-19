@@ -11,7 +11,7 @@ test('registro: la dependiente siempre queda ligada a farmacia, provincia y muni
   const store = new MemoryStore(); const data = new MemoryData();
   const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
-  const reg = async (b) => { const r = await fetch(`${url}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'dependiente', fullName: 'Dependiente Ejemplo', password: 'clave123456', acceptsPrivacy: true, ...b }) }); return { status: r.status, body: await r.json() }; };
+  const reg = async (b) => { const r = await fetch(`${url}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'dependiente', fullName: 'Dependiente Ejemplo', password: 'clave123456', acceptsPrivacy: true, phone: '8095550101', ...b }) }); return { status: r.status, body: await r.json() }; };
   try {
     const sinMun = await reg({ email: 'a@x.do', pharmacy: 'Farmacia Nueva Ejemplo', province: 'Espaillat' });
     assert.equal(sinMun.status, 422); assert.ok(sinMun.body.fields.municipio);

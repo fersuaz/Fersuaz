@@ -238,7 +238,7 @@ test('notificaciones: una solicitud nueva avisa a quienes pueden aprobar, con ca
     }
     const confirmar = async (email) => { await call('POST', '/api/auth/registro/codigo', { email }); const c = enviados.findLast((m) => m.para === email).asunto.slice(0, 6); await call('POST', '/api/auth/registro/verificar', { email, codigo: c }); };
     await confirmar('rosa@ejemplo.do'); enviados.length = 0;
-    await call('POST', '/api/auth/register', { fullName: 'Rosa Ejemplo', email: 'rosa@ejemplo.do', password: 'ClaveEjemplo2026', role: 'representante', position: 'PVC', acceptsPrivacy: true });
+    await call('POST', '/api/auth/register', { fullName: 'Rosa Ejemplo', email: 'rosa@ejemplo.do', password: 'ClaveEjemplo2026', role: 'representante', position: 'PVC', acceptsPrivacy: true, phone: '8095550101' });
     await new Promise((r) => setTimeout(r, 50));
     const g = (await call('GET', '/api/notificaciones', null, tok.ger)).body;
     assert.equal(g.sinLeer, 1); assert.equal(g.items[0].enlace, '#solicitudes'); assert.equal(g.items[0].correo, 'enviado');

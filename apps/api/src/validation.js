@@ -39,7 +39,8 @@ export function validateRegistration(input = {}) {
     errors.emailConfirm = 'Los dos correos no son iguales. Escríbelo otra vez con cuidado.';
   }
 
-  if (phone && !DO_PHONE_RE.test(phone)) {
+  if (!phone) errors.phone = 'Escribe tu teléfono: 10 dígitos que empiecen por 809, 829 o 849.';
+  else if (!DO_PHONE_RE.test(phone)) {
     errors.phone = 'Usa un teléfono dominicano de 10 dígitos que empiece por 809, 829 o 849.';
   }
 
