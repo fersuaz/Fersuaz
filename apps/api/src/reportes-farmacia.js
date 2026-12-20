@@ -99,7 +99,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
 
   /** La farmacia de quien carga: la dependiente activa ligada a una farmacia del catálogo. */
   async function farmaciaDe(actor) {
-    permitir(activo(actor) && actor.role === 'dependiente', 'Solo las farmacias (sus dependientes) cargan reportes.');
+    permitir(activo(actor) && actor.role === 'dependiente' && actor.position === 'Encargado', 'Solo el encargado de la farmacia carga reportes (en PDF o Excel). Los dependientes cargan vouchers.');
     if (!actor.farmaciaId) throw new HttpError(409, 'Tu cuenta todavía no está ligada a una farmacia del catálogo. Pide a la gerencia que la ligue en Solicitudes de cuenta.');
     const f = await data.get('farmacias', actor.farmaciaId);
     if (!f) throw new HttpError(409, 'Tu farmacia ya no está en el catálogo. Pide a la gerencia que lo revise.');
@@ -149,9 +149,9 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     const archivo = input.archivo ? await leerArchivoReporte(input.archivo, e) : null;
     const monto = leerMonto(input.monto) ?? (archivo?.total > 0 ? archivo.total : null);
     if (monto == null) e.monto = archivo ? 'No pudimos leer los montos del archivo: escribe el monto total del reporte.' : 'Escribe el monto total del reporte (mayor que cero).';
-    const pags = archivo ? [] : Array.isArray(input.paginas) ? input.paginas : [];
-    if (!archivo && !pags.length) e.paginas = 'Sube al menos una página del reporte.';
-    else if (pags.length > MAX_PAGINAS) e.paginas = `Sube como máximo ${MAX_PAGINAS} páginas.`;
+    // Solo PDF o Excel: no se aceptan fotos de recetas ni de vouchers como reporte.
+    const pags = [];
+    if (!archivo && !e.archivo) e.archivo = Array.isArray(input.paginas) && input.paginas.length ? 'El reporte se sube en PDF o Excel. No se aceptan fotos de recetas ni de vouchers.' : 'Sube el reporte en PDF o Excel (.xlsx, .xls o CSV).';
     const nota = normalizeName(input.nota).slice(0, 500) || null;
     if (Object.keys(e).length) invalido(e);
     // Fechas que se cruzan con otro reporte de la misma farmacia: no se aceptan (se pagaría dos veces).

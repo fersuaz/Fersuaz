@@ -24,22 +24,25 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
   try {
     const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
     const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
-    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const dep2 = await mk('dep2', 'dependiente', { farmaciaId: f.id });
-    const suelta = await mk('suelta', 'dependiente'); const sup = await mk('sup', 'supervisor'); const fin = await mk('fin', 'finanzas');
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id, position: 'Encargado' }); const dep2 = await mk('dep2', 'dependiente', { farmaciaId: f.id, position: 'Encargado' });
+    const suelta = await mk('suelta', 'dependiente', { position: 'Encargado' }); const soloDep = await mk('solodep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor'); const fin = await mk('fin', 'finanzas');
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `p-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n, n]).toString('base64') });
-    const base = { desde: '2026-11-01', hasta: '2026-11-15', monto: '48,350.00', paginas: [{ foto: jpg(1) }, { foto: jpg(2) }] };
+    const csv = (n) => ({ tipo: 'text/csv', nombre: `r-${n}.csv`, base64: Buffer.from(`Producto,Cantidad,Precio\nArticulo ejemplo ${n},1,1\n`).toString('base64') });
+    const base = { desde: '2026-11-01', hasta: '2026-11-15', monto: '48,350.00', archivo: csv(1) };
+    assert.equal((await call('POST', '/api/reportes-farmacia', base, soloDep.t)).status, 403, 'solo el encargado');
     // Validaciones y permisos
     assert.equal((await call('POST', '/api/reportes-farmacia', base, suelta.t)).status, 409, 'sin farmacia ligada');
     assert.equal((await call('POST', '/api/reportes-farmacia', base, sup.t)).status, 403);
-    const mal = await call('POST', '/api/reportes-farmacia', { desde: '2026-11-15', hasta: '2026-11-01', monto: '0', paginas: [] }, dep.t);
-    assert.equal(mal.status, 422); assert.ok(mal.body.fields.hasta && mal.body.fields.monto && mal.body.fields.paginas);
+    const mal = await call('POST', '/api/reportes-farmacia', { desde: '2026-11-15', hasta: '2026-11-01', monto: '0' }, dep.t);
+    assert.equal(mal.status, 422); assert.ok(mal.body.fields.hasta && mal.body.fields.monto && mal.body.fields.archivo);
     assert.equal((await call('POST', '/api/reportes-farmacia', { ...base, hasta: '2026-11-25' }, dep.t)).status, 422, 'fecha futura');
-    assert.equal((await call('POST', '/api/reportes-farmacia', { ...base, paginas: [{ foto: jpg(1) }, { foto: jpg(1) }] }, dep.t)).status, 422, 'misma página dos veces');
+    const foto = await call('POST', '/api/reportes-farmacia', { ...base, archivo: undefined, paginas: [{ foto: jpg(1) }] }, dep.t);
+    assert.equal(foto.status, 422, 'no se aceptan fotos'); assert.match(foto.body.fields.archivo, /No se aceptan fotos/);
     // Carga
     const c = await call('POST', '/api/reportes-farmacia', base, dep.t);
     assert.equal(c.status, 201, JSON.stringify(c.body));
-    assert.deepEqual([c.body.item.montoDeclarado, c.body.item.estado, c.body.item.paginas.length], [48350, 'pendiente', 2]);
-    assert.equal((await call('POST', '/api/reportes-farmacia', { ...base, paginas: [{ foto: jpg(2) }] }, dep2.t)).status, 409, 'página ya cargada en otro reporte');
+    assert.deepEqual([c.body.item.montoDeclarado, c.body.item.estado, c.body.item.paginas.length], [48350, 'pendiente', 1]);
+    assert.equal((await call('POST', '/api/reportes-farmacia', { ...base, desde: '2026-11-16', hasta: '2026-11-17' }, dep2.t)).status, 409, 'archivo ya cargado en otro reporte');
     // Otra dependiente de la misma farmacia ve el reporte; la de otra farmacia, no
     assert.equal((await call('GET', '/api/reportes-farmacia', null, dep2.t)).body.items.length, 1);
     // Un voucher aprobado en el período: aviso para quien revisa
@@ -75,7 +78,7 @@ test('reporte de farmacia: carga, aviso de vouchers, aprobar con monto corregido
     const rp = (await call('GET', '/api/finanzas/reporte?estado=pagado&tipo=farmacia', null, fin.t)).body.items.find((x) => x.id === `reporte:${id}`);
     const re = (await data.get('reportesFarmacia', id));
     assert.deepEqual([rp.fechaCarga, rp.fechaAprobacion, rp.fechaPago, rp.neto], [hoyRD(new Date(re.createdAt)), hoyRD(new Date(re.decididoAt)), hoyRD(new Date(re.pagadoAt)), 4215]);
-    const c2 = await call('POST', '/api/reportes-farmacia', { ...base, desde: '2026-11-16', hasta: '2026-11-19', paginas: [{ foto: jpg(5) }] }, dep2.t);
+    const c2 = await call('POST', '/api/reportes-farmacia', { ...base, desde: '2026-11-16', hasta: '2026-11-19', archivo: csv(5) }, dep2.t);
     // Rechazo sin motivo: queda con el motivo por defecto
     const rz = (await call('POST', `/api/reportes-farmacia/${c2.body.item.id}/rechazar`, {}, fin.t)).body.item;
     assert.deepEqual([rz.estado, rz.motivo], ['rechazado', 'Reporte rechazado por FERSUAZ']);
@@ -90,11 +93,11 @@ test('reporte de farmacia: la revisión agrega los medicamentos que movió; al a
   try {
     const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
     const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
-    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor'); const ger = await mk('ger', 'gerencia');
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id, position: 'Encargado' }); const sup = await mk('sup', 'supervisor'); const ger = await mk('ger', 'gerencia');
     const acet = await data.insert('medicamentos', { nombre: 'Acetafer', presentacion: '750 mg x100', precio: 39, unidadesPorCaja: 100, activo: true, estado: 'activo' });
     const ser = await data.insert('medicamentos', { nombre: 'Serenus', presentacion: '25 mg x30', precio: 26.33, activo: true, estado: 'activo' });
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `p-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n, 9]).toString('base64') });
-    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '540.79', paginas: [{ foto: jpg(3) }] }, dep.t)).body.item.id;
+    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '540.79', archivo: { tipo: 'text/csv', nombre: 'r-3.csv', base64: Buffer.from('Producto,Cantidad,Precio\nArticulo ejemplo 3,1,1\n').toString('base64') } }, dep.t)).body.item.id;
     // Medicamentos: solo la revisión, con las reglas de un voucher
     const items = [{ medicamentoId: acet.id, forma: 'caja', cantidad: 4, precio: 39 }, { medicamentoId: ser.id, forma: 'caja', cantidad: 5, precio: 26.33 }];
     assert.equal((await call('POST', `/api/reportes-farmacia/${id}/medicamentos`, { items }, dep.t)).status, 403, 'la farmacia no los cambia');
@@ -143,11 +146,11 @@ test('reporte de farmacia en PDF con texto: el sistema propone los medicamentos'
   try {
     const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
     const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
-    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor');
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id, position: 'Encargado' }); const sup = await mk('sup', 'supervisor');
     const acet = await data.insert('medicamentos', { nombre: 'Acetafer', presentacion: '750 mg x100', precio: 39, activo: true, estado: 'activo' });
     const ser = await data.insert('medicamentos', { nombre: 'Serenus', presentacion: '25 mg x30', precio: 26.33, activo: true, estado: 'activo' });
     const pdf = pdfTexto(['FARMACIA EJEMPLO, VENTAS DEL PERIODO', 'Acetafer 750mg x100 CAPSULA', '4.00 39.00 0.00 156.00', 'Enalapril 20mg x100 TABLETA', '10.00 12.60 0.00 126.00', 'Serenus 25mg x30 COMPRIMIDO', '5.00 26.33 0.00 131.65', 'Total a Pagar: 413.65']);
-    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '413.65', paginas: [{ foto: { tipo: 'application/pdf', nombre: 'reporte.pdf', base64: pdf.toString('base64') } }] }, dep.t)).body.item.id;
+    const id = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-15', monto: '413.65', archivo: { tipo: 'application/pdf', nombre: 'reporte.pdf', base64: pdf.toString('base64') } }, dep.t)).body.item.id;
     assert.equal((await call('GET', `/api/reportes-farmacia/${id}/leer`, null, dep.t)).status, 403, 'solo la revisión');
     const l = (await call('GET', `/api/reportes-farmacia/${id}/leer`, null, sup.t)).body;
     assert.deepEqual(l.items.map((x) => [x.medicamentoId, x.cantidad, x.precio]), [[acet.id, 4, 39], [ser.id, 5, 26.33]], 'solo los de FERSUAZ (Enalapril no está en el catálogo)');
@@ -174,9 +177,9 @@ test('reporte de farmacia: no se aceptan fechas que se cruzan con otro reporte d
   try {
     const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
     const mk = async (k, role, extra = {}) => { await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token; };
-    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id }); const sup = await mk('sup', 'supervisor');
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id, position: 'Encargado' }); const sup = await mk('sup', 'supervisor');
     const jpg = (n) => ({ tipo: 'image/jpeg', nombre: `p-${n}.jpg`, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, n, n, n, n]).toString('base64') });
-    const sube = (desde, hasta, n) => call('POST', '/api/reportes-farmacia', { desde, hasta, monto: '1,000', paginas: [{ foto: jpg(n) }] }, dep);
+    const sube = (desde, hasta, n) => call('POST', '/api/reportes-farmacia', { desde, hasta, monto: '1,000', archivo: { tipo: 'text/csv', nombre: `r-${n}.csv`, base64: Buffer.from(`Producto,Cantidad,Precio\nArticulo ejemplo ${n},1,1\n`).toString('base64') } }, dep);
     assert.equal((await sube('2026-12-01', '2026-12-10', 1)).status, 201);
     const cruz = await sube('2026-12-05', '2026-12-15', 2);
     assert.equal(cruz.status, 409); assert.match(cruz.body.error, /empezar el 11 de diciembre/);
