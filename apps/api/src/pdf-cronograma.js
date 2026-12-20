@@ -6,9 +6,9 @@
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
-const LOGO = (() => { try { return readFileSync(new URL('./datos/logo-fersuaz-blanco-navy.jpg', import.meta.url)); } catch { return null; } })();
-const A4 = { w: 595.28, h: 841.89 }; const M = 42;
-const COLOR = { marino: [0, 52, 99], celeste: [48, 133, 172], tinta: [15, 42, 68], secundario: [82, 103, 122], linea: [199, 214, 227], panel: [233, 240, 246], blanco: [255, 255, 255] };
+export const LOGO = (() => { try { return readFileSync(new URL('./datos/logo-fersuaz-blanco-navy.jpg', import.meta.url)); } catch { return null; } })();
+export const A4 = { w: 595.28, h: 841.89 }; export const M = 42;
+export const COLOR = { marino: [0, 52, 99], celeste: [48, 133, 172], tinta: [15, 42, 68], secundario: [82, 103, 122], linea: [199, 214, 227], panel: [233, 240, 246], blanco: [255, 255, 255] };
 
 // Anchos de Helvetica (milésimas de em) para ASCII 32-126; las letras con tilde usan el de su letra base.
 const ANCHOS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015,
@@ -40,7 +40,7 @@ export function partir(t, size, ancho, negrita = false) {
 }
 // Texto a WinAnsi (cp1252) escapado para un string de PDF.
 const WIN = { '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99 };
-function pdfStr(t) {
+export function pdfStr(t) {
   let s = '';
   for (const ch of String(t)) {
     const c = ch.codePointAt(0); const b = c < 256 ? c : WIN[ch] ?? 0x3f;
@@ -50,9 +50,9 @@ function pdfStr(t) {
   }
   return `(${s})`;
 }
-const rgb = ([r, g, b]) => `${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)}`;
+export const rgb = ([r, g, b]) => `${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)}`;
 /** Tamaño de un JPEG (marcador SOF). */
-function tamJpeg(buf) {
+export function tamJpeg(buf) {
   let i = 2;
   while (i < buf.length) {
     if (buf[i] !== 0xff) { i++; continue; }
@@ -138,17 +138,22 @@ export function pdfCronograma(c, { generado = new Date() } = {}) {
     p.push(`BT /F1 8 Tf ${rgb(COLOR.secundario)} rg ${(A4.w - M - anchoTexto(der, 8)).toFixed(2)} 32 Td ${pdfStr(der)} Tj ET`);
   });
 
-  // Objetos del PDF
+  return ensamblarPdf(paginas);
+}
+
+/** Arma el PDF con las páginas (operaciones de dibujo de cada una), las fuentes Helvetica y el logo como /Logo. */
+export function ensamblarPdf(paginas, { ancho = A4.w, alto = A4.h } = {}) {
   const objs = []; const add = (o) => { objs.push(o); return objs.length; };
   const catalogo = add(null); const pagesId = add(null);
   const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const logo = LOGO ? tamJpeg(LOGO) : null;
   const img = logo ? add({ dict: `<< /Type /XObject /Subtype /Image /Width ${logo.w} /Height ${logo.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${LOGO.length} >>`, stream: LOGO }) : null;
   const kids = [];
   for (const p of paginas) {
     const data = deflateSync(Buffer.from(p.join('\n'), 'latin1'));
     const cont = add({ dict: `<< /Length ${data.length} /Filter /FlateDecode >>`, stream: data });
-    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4.w} ${A4.h}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${img ? ` /XObject << /Logo ${img} 0 R >>` : ''} >> /Contents ${cont} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${ancho} ${alto}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${img ? ` /XObject << /Logo ${img} 0 R >>` : ''} >> /Contents ${cont} 0 R >>`));
   }
   objs[catalogo - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R /Lang (es-DO) >>`;
   objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
