@@ -62,6 +62,7 @@ import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
+import { createSalud } from './salud.js';
 import { createCuentasPrueba } from './cuentas-prueba.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
@@ -298,6 +299,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return s ? store.findUserById(s.sub) : null;
   }
 
+  const salud = createSalud({ data, ahora: now ?? (() => new Date()) });
   const verifCorreo = createVerificacionCorreo({ store, data, correo, secreto: sessionSecret, sitio, ahora: now ?? (() => new Date()) });
   // [método, patrón, manejador(ctx), { auth, limite }]
   const R = [];
@@ -624,6 +626,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Dependientes: vouchers y comisiones
   ruta('GET', '/api/vouchers', async ({ me, q }) => ({ items: await c.vouchers.listar(me, { estado: q.get('estado') || undefined, dependienteId: q.get('dependienteId') || undefined }) }));
+  ruta('GET', '/api/salud/resumen', async ({ me, q }) => {
+    if (me.role !== 'administrador') throw new AuthError(403, 'Solo la administración.');
+    return salud.resumen(/^\d{4}-\d{2}-\d{2}$/.test(q.get('dia') ?? '') ? q.get('dia') : hoyRD(now ? now() : new Date()));
+  });
   ruta('GET', '/api/vouchers/fuera-periodo', async ({ me }) => c.vouchers.fueraPeriodo(me));
   ruta('POST', '/api/vouchers/fuera-periodo/rechazar', async ({ me }) => c.vouchers.rechazarFueraPeriodo(me));
   ruta('GET', '/api/vouchers/fechas-carga', async ({ me, q }) => c.vouchers.fechasCarga(me, q.get('dependienteId') || undefined));
@@ -1060,7 +1066,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
   ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, salud, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });
@@ -1112,7 +1118,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const manejador = async (req, res) => {
     // Consultas lentas (más de 1.5 s) quedan en el registro del servidor para encontrarlas a tiempo. Sin datos personales.
     const t0 = Date.now();
-    res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); });
+    res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); salud.registrar({ metodo: req.method, url: req.url, estado: res.statusCode, ms }); });
     const origin = req.headers.origin;
     res.aceptaCodificacion = String(req.headers['accept-encoding'] ?? '');
     const url = new URL(req.url, 'http://localhost');
