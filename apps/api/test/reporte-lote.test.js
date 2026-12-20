@@ -37,8 +37,7 @@ test('lote de pagos: completos y pendientes de cuenta, PDF y Excel, correos de d
     assert.equal((await call('GET', '/api/finanzas/lote', null, ts)).status, 403, 'supervisión no lo ve');
     const l = (await call('GET', '/api/finanzas/lote', null, tf)).body;
     assert.deepEqual([l.totales.listos, l.totales.completos, l.totales.pendientes, l.totales.netoCompletos, l.totales.netoPendientes], [2, 1, 1, 1000, 500]);
-    assert.equal(l.listos[0].cuentaFin, '2223', 'solo los últimos 4 dígitos');
-    assert.ok(!JSON.stringify(l).includes('7001112223'), 'el número completo no sale en el lote');
+    assert.deepEqual([l.listos[0].numero, l.listos[0].titular], ['7001112223', 'Farmacia Ejemplo SRL'], 'cuenta completa: sin ella no se puede pagar');
     assert.equal(l.pendientes[0].falta, 'No tiene cuenta de banco');
 
     // 2) PDF y Excel.
@@ -49,6 +48,7 @@ test('lote de pagos: completos y pendientes de cuenta, PDF y Excel, correos de d
     const filas = leerFilas(xl.body, 'lote.xlsx').map((f) => f.celdas);
     assert.deepEqual(filas[0], ['Concepto', 'Cantidad', 'Neto']);
     assert.deepEqual(filas.slice(1).map((f) => f.slice(0, 2)), [['Listos para pagar', '2'], ['Con cuenta completa', '1'], ['Pendientes de cuenta', '1']]);
+    assert.ok(xl.body.length > 0);
 
     // 3) Correos de directivos: validación, guardado y prueba.
     assert.equal((await call('POST', '/api/finanzas/lote/envio', { correos: ['no-es-correo'] }, tf)).status, 422);

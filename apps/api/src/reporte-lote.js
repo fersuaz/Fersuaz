@@ -1,6 +1,7 @@
 // Reporte del lote de pagos (aprobado el 20/12/2026): lo listo para pagar separado en «con cuenta completa» y
 // «pendientes de cuenta» (trazabilidad), en PDF y Excel, y envío automático a los correos de directivos.
-// Nunca paga: solo informa. Los números de cuenta van con los últimos 4 dígitos en lo que sale por correo.
+// Nunca paga: solo informa. Los números de cuenta van completos (decisión de la gerencia, 20/12/2026: sin ellos no se
+// puede pagar). Solo lo ven la administración, la gerencia, finanzas y los correos de directivos que ellos agregan.
 import { AuthError as HttpError } from './auth.js';
 import { pdfLotePagos } from './pdf-pagos.js';
 import { libroXlsx } from './xlsx.js';
@@ -42,7 +43,7 @@ export function createReporteLote({ data, users, finanzas, correo, notificar, au
     const hoy = hoyRD(ahora());
     const dias = (f) => (f ? Math.max(0, Math.round((Date.parse(`${hoy}T12:00:00Z`) - Date.parse(`${f}T12:00:00Z`)) / 86400000)) : null);
     const filas = r.items.map((x) => ({ beneficiarioClave: x.beneficiarioClave, beneficiario: x.beneficiario, tipo: x.tipo, tipoNombre: x.tipoNombre, periodo: x.periodo,
-      banco: x.banco, tipoCuenta: x.tipoCuenta, cuentaFin: x.numero ? String(x.numero).replace(/\D/g, '').slice(-4) : null, titular: x.titular ?? null,
+      banco: x.banco, tipoCuenta: x.tipoCuenta, numero: x.numero ?? null, titular: x.titular ?? null, identificacion: x.identificacion ?? null,
       neto: r2(x.neto), falta: faltaCuenta(x), quien: quienAgrega(x), dias: dias(x.fechaAprobacion), perfil: x.perfil ?? null }));
     const listos = filas.filter((f) => !f.falta); const pendientes = filas.filter((f) => f.falta).sort((a, b) => (b.dias ?? 0) - (a.dias ?? 0));
     const suma = (xs) => r2(xs.reduce((t, f) => t + f.neto, 0));
@@ -58,8 +59,8 @@ export function createReporteLote({ data, users, finanzas, correo, notificar, au
     const xlsx = libroXlsx([
       { nombre: 'Resumen', columnas: [{ titulo: 'Concepto', ancho: 32 }, { titulo: 'Cantidad', ancho: 12 }, { titulo: 'Neto', ancho: 18, moneda: true }],
         filas: [['Listos para pagar', x.totales.listos, x.totales.netoListos], ['Con cuenta completa', x.totales.completos, x.totales.netoCompletos], ['Pendientes de cuenta', x.totales.pendientes, x.totales.netoPendientes]] },
-      { nombre: 'Con cuenta completa', columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Tipo', ancho: 24 }, { titulo: 'Concepto', ancho: 42 }, { titulo: 'Banco', ancho: 18 }, { titulo: 'Tipo de cuenta', ancho: 16 }, { titulo: 'Cuenta (últimos 4)', ancho: 18 }, { titulo: 'Neto', ancho: 16, moneda: true }],
-        filas: x.listos.map((f) => [f.beneficiario, f.tipoNombre, f.periodo, f.banco, f.tipoCuenta, f.cuentaFin ? `···${f.cuentaFin}` : '', f.neto]) },
+      { nombre: 'Con cuenta completa', columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Tipo', ancho: 24 }, { titulo: 'Concepto', ancho: 42 }, { titulo: 'Banco', ancho: 18 }, { titulo: 'Tipo de cuenta', ancho: 16 }, { titulo: 'Número de cuenta', ancho: 20 }, { titulo: 'Titular', ancho: 30 }, { titulo: 'Cédula o RNC', ancho: 16 }, { titulo: 'Neto', ancho: 16, moneda: true }],
+        filas: x.listos.map((f) => [f.beneficiario, f.tipoNombre, f.periodo, f.banco, f.tipoCuenta, f.numero ? String(f.numero) : '', f.titular ?? '', f.identificacion ?? '', f.neto]) },
       { nombre: 'Pendientes de cuenta', columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Tipo', ancho: 24 }, { titulo: 'Concepto', ancho: 42 }, { titulo: 'Qué falta', ancho: 34 }, { titulo: 'Lo agrega', ancho: 36 }, { titulo: 'Días esperando', ancho: 15 }, { titulo: 'Monto', ancho: 16, moneda: true }],
         filas: x.pendientes.map((f) => [f.beneficiario, f.tipoNombre, f.periodo, f.falta, f.quien, f.dias ?? '', f.neto]) },
     ]);
@@ -80,7 +81,7 @@ export function createReporteLote({ data, users, finanzas, correo, notificar, au
       motivo === 'pago' ? 'Finanzas registró pagos. Esto es lo que queda en el lote:' : `${l.titulo}: ${t.listos} pagos por ${RD(t.netoListos)}.`,
       `• Con cuenta completa: ${t.completos} (${RD(t.netoCompletos)}). Se pueden pagar.`,
       `• Pendientes de cuenta: ${t.pendientes} (${RD(t.netoPendientes)}). Esperan que agreguen o completen su cuenta.`,
-      '', 'Adjuntamos el detalle en PDF y Excel. Por seguridad, las cuentas van con los últimos 4 dígitos; el número completo está en FERSUAZ.NET.', '', 'FERSUAZ.NET (aviso automático)',
+      '', 'Adjuntamos el detalle en PDF y Excel, con las cuentas completas para hacer las transferencias. Es información confidencial: no la reenvíes fuera de la dirección y finanzas.', '', 'FERSUAZ.NET (aviso automático)',
     ].join('\n');
     let enviados = 0; const errores = [];
     for (const para of c.correos) {

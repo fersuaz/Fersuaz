@@ -8,7 +8,7 @@ const N = (n) => Number(n || 0).toLocaleString('es-DO');
 
 /**
  * Pura (salvo el logo). `l`: { titulo, generado, listos: [...], pendientes: [...], totales }.
- * Cada fila: { beneficiario, tipoNombre, periodo, banco, tipoCuenta, cuentaFin, neto, falta, dias }.
+ * Cada fila: { beneficiario, tipoNombre, periodo, banco, tipoCuenta, numero, titular, identificacion, neto, falta, dias }.
  */
 export function pdfLotePagos(l, { generado = new Date() } = {}) {
   const paginas = []; let ops = []; let y = 0;
@@ -60,9 +60,10 @@ export function pdfLotePagos(l, { generado = new Date() } = {}) {
     }
     y -= 8;
   };
-  tablaDe(`Con cuenta completa (${N(t.completos)})`, 'Se pueden pagar en lote desde «Por pagar». Por seguridad, aquí solo van los últimos 4 dígitos de la cuenta; el número completo está en FERSUAZ.NET.',
-    [{ t: 'Beneficiario', w: 190, v: (f) => f.beneficiario, negrita: true }, { t: 'Tipo', w: 120, v: (f) => f.tipoNombre }, { t: 'Concepto', w: 210, v: (f) => f.periodo },
-      { t: 'Cuenta', w: 140, v: (f) => [f.banco, f.tipoCuenta, f.cuentaFin ? `···${f.cuentaFin}` : null].filter(Boolean).join(' · ') }, { t: 'Neto', w: 97.89, num: true, v: (f) => RD(f.neto) }],
+  tablaDe(`Con cuenta completa (${N(t.completos)})`, 'Se pueden pagar en lote desde «Por pagar». Datos bancarios completos: documento confidencial.',
+    [{ t: 'Beneficiario', w: 150, v: (f) => f.beneficiario, negrita: true }, { t: 'Concepto', w: 170, v: (f) => `${f.tipoNombre} · ${f.periodo}` },
+      { t: 'Banco y tipo', w: 110, v: (f) => [f.banco, f.tipoCuenta].filter(Boolean).join(' · ') }, { t: 'Número de cuenta', w: 105, v: (f) => (f.numero ? String(f.numero) : '—'), negrita: true },
+      { t: 'Titular y cédula/RNC', w: 140, v: (f) => [f.titular, f.identificacion].filter(Boolean).join(' · ') || '—' }, { t: 'Neto', w: 82.89, num: true, v: (f) => RD(f.neto) }],
     l.listos, 'No hay pagos con cuenta completa.');
   tablaDe(`Pendientes de cuenta (${N(t.pendientes)})`, 'No se pagan hasta que agreguen o completen su cuenta de banco. No se pierden: pasan al lote siguiente.',
     [{ t: 'Beneficiario', w: 190, v: (f) => f.beneficiario, negrita: true }, { t: 'Tipo', w: 120, v: (f) => f.tipoNombre }, { t: 'Concepto', w: 180, v: (f) => f.periodo },

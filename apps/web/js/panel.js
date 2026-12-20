@@ -9310,7 +9310,7 @@ async function cajaLotePagos() {
   const opcion = (v, titulo, texto) => { const r = h('input', { type: 'radio', name: 'lote-cuando', value: v }); r.checked = cuando === v; r.addEventListener('change', () => { cuando = v; guardar(); }); return h('label', { class: 'lote-op' }, r, h('span', {}, h('strong', {}, titulo), h('small', { class: 'hint', style: 'display:block' }, texto))); };
   const ultimo = env.ultimoEnvio ? `Último envío: ${new Date(env.ultimoEnvio.fecha).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo', dateStyle: 'medium', timeStyle: 'short' })} (${env.ultimoEnvio.motivo === 'prueba' ? 'prueba' : env.ultimoEnvio.motivo === 'pago' ? 'al pagar' : 'con el lote'}), a ${fmtN.format(env.ultimoEnvio.enviados)} correo(s).` : 'Todavía no se ha enviado.';
   const envio = h('details', { class: 'lote-envio' }, resumenEnvio,
-    h('p', { class: 'hint' }, 'Les llega un correo con el PDF y el Excel del lote, también con los pendientes de cuenta. Por seguridad, las cuentas van con los últimos 4 dígitos.'),
+    h('p', { class: 'hint' }, 'Les llega un correo con el PDF y el Excel del lote, también con los pendientes de cuenta. Las cuentas van completas para poder transferir: agrega solo correos de la dirección y finanzas.'),
     env.correoActivo ? null : h('p', { class: 'aviso' }, 'El envío de correos (Amazon SES) no está activo: la lista se guarda, pero no saldrá nada hasta activarlo.'),
     chips, form, msg,
     h('div', { class: 'lote-cuando', role: 'radiogroup', 'aria-label': 'Cuándo se envía' }, opcion('lote', 'Con el lote', 'El primer día laboral de cada mes, cuando el lote queda armado.'), opcion('lote_y_pago', 'Con el lote y al pagar', 'También cuando finanzas registra pagos en lote, con lo que quedó pendiente.')),
