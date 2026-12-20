@@ -9273,6 +9273,59 @@ async function perfilBeneficiario(x) {
   if (cancelar) cancelar.hidden = false;
   if (accion && (await accion())) router();
 }
+/**
+ * Lote de pagos (20/12/2026): de lo listo para pagar, cuántos tienen la cuenta completa y cuántos esperan su cuenta
+ * (con qué les falta, para trazabilidad), PDF y Excel, y los correos de directivos que lo reciben solos.
+ */
+async function cajaLotePagos() {
+  let l; let env;
+  try { [l, env] = await Promise.all([api('GET', '/api/finanzas/lote'), api('GET', '/api/finanzas/lote/envio')]); } catch { return null; }
+  const t = l.totales;
+  const bajar = async (tipo) => {
+    try {
+      const res = await fetch(`${API}/api/finanzas/lote/${tipo}`, { headers: { authorization: `Bearer ${token()}` } });
+      if (!res.ok) throw new Error('No se pudo descargar el archivo.');
+      const url = URL.createObjectURL(await res.blob()); const a = h('a', { href: url, download: `Reporte-pagos-${l.fecha.slice(0, 7)}.${tipo}` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { aviso(e.message, 'error'); }
+  };
+  const pct = t.listos ? Math.round((t.completos / t.listos) * 100) : 0;
+  const cifra = (k, n, sub, alerta) => h('div', { class: `fr-cifra${alerta ? ' alerta' : ''}` }, h('dt', {}, k), h('dd', {}, fmtN.format(n)), h('p', {}, sub));
+  const pendientes = l.pendientes.length ? h('details', { class: 'lote-pend' }, h('summary', {}, `Ver los ${fmtN.format(t.pendientes)} pendientes de cuenta`),
+    tabla([{ t: 'Beneficiario', v: (x) => [h('strong', {}, x.beneficiario), h('small', { class: 'hint', style: 'display:block' }, x.tipoNombre)] }, { t: 'Concepto', v: (x) => x.periodo },
+      { t: 'Qué falta', v: (x) => [h('span', { class: 'chip pendiente' }, x.falta), h('small', { class: 'hint', style: 'display:block' }, `Lo agrega: ${x.quien}`)] },
+      { t: 'Esperando', v: (x) => (x.dias != null ? `${fmtN.format(x.dias)} días` : '—') }, { t: 'Monto', num: true, v: (x) => RD(x.neto) },
+      { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; try { const r = await api('POST', '/api/finanzas/lote/recordar', { clave: x.beneficiarioClave }); aviso(r.avisados ? `Listo: se le recordó a ${x.beneficiario} por campana y correo.` : `${x.beneficiario} no tiene usuario en FERSUAZ.NET: llámale o agrega la cuenta desde su perfil.`, r.avisados ? 'ok' : 'error'); } catch (er) { aviso(er.message, 'error'); } } }, 'Recordarle') }],
+    l.pendientes, ['', ''])) : null;
+  // Correos de directivos
+  let correos = [...env.correos]; let cuando = env.cuando;
+  const chips = h('div', { class: 'lote-correos', 'aria-live': 'polite' });
+  const msg = h('p', { class: 'msg-error', role: 'alert' });
+  const guardar = async () => { try { const r = await api('POST', '/api/finanzas/lote/envio', { correos, cuando }); correos = r.correos; cuando = r.cuando; pintar(); msg.textContent = ''; } catch (e) { msg.textContent = e.message; } };
+  const resumenEnvio = h('summary', {});
+  const pintar = () => { resumenEnvio.textContent = `Envío automático a directivos (${fmtN.format(correos.length)} correo${correos.length === 1 ? '' : 's'})`; chips.replaceChildren(...(correos.length ? correos.map((c) => h('span', { class: 'lote-correo' }, c, h('button', { type: 'button', 'aria-label': `Quitar ${c}`, onclick: () => { correos = correos.filter((x) => x !== c); guardar(); } }, '×'))) : [h('span', { class: 'hint' }, 'Todavía no hay correos: agrega el de cada directivo que debe recibirlo.')])); };
+  pintar();
+  const nuevo = h('input', { type: 'email', id: 'lote-nuevo', placeholder: 'directivo@fersuaz.net', autocomplete: 'off' });
+  const form = h('form', { class: 'lote-agregar' }, h('label', { for: 'lote-nuevo', class: 'hint' }, 'Agregar un correo'), nuevo, h('button', { class: 'btn', type: 'submit' }, 'Agregar'));
+  form.addEventListener('submit', (e) => { e.preventDefault(); const v = nuevo.value.trim().toLowerCase(); if (!v) return; if (correos.includes(v)) { msg.textContent = 'Ese correo ya está en la lista.'; return; } correos = [...correos, v]; nuevo.value = ''; guardar(); });
+  const opcion = (v, titulo, texto) => { const r = h('input', { type: 'radio', name: 'lote-cuando', value: v }); r.checked = cuando === v; r.addEventListener('change', () => { cuando = v; guardar(); }); return h('label', { class: 'lote-op' }, r, h('span', {}, h('strong', {}, titulo), h('small', { class: 'hint', style: 'display:block' }, texto))); };
+  const ultimo = env.ultimoEnvio ? `Último envío: ${new Date(env.ultimoEnvio.fecha).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo', dateStyle: 'medium', timeStyle: 'short' })} (${env.ultimoEnvio.motivo === 'prueba' ? 'prueba' : env.ultimoEnvio.motivo === 'pago' ? 'al pagar' : 'con el lote'}), a ${fmtN.format(env.ultimoEnvio.enviados)} correo(s).` : 'Todavía no se ha enviado.';
+  const envio = h('details', { class: 'lote-envio' }, resumenEnvio,
+    h('p', { class: 'hint' }, 'Les llega un correo con el PDF y el Excel del lote, también con los pendientes de cuenta. Por seguridad, las cuentas van con los últimos 4 dígitos.'),
+    env.correoActivo ? null : h('p', { class: 'aviso' }, 'El envío de correos (Amazon SES) no está activo: la lista se guarda, pero no saldrá nada hasta activarlo.'),
+    chips, form, msg,
+    h('div', { class: 'lote-cuando', role: 'radiogroup', 'aria-label': 'Cuándo se envía' }, opcion('lote', 'Con el lote', 'El primer día laboral de cada mes, cuando el lote queda armado.'), opcion('lote_y_pago', 'Con el lote y al pagar', 'También cuando finanzas registra pagos en lote, con lo que quedó pendiente.')),
+    h('div', { class: 'acciones' }, h('span', { class: 'hint' }, ultimo),
+      h('button', { class: 'btn-sec', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const r = await api('POST', '/api/finanzas/lote/envio/prueba'); aviso(r.enviados ? `Prueba enviada a ${fmtN.format(r.enviados)} correo(s).` : r.motivo === 'sin_correos' ? 'Agrega al menos un correo.' : 'El envío de correos no está activo.', r.enviados ? 'ok' : 'error'); } catch (er) { aviso(er.message, 'error'); } b.disabled = false; } }, 'Enviar una prueba ahora')));
+  return h('section', { class: 'tarjeta lote-pagos', 'aria-labelledby': 'lote-t' },
+    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'lote-t' }, l.titulo),
+      h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('pdf') }, 'Descargar PDF'), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('xlsx') }, 'Descargar Excel'))),
+    t.listos ? [
+      h('dl', { class: 'fr-com-cifras' }, cifra('Listos para pagar', t.listos, RD(t.netoListos)), cifra('Con cuenta completa', t.completos, `${RD(t.netoCompletos)} · se pueden pagar`), cifra('Pendientes de cuenta', t.pendientes, `${RD(t.netoPendientes)} · esperan su cuenta`, t.pendientes > 0)),
+      h('div', { class: 'fr-avance', role: 'img', 'aria-label': `${pct} % con la cuenta completa` }, h('span', { style: `width:${pct}%` })),
+      pendientes,
+    ] : h('p', { class: 'vacio-txt' }, 'No hay pagos listos en este momento.'),
+    envio);
+}
 V.finReporte = async () => {
   const estado = ['por_pagar', 'por_venir', 'pagado'].includes(param('estado')) ? param('estado') : 'todo';
   const TIPOS = [['todos', 'Todos'], ['farmacia', 'Reportes de farmacia'], ['dependiente', 'Vouchers de dependientes'], ['anual', 'Aporte anual'], ['mensual', 'Aporte mensual'], ['rango', 'Aporte por rango']];
@@ -9415,8 +9468,9 @@ V.finReporte = async () => {
       h('small', { class: 'hint' }, puedePagar ? 'Marca los beneficiarios (o todo) y paga de una vez, o exclúyelos del pago. Solo se paga lo listo y con cuenta de banco.' : 'Marca la casilla de cada beneficiario que no se debe pagar.')) : null,
     tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch , resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para pagar uno por uno, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
+  const lote = estado !== 'pagado' ? await cajaLotePagos() : null;
   return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
-    filtros, comisiones, transferir, excluidosCaja);
+    filtros, lote, comisiones, transferir, excluidosCaja);
 };
 V.finPendientes = async () => {
   const d = await api('GET', '/api/finanzas/panel');

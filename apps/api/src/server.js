@@ -63,6 +63,7 @@ import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
 import { createSalud } from './salud.js';
+import { createReporteLote } from './reporte-lote.js';
 import { createCuentasPrueba } from './cuentas-prueba.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
@@ -698,7 +699,20 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Reporte de pagos (con datos bancarios) y pago de comisiones de dependientes.
   ruta('GET', '/api/finanzas/reporte', async ({ me, q }) => finanzas.reporte(me, { estado: q.get('estado') || 'por_pagar', tipo: q.get('tipo') || 'todos', mes: q.get('mes') || null }));
   ruta('POST', '/api/finanzas/excluidos', async ({ me, body }) => finanzas.excluirDelPago(me, body ?? {}));
-  ruta('POST', '/api/finanzas/pagar-lote', async ({ me, body }) => finanzas.pagarLote(me, body ?? {}));
+  // Lote de pagos: completos y pendientes de cuenta, PDF, Excel y envío a directivos (20/12/2026).
+  const reporteLote = createReporteLote({ data, users: store, finanzas, correo, notificar: (id, m, o) => n.notificar(id, m, o), audit: (e) => store.addAudit(e), ahora: now ?? (() => new Date()) });
+  ruta('GET', '/api/finanzas/lote', async ({ me }) => { await reporteLote.verConfig(me); return reporteLote.lote(); });
+  ruta('GET', /^\/api\/finanzas\/lote\/(pdf|xlsx)$/, async ({ me, p }) => ({ raw: await reporteLote.descargar(me, p[1]) }));
+  ruta('GET', '/api/finanzas/lote/envio', async ({ me }) => reporteLote.verConfig(me));
+  ruta('POST', '/api/finanzas/lote/envio', async ({ me, body }) => reporteLote.guardarConfig(me, body ?? {}));
+  ruta('POST', '/api/finanzas/lote/envio/prueba', async ({ me }) => reporteLote.prueba(me));
+  ruta('POST', '/api/finanzas/lote/recordar', async ({ me, body }) => reporteLote.recordar(me, String(body?.clave ?? '')));
+  ruta('POST', '/api/finanzas/pagar-lote', async ({ me, body }) => {
+    const r = await finanzas.pagarLote(me, body ?? {});
+    // Si la lista de directivos lo pidió, también reciben el reporte cuando se registran pagos.
+    if (r?.pagados?.length) avisar(async () => { if ((await reporteLote.config()).cuando === 'lote_y_pago') await reporteLote.enviar('pago', { actorId: me.id }); });
+    return r;
+  });
   ruta('POST', /^\/api\/finanzas\/excluidos\/((?:dependiente|farmacia|medico):[\w-]+)\/devolver$/, async ({ me, p }) => finanzas.devolverAlPago(me, p[1]));
   ruta('POST', /^\/api\/finanzas\/acumulado\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarAcumulado(me, p[1], body ?? {}) }));
   ruta('POST', /^\/api\/finanzas\/comisiones\/([\w-]+)\/pagar$/, async ({ me, p, body }) => ({ item: await finanzas.pagarComision(me, p[1], body ?? {}) }));
@@ -1067,7 +1081,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
   ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, salud, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, envioLote: () => reporteLote.enviar('lote'), salud, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });

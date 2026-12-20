@@ -3103,3 +3103,20 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .aviso.listos-aprobar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; background: #fff; color: #0F2A44; border: 1.5px solid #3085AC; border-radius: 16px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
 .aviso.listos-aprobar > p { margin: 0; flex: 1 1 28rem; }
 .revisar-por { display: block; color: #52677A; font-size: .85rem; margin-top: .25rem; }
+
+/* Lote de pagos: completos, pendientes de cuenta y envío a directivos (20/12/2026) */
+.lote-pagos details { margin-top: 1rem; border-top: 1px solid #C7D6E3; padding-top: .75rem; }
+.lote-pagos summary { cursor: pointer; font-weight: 600; color: #003463; min-height: 44px; display: flex; align-items: center; }
+.lote-correos { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.lote-correo { display: inline-flex; align-items: center; gap: .4rem; background: #E9F0F6; border-radius: 999px; padding: .35rem .4rem .35rem .85rem; font-size: .92rem; }
+.lote-correo button { border: 0; background: #fff; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; color: #52677A; font-size: 1rem; line-height: 1; }
+.lote-correo button:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+.lote-agregar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.lote-agregar label { flex-basis: 100%; }
+.lote-agregar input { flex: 1 1 16rem; }
+.lote-cuando { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; margin: 1rem 0; }
+.lote-op { display: flex; gap: .6rem; align-items: flex-start; border: 1.5px solid #C7D6E3; border-radius: 12px; padding: .75rem; cursor: pointer; }
+.lote-op input { margin-top: .2rem; }
+.fr-cifra.alerta dd { color: #C0462C; }
+.lote-agregar input { border: 1.5px solid #C7D6E3; border-radius: 10px; padding: .65rem .8rem; font: inherit; min-height: 44px; background: #fff; color: #0F2A44; }
+.lote-agregar input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }

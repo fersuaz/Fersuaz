@@ -63,7 +63,7 @@ export function esPrimerDiaLaboral(dia) {
   return n === 1 || (sem === 1 && (n === 2 || n === 3));
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, correoPendiente = null, salud = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, envioLote = null, correoPendiente = null, salud = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -223,7 +223,9 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
           texto: `Ya está armado con todo lo aprobado: ${partes}.${r.sinCuenta ? ` ${r.sinCuenta} no tienen cuenta de banco todavía; esos no se pueden pagar hasta que la agreguen.` : ''} Revísalo en «Por pagar» y paga en lote.`,
           enlace: '#finPorPagar' }, { conCorreo: true });
       }
-      corrio.push(['lotePagos', { pagos: r.n, total: r.total }]);
+      // Directivos: el PDF y el Excel del lote (completos y pendientes de cuenta), si hay correos en la lista.
+      const env = envioLote && r.n ? await envioLote().catch((e) => ({ enviados: 0, error: e.message })) : null;
+      corrio.push(['lotePagos', { pagos: r.n, total: r.total, ...(env ? { directivos: env.enviados } : {}) }]);
     }
     // Día 1 de cada mes: los vouchers pendientes fuera de su período se rechazan solos (antes era un botón).
     // La gestión recibe un aviso con cuántos fueron. Desactivar: VOUCHERS_AUTO=off en el servidor.
