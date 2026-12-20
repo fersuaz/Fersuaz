@@ -69,3 +69,31 @@ test('vouchers fuera de período: nada antes de noviembre 2026; la gestión rech
     assert.equal((await data.get('vouchers', bien.id)).estado, 'pendiente');
   } finally { server.close(); }
 });
+
+test('día 1 de cada mes: los vouchers fuera de período se rechazan solos, con aviso a la dependiente y a la gestión', async () => {
+  const { createComercial } = await import('../src/comercial.js');
+  const { createRecordatorios } = await import('../src/recordatorios.js');
+  const store = new MemoryStore(); const data = new MemoryData();
+  let reloj = new Date('2027-01-01T13:00:00Z'); // 1 de enero, 9:00 a. m. en Santo Domingo
+  const auditoria = [];
+  const c = createComercial({ data, users: store, files: new MemoryFiles(), audit: async (e) => auditoria.push(e), now: () => reloj });
+  const dep = await store.createUser({ fullName: 'Dep Ejemplo', email: 'd@x.do', status: 'activo', passwordHash: 'x', role: 'dependiente' });
+  const fuera = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-11-28', estado: 'pendiente', total: 100, items: [{ monto: 100 }], createdAt: '2026-12-02T12:00:00Z' });
+  const bien = await data.insert('vouchers', { dependienteId: dep.id, fecha: '2026-12-30', estado: 'pendiente', total: 100, items: [{ monto: 100 }], createdAt: '2026-12-30T12:00:00Z' });
+  const avisos = []; const gestion = [];
+  const hoy = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santo_Domingo' }).format(reloj);
+  const r = createRecordatorios({ data, users: store, vouchers: c.vouchers, notificar: async (id, m) => avisos.push([id, m]), notificarRoles: async (roles, m) => gestion.push([roles, m]), hoy, ahora: () => reloj });
+  const corrida = await r.revisar();
+  assert.deepEqual(corrida.corrio.find(([k]) => k === 'rechazoFueraPeriodo'), ['rechazoFueraPeriodo', { rechazados: 1, errores: 0 }]);
+  assert.equal((await data.get('vouchers', fuera.id)).estado, 'rechazado');
+  assert.equal((await data.get('vouchers', fuera.id)).decididoPor, null, 'lo rechazó el sistema, no una persona');
+  assert.equal((await data.get('vouchers', bien.id)).estado, 'pendiente', 'diciembre cargado en diciembre: sigue en revisión');
+  const aDep = avisos.filter(([id, m]) => id === dep.id && m.tipo === 'voucher');
+  assert.equal(aDep.length, 1); assert.match(aDep[0][1].texto, /2026-11-28.*Fuera del período/);
+  assert.match(gestion[0][1].titulo, /Se rechazaron 1 voucher/);
+  assert.ok(auditoria.some((e) => e.action === 'vouchers_fuera_periodo_rechazados' && e.after.automatico));
+  // El mismo día no se repite; el día 2 no corre.
+  assert.equal((await r.revisar()).corrio.some(([k]) => k === 'rechazoFueraPeriodo'), false);
+  reloj = new Date('2027-01-02T13:00:00Z');
+  assert.equal((await r.revisar()).corrio.some(([k]) => k === 'rechazoFueraPeriodo'), false);
+});

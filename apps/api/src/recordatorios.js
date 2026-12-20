@@ -55,7 +55,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -170,6 +170,24 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if (cierres && (await ultima('aviso_reunion_cierre'))?.valor?.fecha !== h) {
       await marcar('aviso_reunion_cierre', h);
       corrio.push(['reunionCierre', await cierres.avisosCierre()]);
+    }
+    // Día 1 de cada mes: los vouchers pendientes fuera de su período se rechazan solos (antes era un botón).
+    // La gestión recibe un aviso con cuántos fueron. Desactivar: VOUCHERS_AUTO=off en el servidor.
+    if (vouchers && h.slice(8, 10) === '01' && (await ultima('rechazo_fuera_periodo'))?.valor?.fecha !== h) {
+      await marcar('rechazo_fuera_periodo', h);
+      const r = await vouchers.rechazarFueraPeriodoAutomatico();
+      // Un solo aviso por dependiente, con cada voucher y su motivo.
+      for (const [id, vs] of r.porDependiente ?? []) {
+        const lineas = vs.slice(0, 10).map((v) => `• ${v.fecha}, RD$${v.total.toLocaleString('es-DO', { minimumFractionDigits: 2 })}: ${v.motivo}`).join('\n');
+        await notificar(id, { tipo: 'voucher', titulo: vs.length === 1 ? 'Se rechazó un voucher fuera de su período' : `Se rechazaron ${vs.length} vouchers fuera de su período`,
+          texto: `Cada mes solo se cargan vouchers de ese mes, del día 1 al último día.\n\n${lineas}${vs.length > 10 ? `\n• y ${vs.length - 10} más.` : ''}`, enlace: '#misVouchers' });
+      }
+      if (r.rechazados || r.errores.length) {
+        await notificarRoles(['administrador', 'gerencia'], { tipo: 'vouchers_fuera_periodo', titulo: `Se rechazaron ${r.rechazados} voucher(s) fuera de su período`,
+          texto: `Como cada día 1, el sistema rechazó los vouchers pendientes que eran de otro mes o anteriores al 1 de noviembre de 2026. Cada dependiente recibió el motivo en su campana.${r.errores.length ? ` ${r.errores.length} no se pudieron rechazar; revísalos en Revisión.` : ''}`,
+          enlace: '#revisionGlobal?tipo=vouchers' });
+      }
+      corrio.push(['rechazoFueraPeriodo', { rechazados: r.rechazados, errores: r.errores.length }]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
