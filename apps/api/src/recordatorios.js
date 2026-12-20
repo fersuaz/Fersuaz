@@ -10,6 +10,7 @@
  * Cada tarea corre una sola vez por día o semana: la fecha de la última corrida queda en `configuracion`.
  */
 import { STATUS } from './roles.js';
+import { hoyRD } from './periodos.js';
 import { faltaParaContar } from './comercial.js';
 
 const DIAS_SEMANA = 6; // no repetir el recordatorio de pendientes antes de 6 días
@@ -55,7 +56,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, correoPendiente = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -233,6 +234,28 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
           enlace: '#revisionGlobal?tipo=vouchers' });
       }
       corrio.push(['rechazoFueraPeriodo', { rechazados: r.rechazados, errores: r.errores.length }]);
+    }
+    // Correo sin confirmar: aviso en la campana a los 3 y a los 7 días de crear la cuenta (no por correo: si la dirección
+    // está mal, el correo rebota y daña el envío de todos). Los lunes, la gestión recibe cuántos siguen sin confirmar.
+    if (correoPendiente && (await ultima('aviso_correo_sin_confirmar'))?.valor?.fecha !== h) {
+      await marcar('aviso_correo_sin_confirmar', h);
+      const dia0 = Date.parse(`${h}T12:00:00Z`);
+      const pend = [];
+      for (const u of (await users.listUsers()).filter(activo)) if (await correoPendiente(u)) pend.push(u);
+      let avisados = 0;
+      for (const u of pend) {
+        const dias = Math.round((dia0 - Date.parse(`${hoyRD(new Date(u.createdAt))}T12:00:00Z`)) / 86400000);
+        if (dias !== 3 && dias !== 7) continue;
+        await notificar(u.id, { tipo: 'correo_sin_confirmar', titulo: 'Confirma tu correo', texto: `Tu correo ${u.email} todavía no está confirmado. Entra a Mi cuenta y toca «Enviar código»: llega en un minuto. Si el correo está mal, corrígelo ahí mismo. Sin correo confirmado no te llegan los avisos de pagos.`, enlace: '#cuenta' });
+        avisados++;
+      }
+      const viejos = pend.filter((u) => Date.parse(u.createdAt) <= dia0 - 7 * 86400000);
+      const lunes = new Date(dia0).getUTCDay() === 1;
+      if (lunes && viejos.length) {
+        await notificarRoles(['administrador', 'gerencia'], { tipo: 'correo_sin_confirmar', titulo: `${viejos.length} cuenta(s) llevan más de 7 días sin confirmar el correo`,
+          texto: 'Puede que el correo esté mal escrito. En «Equipo → Cuentas» puedes ver quiénes son y corregirlo.', enlace: '#solicitudes' });
+      }
+      corrio.push(['correoSinConfirmar', { avisados, masDe7Dias: viejos.length, gestion: lunes && viejos.length > 0 }]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {
