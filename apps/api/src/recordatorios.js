@@ -56,7 +56,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, correoPendiente = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, correoPendiente = null, salud = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -256,6 +256,11 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
           texto: 'Puede que el correo esté mal escrito. En «Equipo → Cuentas» puedes ver quiénes son y corregirlo.', enlace: '#solicitudes' });
       }
       corrio.push(['correoSinConfirmar', { avisados, masDe7Dias: viejos.length, gestion: lunes && viejos.length > 0 }]);
+    }
+    // Salud del sistema: cada mañana, resumen de ayer; aviso a la administración solo si algo pasó del límite.
+    if (salud && (await ultima('salud_sistema'))?.valor?.fecha !== h) {
+      await marcar('salud_sistema', h);
+      corrio.push(['salud', await salud.revisarDiario(h, notificarRoles)]);
     }
     // Día 18: Close Up se actualizó; aviso a la administración y la gerencia para registrar y enviar los reportes.
     if (h.slice(8, 10) === '18' && (await ultima('aviso_closeup'))?.valor?.fecha !== h) {

@@ -20,6 +20,7 @@ export const COLECCIONES = {
   codigosCorreo: { tabla: 'codigos_correo', campos: ['userId', 'correo', 'hash', 'expira', 'intentos', 'usadoEn', 'proposito'], json: [] },
   codigosRegistro: { tabla: 'codigos_registro', campos: ['correo', 'hash', 'expira', 'intentos', 'usadoEn', 'verificadoEn', 'cuentaId'], json: [] },
   configuracion: { tabla: 'configuracion', campos: ['clave', 'valor', 'actualizadoPor'], json: ['valor'] },
+  saludEventos: { tabla: 'salud_eventos', campos: ['dia', 'tipo', 'metodo', 'ruta', 'estado', 'ms', 'instancia'], json: [] },
   perfiles: { tabla: 'perfiles_viatico', campos: ['representanteId', 'residencia', 'vehiculo', 'tarifaAlimentacion', 'reembolsoPorKm', 'topeCombustible', 'publico', 'comidaDesglose', 'actualizadoPor'], json: ['residencia', 'vehiculo', 'publico', 'comidaDesglose'] },
   precios: { tabla: 'precios_combustible', campos: ['combustible', 'precioGalon', 'vigenteDesde', 'fuente', 'enlace', 'registradoPor'], json: [] },
   jornadas: { tabla: 'jornadas', campos: ['representanteId', 'cronogramaId', 'fecha', 'paradas', 'kmEstimados', 'kmFuente', 'kmReales', 'conAlimentacion', 'hospedaje', 'peajes', 'estacionamiento', 'otros', 'estado'], json: ['paradas', 'hospedaje'] },
@@ -107,6 +108,8 @@ export class MemoryData {
     return structuredClone(row);
   }
   async remove(col, id) { this.version++; check(col); return this.db[col].delete(id); }
+  /** Tamaño de la base en bytes: en memoria no aplica. */
+  async tamanoBase() { return null; }
   async list(col, where = {}) {
     check(col);
     return [...this.db[col].values()]
@@ -121,6 +124,8 @@ export class PgData {
   /** Sube con cada escritura: sirve para saber si un reporte guardado en memoria sigue al día. */
   version = 0;
   constructor(pool) { this.pool = pool; }
+  /** Tamaño de la base en bytes (para el aviso de salud). */
+  async tamanoBase() { const { rows } = await this.pool.query('SELECT pg_database_size(current_database())::bigint AS b'); return Number(rows[0]?.b ?? 0); }
   #row(col, r) {
     if (!r) return null;
     const c = check(col);
