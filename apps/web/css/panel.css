@@ -3098,3 +3098,8 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .pestanas-centro a[aria-current="page"] { color: var(--marino); border-bottom-color: var(--marino); }
 .pestanas-centro a:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 @media (max-width: 767px) { .pestanas-centro { flex-wrap: nowrap; overflow-x: auto; } .pestanas-centro a { white-space: nowrap; } }
+
+/* Vouchers listos para aprobar (revisión automática, 20/12/2026) */
+.aviso.listos-aprobar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; background: #fff; color: #0F2A44; border: 1.5px solid #3085AC; border-radius: 16px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+.aviso.listos-aprobar > p { margin: 0; flex: 1 1 28rem; }
+.revisar-por { display: block; color: #52677A; font-size: .85rem; margin-top: .25rem; }

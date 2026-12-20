@@ -371,6 +371,32 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
   const INICIO_VOUCHERS = '2026-11-01'; // antes de esta fecha no se acepta ningún voucher, ni a mano
   const MSG_INICIO = 'No se aceptan vouchers anteriores al 1 de noviembre de 2026.';
   /** Pendiente fuera de su período: anterior a noviembre de 2026, o de un mes distinto al mes en que se cargó. */
+  let ultimoRelleno = 0;
+  /**
+   * Revisión automática de vouchers pendientes. Un voucher está «listo para aprobar» si no tiene ningún motivo para
+   * mirarlo a mano. La foto repetida o parecida ya no entra al cargar, así que aquí no se vuelve a comparar.
+   * No aprueba nada: solo marca. Aprobar sigue siendo de una persona.
+   */
+  async function marcarListos(vs) {
+    const us = new Map((await users.listUsers()).map((u) => [u.id, u]));
+    const clave = (v) => `${v.dependienteId}|${v.fecha}|${Number(v.total).toFixed(2)}`;
+    const cuenta = new Map();
+    for (const v of [...vs, ...await data.list('vouchers', { estado: 'aprobado' })]) cuenta.set(clave(v), (cuenta.get(clave(v)) ?? 0) + 1);
+    const hoyStr = hoy();
+    return vs.map((v) => {
+      const dep = us.get(v.dependienteId); const motivos = [];
+      if (fueraDePeriodo(v)) motivos.push('Es de otro período');
+      if (v.fecha > hoyStr) motivos.push('La fecha es futura');
+      if (!v.items?.length) motivos.push('Faltan los medicamentos');
+      if (!v.establecimientoId) motivos.push('Falta el establecimiento');
+      if (!(Number(v.total) > 0) && !v.sinPrecio) motivos.push('No tiene monto');
+      if (!v.foto) motivos.push('No tiene foto');
+      if (!dep || dep.status !== 'activo') motivos.push('La cuenta de la dependiente no está activa');
+      else if (!dep.farmaciaId) motivos.push('La dependiente no tiene farmacia ligada');
+      if ((cuenta.get(clave(v)) ?? 0) > 1) motivos.push('Hay otro voucher de la misma dependiente, con la misma fecha y el mismo monto');
+      return { ...v, listo: motivos.length === 0, revisarPor: motivos };
+    });
+  }
   const fueraDePeriodo = (v) => v.estado === 'pendiente' && (String(v.fecha) < INICIO_VOUCHERS || String(v.fecha).slice(0, 7) !== hoyRD(new Date(v.createdAt ?? now())).slice(0, 7));
   async function reglasFechaVoucher(dependienteId, fecha) {
     if (fecha < INICIO_VOUCHERS) return { fecha: MSG_INICIO };
@@ -607,9 +633,11 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       if (esDependiente(actor)) return conNombres(await data.list('vouchers', { dependienteId: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       if (cargaPorDependiente(actor)) return conNombres(await data.list('vouchers', { registradoPor: actor.id, ...(filtro.estado ? { estado: filtro.estado } : {}) }));
       permitir(tieneRol(actor, GESTION));
-      // Vouchers de antes sin establecimiento: se completa con la farmacia de la dependiente (una vez; queda en la auditoría).
-      {
-        const faltan = (await data.list('vouchers')).filter((v) => !v.establecimientoId && ['pendiente', 'aprobado'].includes(v.estado));
+      // Vouchers de antes sin establecimiento: se completa con la farmacia de la dependiente (queda en la auditoría).
+      // Corre como mucho cada 6 horas por servidor: antes leía todos los vouchers en cada apertura de la lista.
+      if (now().getTime() - ultimoRelleno > 6 * 3600 * 1000) {
+        ultimoRelleno = now().getTime();
+        const faltan = [...await data.list('vouchers', { estado: 'pendiente' }), ...await data.list('vouchers', { estado: 'aprobado' })].filter((v) => !v.establecimientoId);
         if (faltan.length) {
           const us = new Map((await users.listUsers()).map((u) => [u.id, u])); const cache = new Map();
           for (const v of faltan) {
@@ -622,7 +650,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         }
       }
       const where = {}; if (filtro.estado) where.estado = filtro.estado; if (filtro.dependienteId) where.dependienteId = filtro.dependienteId;
-      return conNombres(await data.list('vouchers', where));
+      const lista = await conNombres(await data.list('vouchers', where));
+      return filtro.estado === 'pendiente' ? marcarListos(lista) : lista;
     },
     async decidir(actor, id, aprobar, motivo, { corregible = false } = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');
