@@ -475,7 +475,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/vehiculos/versiones', async ({ me, q }) => { soloGestion(me); return { items: await conVehiculos(() => vehiculos.versiones(q.get('anio'), q.get('marca'), q.get('modelo'))) }; });
   ruta('GET', /^\/api\/vehiculos\/ficha\/(\d+)$/, async ({ me, p }) => { soloGestion(me); return { item: await conVehiculos(() => vehiculos.ficha(p[1])) }; });
   // Panel de inicio por rol
-  ruta('GET', '/api/inicio', async ({ me, q }) => inicio.resumen(me, q.get('mes')));
+  ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/farmacia$/, async ({ me, p, body }) => ({ item: await inicio.ligarFarmacia(me, p[1], body?.farmaciaId, (e) => store.addAudit(e)) }));
   ruta('GET', '/api/auth/pending', async ({ me }) => {
@@ -536,7 +536,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/catalogo/medicos/repetidos', async ({ me, body }) => medicosDup.unir(me, body ?? {}));
   ruta('POST', '/api/catalogo/medicos/repetidos/separar', async ({ me, body }) => medicosDup.separar(me, body ?? {}));
   ruta('POST', /^\/api\/catalogo\/medicos\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await medicos.editar(me, p[1], body ?? {}) }));
-  ruta('GET', '/api/tareas', async ({ me, q }) => sugerencias.tareas(me, { mes: q.get('mes') || undefined }));
+  ruta('GET', '/api/tareas', async ({ me, q }) => recordar(claveDe(me, 'tareas', q), () => sugerencias.tareas(me, { mes: q.get('mes') || undefined })));
   // Aportes a médicos (anual, mensual y rango)
   ruta('GET', '/api/aportes', async ({ me, q }) => aportes.listar(me, { tipo: q.get('tipo') || undefined }));
   // El médico ve sus aportes sin montos (modalidad, estado y metas); su avance está en /api/mi-progreso.
@@ -586,6 +586,12 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/aportes/importar', async ({ me, body }) => aportes.importarHistorial(me, body ?? {}), { limite: 24 * 1024 * 1024 });
   ruta('POST', /^\/api\/aportes\/(anual|mensual|rango)\/cerrar$/, async ({ me, p, body }) => ({ item: await aportes.cerrarMes(me, p[1], body?.mes, body ?? {}) }));
   // Reportes pesados: se guardan en memoria hasta que alguien escriba algo en este servidor (o 20 s, por si escribió el otro). Clave por persona, rol y filtros.
+  // Un cambio en usuarios (aprobar, ligar farmacia, editar) también renueva la memoria de reportes.
+  for (const k of ['createUser', 'updateUser', 'deleteUser', 'setStatus', 'updateStatus']) {
+    if (typeof store[k] !== 'function' || store[k].__conVersion) continue;
+    const orig = store[k].bind(store);
+    store[k] = Object.assign(async (...a) => { try { return await orig(...a); } finally { data.version = (data.version ?? 0) + 1; } }, { __conVersion: true });
+  }
   const recordar = crearMemoria({ data });
   const claveDe = (me, nombre, q) => `${nombre}|${me.id}|${me.role}|${me.position ?? ''}|${[...q.entries()].sort().map(([k, v]) => `${k}=${v}`).join('&')}`;
   ruta('GET', '/api/reportes/kpis', async ({ me, q }) => recordar(claveDe(me, 'kpis', q), () => kpis.reporte(me, Object.fromEntries(['desde', 'hasta', 'mes', 'fuente', 'provincia', 'municipio', 'establecimientoId', 'medicoId', 'cargadoPorId', 'farmaciaId', 'medicamentoId'].map((k) => [k, q.get(k) || undefined])))));
@@ -868,7 +874,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', /^\/api\/inventario\/farmacia\/([\w-]+)$/, async ({ me, p }) => invZona.farmacia(me, p[1]));
   ruta('GET', '/api/inventario/farmacias', async ({ me, q }) => invZona.listaConteo(me, { provincia: q.get('provincia') || undefined, municipio: q.get('municipio') || undefined }));
   ruta('GET', '/api/inventario/reposicion', async ({ me, q }) => invZona.reposicion(me, { mes: q.get('mes') || undefined }));
-  ruta('GET', '/api/alertas', async ({ me, q }) => ({ umbral: await c.promotoras.umbral(), items: await c.promotoras.misAlertas(me, q.get('mes') || undefined) }));
+  ruta('GET', '/api/alertas', async ({ me, q }) => recordar(claveDe(me, 'alertas', q), async () => ({ umbral: await c.promotoras.umbral(), items: await c.promotoras.misAlertas(me, q.get('mes') || undefined) })));
   ruta('POST', '/api/alertas/umbral', async ({ me, body }) => ({ item: await c.promotoras.configurarUmbral(me, body.umbral) }));
   ruta('GET', '/api/reportes/recetas', async ({ me, q }) => c.reporteRecetas(me, { mes: q.get('mes'), agrupar: q.get('agrupar') }));
 

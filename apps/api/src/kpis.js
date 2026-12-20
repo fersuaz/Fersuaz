@@ -7,6 +7,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { recetaCuenta } from './comercial.js';
 import { rangoMeses } from './data.js';
+import { memoriaCompartida } from './memoria.js';
 import { ventasDeReportes } from './reportes-farmacia.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -103,7 +104,9 @@ export function createKpis({ data, users, ventaVendedor = null }) {
   const meses = (desde, hasta) => (f) => { const m = String(f).slice(0, 7); return m >= desde && m <= hasta; };
   const ROL = (u) => (!u ? '' : u.role === 'dependiente' ? 'Dependiente' : u.role === 'medico' ? 'Médico' : u.role === 'representante' ? u.position ?? 'Representante' : u.role);
   /** Líneas normalizadas del período (todas las aprobadas, sin filtros de dimensión). */
-  async function lineasDe(desde, hasta) {
+  const compartir = memoriaCompartida({ data });
+  async function lineasDe(desde, hasta) { return structuredClone(await compartir(`lineas|${desde}|${hasta}`, () => lineasDeBase(desde, hasta))); }
+  async function lineasDeBase(desde, hasta) {
     const enPeriodo = meses(desde, hasta);
     const [meds, ests, medicos, farmacias, us, recetas, vouchers] = await Promise.all([data.list('medicamentos'), data.list('establecimientos'), data.list('medicos'), data.list('farmacias'), users.listUsers(), data.list('recetas', { fecha: rangoMeses(desde, hasta) }), data.list('vouchers', { fecha: rangoMeses(desde, hasta) })]);
     const M = new Map(meds.map((m) => [m.id, m])); const E = new Map(ests.map((x) => [x.id, x])); const D = new Map(medicos.map((x) => [x.id, x]));

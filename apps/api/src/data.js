@@ -64,7 +64,8 @@ export const COLECCIONES = {
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const snake = (s) => s.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+const SNAKE = new Map(); // se calcula una vez por nombre de campo (antes, por cada campo de cada fila)
+const snake = (s) => { let v = SNAKE.get(s); if (v === undefined) { v = s.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()); SNAKE.set(s, v); } return v; };
 
 function check(col) {
   const c = COLECCIONES[col];
@@ -162,9 +163,26 @@ export class PgData {
     const { rowCount } = await this.pool.query(`DELETE FROM ${c.tabla} WHERE id = $1`, [id]);
     return rowCount > 0;
   }
+  // Catálogos que se leen completos en muchas pantallas. Se guardan en memoria y, antes de usarlos, se pregunta a la
+  // base de datos si cambiaron (cantidad, último creado y último cambiado): una consulta de 1 ms en vez de leer miles de
+  // filas. Funciona igual con varios servidores, porque la huella sale de la base de datos y no de este servidor.
+  static CATALOGOS = new Set(['farmacias', 'establecimientos', 'medicos', 'medicamentos', 'zonas', 'hoteles']);
+  #catalogo = new Map();
+  async #huella(tabla) {
+    const { rows } = await this.pool.query(`SELECT count(*)::int AS n, max(created_at) AS c, max(updated_at) AS u FROM ${tabla}`);
+    const r = rows[0]; return `${r.n}|${r.c?.toISOString?.() ?? ''}|${r.u?.toISOString?.() ?? ''}`;
+  }
   async list(col, where = {}) {
     const c = check(col);
     const keys = Object.keys(where).filter((k) => c.campos.includes(k));
+    if (!keys.length && PgData.CATALOGOS.has(col)) {
+      const h = await this.#huella(c.tabla); const x = this.#catalogo.get(col);
+      if (x && x.huella === h) return structuredClone(x.filas);
+      const { rows } = await this.pool.query(`SELECT * FROM ${c.tabla} ORDER BY created_at`);
+      const filas = rows.map((r) => this.#row(col, r));
+      this.#catalogo.set(col, { huella: h, filas });
+      return structuredClone(filas);
+    }
     // Igualdad (valor simple) o rango ({ desde, hasta }, ambos incluidos): el filtro lo hace la base de datos.
     const conds = []; const vals = [];
     for (const k of keys) {

@@ -26,7 +26,7 @@ jobs:
       - name: Migraciones en PostgreSQL real
         run: npm run migrar && npm run migrar
       - name: Pruebas contra PostgreSQL
-        run: TEST_DATABASE_URL="$DATABASE_URL" node --test --test-concurrency=1 test/comercial.test.js
+        run: TEST_DATABASE_URL="$DATABASE_URL" node --test --test-concurrency=1 test/comercial.test.js test/pg-catalogo.test.js
 
   micm:
     # Lee el aviso real del MICM. Informativo: si el MICM no responde, no bloquea el PR.

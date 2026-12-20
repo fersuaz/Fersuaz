@@ -5,11 +5,14 @@ import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
 import { calcularComisionVouchers, evaluarAlertaInventario, precioPorUnidad, cajasEquivalentes, precioFarmacia, margenDe, leerMargen, MARGEN_FARMACIA_DEFECTO, unidadesEfectivas } from './calculos.js';
 import { esFechaISO, hoyRD, periodoDe, rangoDe } from './periodos.js';
+import { rangoMes } from './data.js';
+const porMes = (m) => { const r = rangoMes(m); return r ? { fecha: r } : {}; };
 import { normalizeName } from './validation.js';
 import { guardarAdjunto } from './adjuntos.js';
 import { claveMed, codigoMed, gruposRepetidos } from './medicamentos-dup.js';
 import { buscarRepetida, textoRepetida, esHuella, esDhash } from './fotos.js';
 import { provinciaOficial, municipioOficial, dentroDeZona } from './territorio.js';
+import { memoriaCompartida } from './memoria.js';
 import { vacacionesDelMedico, fechaCorta } from './vacaciones.js';
 
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -67,6 +70,7 @@ export const telefonoVisible = (d) => (d ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${
 const telefonoOculto = (d) => (d ? `···-···-${d.slice(6)}` : '');
 
 export function createComercial({ data, users, files, audit, now = () => new Date() }) {
+  const compartirAlertas = memoriaCompartida({ data }); // datos del mes compartidos entre usuarios (solo lectura)
   const hoy = () => hoyRD(now());
   /** Mes (AAAA-MM) en hora de Santo Domingo de una fecha ISO. */
   const mesDe = (iso) => hoyRD(new Date(iso)).slice(0, 7);
@@ -988,9 +992,13 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       return { pacientes: out.sort((a, b) => b.recetas - a.recetas || a.nombre.localeCompare(b.nombre, 'es')).slice(0, 6) };
     },
     async listarRecetas(actor, { mes, estado } = {}) {
+      // Los filtros van a la base de datos (mes y estado); antes se leían todas las recetas y se filtraban aquí.
+      const w = { ...(mes ? porMes(mes) : {}), ...(estado && estado !== 'aprobada' ? { estado } : {}) };
       let rs;
-      if (cargaRecetas(actor) || esMedico(actor)) rs = (await data.list('recetas')).filter((r) => (r.cargadoPor ?? r.promotoraId) === actor.id);
-      else { permitir(tieneRol(actor, GESTION)); rs = await data.list('recetas'); }
+      if (cargaRecetas(actor) || esMedico(actor)) {
+        const [a, b] = await Promise.all([data.list('recetas', { ...w, cargadoPor: actor.id }), data.list('recetas', { ...w, promotoraId: actor.id })]);
+        const vistos = new Set(); rs = [...a, ...b].filter((r) => (r.cargadoPor ?? r.promotoraId) === actor.id && !vistos.has(r.id) && vistos.add(r.id)).sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)));
+      } else { permitir(tieneRol(actor, GESTION)); rs = await data.list('recetas', w); }
       if (mes) rs = rs.filter((r) => r.fecha.startsWith(mes));
       if (estado) rs = rs.filter((r) => (r.estado ?? 'aprobada') === estado);
       const nombres = Object.fromEntries((await users.listUsers()).map((u) => [u.id, { nombre: u.fullName, rol: u.role, posicion: u.position }]));
@@ -1034,18 +1042,30 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     },
 
     /** Compara lo recetado en la zona y el mes contra las unidades disponibles en las farmacias de la zona. */
-    async alertasZona(provincia, municipio, mes, medicamentoIds) {
+    /** Datos que comparten todas las zonas de un mes: se leen una sola vez (antes se leían por cada zona). */
+    async contextoAlertas(mes) { return compartirAlertas(`alertas|${mes}`, () => promotoras.contextoAlertasBase(mes)); },
+    async contextoAlertasBase(mes) {
       const umbral = await promotoras.umbral();
-      const zona = (x) => x.provincia.toLowerCase() === provincia.toLowerCase() && x.municipio.toLowerCase() === municipio.toLowerCase();
-      const recetas = (await data.list('recetas')).filter((r) => r.estado !== 'rechazada' && zona(r) && r.fecha.startsWith(mes)); // aviso de operación: pendientes y aprobadas
-      const farmacias = (await data.list('farmacias')).filter(zona);
-      const inv = await data.list('inventario');
+      const recetas = (await data.list('recetas', porMes(mes))).filter((r) => r.estado !== 'rechazada' && String(r.fecha).startsWith(mes)); // aviso de operación: pendientes y aprobadas
+      const farmacias = await data.list('farmacias');
+      const ultimo = new Map(); // último corte de inventario por farmacia y medicamento
+      for (const x of await data.list('inventario')) {
+        const k = `${x.farmaciaId}|${x.medicamentoId}`; const p = ultimo.get(k);
+        if (!p || x.fechaCorte > p.fechaCorte || (x.fechaCorte === p.fechaCorte && String(x.createdAt) > String(p.createdAt))) ultimo.set(k, x);
+      }
       const meds = Object.fromEntries((await data.list('medicamentos')).map((m) => [m.id, m.nombre]));
+      return { umbral, recetas, farmacias, ultimo, meds };
+    },
+    async alertasZona(provincia, municipio, mes, medicamentoIds, ctx = null) {
+      const { umbral, recetas: todas, farmacias: farms, ultimo, meds } = ctx ?? await promotoras.contextoAlertas(mes);
+      const zona = (x) => String(x.provincia).toLowerCase() === provincia.toLowerCase() && String(x.municipio).toLowerCase() === municipio.toLowerCase();
+      const recetas = todas.filter(zona);
+      const farmacias = farms.filter(zona);
       return medicamentoIds.map((id) => {
         const recetado = recetas.reduce((s, r) => s + r.items.filter((it) => it.medicamentoId === id).reduce((a, it) => a + it.unidades, 0), 0);
         let disponible = 0; let conDatos = 0;
         for (const f of farmacias) {
-          const ult = inv.filter((x) => x.farmaciaId === f.id && x.medicamentoId === id).sort((a, b) => b.fechaCorte.localeCompare(a.fechaCorte) || String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+          const ult = ultimo.get(`${f.id}|${id}`);
           if (ult) { disponible += ult.unidades; conDatos += 1; }
         }
         const base = { medicamentoId: id, medicamento: meds[id] ?? '', provincia, municipio, mes, recetado, umbral };
@@ -1057,15 +1077,15 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     async misAlertas(actor, mes) {
       permitir(cargaRecetas(actor) || tieneRol(actor, GESTION));
       const m = mes ?? hoy().slice(0, 7);
-      const rs = (await data.list('recetas', cargaRecetas(actor) ? { promotoraId: actor.id } : {})).filter((r) => r.fecha.startsWith(m));
+      const rs = (await data.list('recetas', { ...(cargaRecetas(actor) ? { promotoraId: actor.id } : {}), ...porMes(m) })).filter((r) => String(r.fecha).startsWith(m));
       const zonas = new Map();
       for (const r of rs) {
         const k = `${r.provincia.toLowerCase()}|${r.municipio.toLowerCase()}`;
         const z = zonas.get(k) ?? { provincia: r.provincia, municipio: r.municipio, meds: new Set() };
         r.items.forEach((it) => z.meds.add(it.medicamentoId)); zonas.set(k, z);
       }
-      const out = [];
-      for (const z of zonas.values()) out.push(...(await promotoras.alertasZona(z.provincia, z.municipio, m, [...z.meds])));
+      const out = []; const ctx = zonas.size ? await promotoras.contextoAlertas(m) : null;
+      for (const z of zonas.values()) out.push(...(await promotoras.alertasZona(z.provincia, z.municipio, m, [...z.meds], ctx)));
       const orden = { alerta: 0, sin_inventario: 1, ok: 2 };
       return out.sort((a, b) => orden[a.estado] - orden[b.estado]);
     },
