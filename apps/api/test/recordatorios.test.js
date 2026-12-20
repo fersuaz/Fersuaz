@@ -96,3 +96,19 @@ test('cierre de mes: el 25, dos días antes y el último día se avisa a quien c
   for (const d of ['2027-02-25', '2027-02-26', '2027-02-27', '2027-02-28']) await veces(d);
   assert.equal(avisos.filter(([, m]) => m.tipo === 'cierre_mes').length, 9);
 });
+
+test('correo sin confirmar: aviso en la campana a los 3 y 7 días; los lunes, la gestión recibe cuántos llevan más de 7', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const nueva = await store.createUser({ fullName: 'Nueva Ejemplo', email: 'n@x.do', role: 'dependiente', status: 'activo', passwordHash: 'x', createdAt: '2027-01-01T14:00:00Z' });
+  await store.createUser({ fullName: 'Lista Ejemplo', email: 'l@x.do', role: 'dependiente', status: 'activo', passwordHash: 'x', createdAt: '2027-01-01T14:00:00Z', correoVerificadoEn: '2027-01-01T15:00:00Z' });
+  let dia = '2027-01-02'; const avisos = []; const gestion = [];
+  const r = createRecordatorios({ data, users: store, correoPendiente: async (u) => !u.correoVerificadoEn, notificar: async (id, m) => avisos.push([id, m]), notificarRoles: async (roles, m) => gestion.push([roles, m]), hoy: () => dia, ahora: () => new Date(`${dia}T13:00:00Z`) });
+  const de = () => avisos.filter(([, m]) => m.tipo === 'correo_sin_confirmar');
+  for (const d of ['2027-01-02', '2027-01-03', '2027-01-04', '2027-01-04', '2027-01-05', '2027-01-08', '2027-01-10', '2027-01-11']) { dia = d; await r.revisar(); }
+  assert.equal(de().length, 2, 'solo el día 3 (4 de enero) y el día 7 (8 de enero)');
+  assert.ok(de().every(([id]) => id === nueva.id));
+  assert.match(de()[0][1].texto, /n@x\.do/);
+  // Lunes 4 de enero: aún no lleva 7 días. Lunes 11: sí.
+  const g = gestion.filter(([, m]) => m.tipo === 'correo_sin_confirmar');
+  assert.equal(g.length, 1); assert.match(g[0][1].titulo, /^1 cuenta\(s\) llevan más de 7 días/);
+});
