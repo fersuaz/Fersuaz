@@ -1134,8 +1134,9 @@ async function avisoComisionCuenta(enviados) {
 
 V.voucher = async () => {
   // La dependiente elige: vouchers uno por uno, o el reporte de ventas de su farmacia.
-  const segCarga = yo.role === 'dependiente' ? segmentos('Qué vas a cargar', [['vouchers', 'Vouchers'], ['reporte', 'Cargar reporte']], param('modo') === 'reporte' ? 'reporte' : 'vouchers', (id) => irA('voucher', id === 'reporte' ? { modo: 'reporte' } : {})) : null;
-  if (segCarga && param('modo') === 'reporte') return reporteFarmacia(segCarga);
+  // Los reportes los carga solo el encargado, en PDF o Excel (Cargar reporte); aquí solo vouchers.
+  const segCarga = null;
+  if (param('modo') === 'reporte' && yo.position === 'Encargado') { irA('reporte'); return vista('Cargar reporte', null); }
   const carga = yo.role === 'representante';
   const [meds, deps, pct0, cat] = await Promise.all([medicamentos(), carga ? api('GET', '/api/vouchers/dependientes').then((x) => x.items) : null, null, api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] }))]);
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado'), especialidades: cat.especialidades ?? [] };

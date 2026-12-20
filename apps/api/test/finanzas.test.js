@@ -16,7 +16,7 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     const mk = async (k, role, extra = {}) => { const u = await store.createUser({ fullName: `${k} Ejemplo`, email: `${k}@x.do`, status: 'activo', passwordHash: await hashPassword('clave123456'), role, ...extra }); return { u, t: (await call('POST', '/api/auth/login', { email: `${k}@x.do`, password: 'clave123456' })).body.token }; };
     const ger = await mk('ger', 'gerencia'); const fin = await mk('fin', 'finanzas'); const sup = await mk('sup', 'supervisor');
     const f = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'Espaillat', municipio: 'Moca', estado: 'validada' });
-    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id });
+    const dep = await mk('dep', 'dependiente', { farmaciaId: f.id, position: 'Encargado' });
     const med = await data.insert('medicos', { nombre: 'Dra. Ejemplo Pago', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'Jarabacoa', estado: 'validado', fuente: 'manual' });
     const tab = await data.insert('medicamentos', { nombre: 'Tableta Ejemplo', precio: 100, activo: true });
     await call('POST', '/api/aportes/config/mensual', { diaPago: 5, isrPct: 10, categorias: [{ etiqueta: 'C1', mesesMinimos: 1 }] }, ger.t);
@@ -25,7 +25,7 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     for (const mes of ['2026-10', '2026-11']) await data.insert('aportePeriodos', { participacionId: m.id, tipo: 'mensual', mes, configId: null, entrada: {}, resultado: { meds: [] }, generado: 5000, pagable: 5000, diferido: 0, logrado: true, fuente: 'historico', cerradoPor: ger.u.id });
     // Un reporte aprobado de la farmacia
     const jpg = { tipo: 'image/jpeg', nombre: 'p.jpg', base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]).toString('base64') };
-    const rep = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-30', monto: '21900', paginas: [{ foto: jpg }] }, dep.t)).body.item;
+    const rep = (await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-30', monto: '21900', archivo: { tipo: 'text/csv', nombre: 'r.csv', base64: Buffer.from('Producto,Cantidad,Precio\nArticulo ejemplo,1,1\n').toString('base64') } }, dep.t)).body.item;
     await call('POST', `/api/reportes-farmacia/${rep.id}/aprobar`, {}, sup.t);
     assert.equal((await call('GET', '/api/finanzas/panel', null, sup.t)).status, 403, 'la supervisión no ve el panel de finanzas');
     const p1 = (await call('GET', '/api/finanzas/panel', null, fin.t)).body;
