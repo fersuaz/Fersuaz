@@ -59,15 +59,19 @@ jobs:
           # 1) Configuración (variables y secretos). 2) Despliegue del código de main (con migraciones antes).
           doctl apps update "$APP_ID" --spec "$RUNNER_TEMP/app.yaml" --wait > /dev/null
           rm -f "$RUNNER_TEMP/app.yaml"
-          DEP_ID=$(doctl apps create-deployment "$APP_ID" --wait --format ID --no-header | head -1 | tr -d ' ')
+          DEP_ID=$(doctl apps create-deployment "$APP_ID" --wait -o json | jq -r '(if type == "array" then .[0] else . end) | .id')
           # Se mira la fase de ESTE despliegue (la primera fila de la lista a veces viene vacía: "<nil>").
           # Se espera hasta 10 minutos a que termine.
           FASE=""
           for i in $(seq 1 60); do
-            FASE=$(doctl apps get-deployment "$APP_ID" "$DEP_ID" --format Phase --no-header | head -1 | tr -d ' ')
+            # En JSON: la columna "Phase" del formato de tabla dejó de venir (sale "<nil>") desde el 20/12/2026.
+            FASE=$(doctl apps get-deployment "$APP_ID" "$DEP_ID" -o json | jq -r '(if type == "array" then .[0] else . end) | .phase // "SIN_FASE"')
+            # Sin fase: si la app ya sirve este despliegue, está activo.
+            if [ "$FASE" = "SIN_FASE" ] && [ "$(doctl apps get "$APP_ID" -o json | jq -r '(if type == "array" then .[0] else . end) | .active_deployment.id // ""')" = "$DEP_ID" ]; then FASE=ACTIVE; fi
             case "$FASE" in ACTIVE|SUPERSEDED|ERROR|CANCELED) break ;; esac
             sleep 10
           done
           echo "Despliegue $DEP_ID: $FASE"
+          [ "$FASE" = "ACTIVE" ] || doctl apps get-deployment "$APP_ID" "$DEP_ID" -o json | jq -c '(if type == "array" then .[0] else . end) | {phase, cause, progress: .progress.summary_steps}' || true
           # SUPERSEDED: otro despliegue más nuevo (de un PR siguiente) ya lo reemplazó; también está bien.
           [ "$FASE" = "ACTIVE" ] || [ "$FASE" = "SUPERSEDED" ] || { echo "::error::El despliegue terminó en $FASE. Revisa los registros en DigitalOcean."; exit 1; }
