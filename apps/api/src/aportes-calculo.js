@@ -60,10 +60,11 @@ export function evaluarMesAnual({ config, medicamentos = [], actividad = {}, mes
  * { monto, meses, minimos } } pendiente de elegibilidad de ciclos anteriores. Completo cuando están cerrados los `meta` meses.
  *
  * Regla desde el 20/12/2026 (pedido de la gerencia): el aporte es UNA VEZ por medicamento en el ciclo y se calcula con el
- * PROMEDIO de su % de prescripción: se suman los % de cada mes y se divide entre los meses del ciclo (`meta`: 12 o lo
- * configurado para el médico). Ese promedio se paga del monto de su categoría (montoCategoria: 12 meses al 100 % →
- * 1,200 ÷ 12 = 100 % → RD$ 40,000 en C1; meses de 25, 30, 50, 80… dan un promedio menor). Los meses sin receta suman 0 %,
- * y mientras el ciclo está en curso los meses que faltan también cuentan como 0 %: el monto sube mes a mes.
+ * PROMEDIO de su % de prescripción: se suman los % de cada mes y se divide entre los meses ya cerrados del ciclo; al
+ * completarse, entre los meses del ciclo (`meta`: 12 o lo configurado para el médico). Ese promedio se paga del monto de
+ * su categoría (montoCategoria: 12 meses al 100 % → 1,200 ÷ 12 = 100 % → RD$ 40,000 en C1; meses de 25, 30, 50, 80… dan
+ * un promedio menor). Los meses sin receta suman 0 %. Es dinámico: el primer mes al 100 % ya vale RD$ 40,000 (lo que se
+ * le debería si se pagara ese día) y sube o baja cada mes con el promedio. Se paga al completar el ciclo.
  * Los meses mínimos con receta siguen igual: si no los cumple, lo generado pasa al ciclo siguiente.
  * `categorias`: las de la configuración vigente (para el monto de cada categoría). Sin ellas se usa la regla anterior
  * (promedio de los montos de los meses con actividad), solo para compatibilidad.
@@ -89,15 +90,16 @@ export function liquidarCicloAnual({ periodos = [], meta = 12, arrastre = {}, ca
   const completo = periodos.length >= metaN;
   const cats = Array.isArray(categorias) ? new Map(categorias.map((c) => [c.id, c])) : null;
   let pagable = 0; let generado = 0; const pendiente = {}; const detalle = [];
+  const contados = completo ? metaN : Math.max(1, periodos.length); // en curso: los meses ya cerrados
   for (const [id, x] of porMed) {
-    const promedio = x.pctSuma / metaN; const pctPromedio = r2(promedio); // el monto usa el promedio sin redondear
+    const promedio = x.pctSuma / contados; const pctPromedio = r2(promedio); // el monto usa el promedio sin redondear
     const delCiclo = cats ? montoCategoria(cats.get(x.categoria), promedio) : x.conMonto ? x.suma / x.conMonto : 0;
     const monto = r2(delCiclo + x.deArrastre);
     const cumple = x.meses >= x.minimos;
     generado += monto;
     if (cumple) pagable += monto;
     else if (monto > 0) pendiente[id] = { monto, meses: x.meses, minimos: x.minimos };
-    detalle.push({ medicamentoId: id, monto, delCiclo: r2(delCiclo), meses: x.meses, minimos: x.minimos, pctSuma: r2(x.pctSuma), pctPromedio, mesesCiclo: metaN, deArrastre: r2(x.deArrastre), cumple });
+    detalle.push({ medicamentoId: id, monto, delCiclo: r2(delCiclo), meses: x.meses, minimos: x.minimos, pctSuma: r2(x.pctSuma), pctPromedio, mesesCiclo: metaN, mesesContados: contados, deArrastre: r2(x.deArrastre), cumple });
   }
   return { completo, meta: metaN, cerrados: periodos.length, logrados, fallidos: periodos.length - logrados, faltan: Math.max(0, metaN - periodos.length), generado: r2(generado), pagable: r2(pagable), pendienteElegibilidad: pendiente, detalle };
 }

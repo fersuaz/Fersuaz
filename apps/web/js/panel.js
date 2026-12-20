@@ -2685,19 +2685,29 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
       detalleMes,
       h('dl', { class: 'cd-cifras' }, ...(c.completo ? [
         h('div', {}, h('dt', {}, 'Generado en el ciclo'), h('dd', {}, RD(c.generado))),
-        h('div', {}, h('dt', {}, 'A pagar'), h('dd', {}, RD(c.pagable))),
+        h('div', {}, h('dt', {}, c.acuerdo ? 'A pagar (acordado)' : 'A pagar'), h('dd', {}, RD(c.acuerdo ? c.acuerdo.monto : c.pagable))),
         h('div', {}, h('dt', {}, 'Pasa al ciclo siguiente'), h('dd', {}, RD(Object.values(c.pendienteElegibilidad ?? {}).reduce((s, x) => s + x.monto, 0)))),
         h('div', {}, h('dt', {}, 'Recibido del ciclo anterior'), h('dd', {}, RD(recibido)))] : [
         h('div', {}, h('dt', {}, recibido ? 'En el ciclo (con lo recibido)' : 'Generado en el ciclo'), h('dd', {}, RD(c.generado))),
-        h('div', {}, h('dt', {}, 'A pagar si se cerrara hoy'), h('dd', {}, RD(c.pagable))),
+        h('div', {}, h('dt', {}, 'Vale hoy (sube o baja cada mes)'), h('dd', {}, RD(c.pagable))),
         h('div', {}, h('dt', {}, 'Sin cumplir todavía'), h('dd', {}, RD(Math.max(espera, c.generado - c.pagable)))),
         h('div', {}, h('dt', {}, 'Faltan'), h('dd', {}, `${fmtN.format(c.faltan)} mes(es)`))])),
       recibido && !c.completo ? h('p', { class: 'hint' }, `Incluye ${RD(recibido)} que pasaron del ciclo anterior: se pagan cuando cada medicamento cumpla sus meses mínimos.`) : null,
+      // Ciclo completo sin pagar: la gestión puede poner el monto acordado con el médico (queda en la auditoría).
+      c.acuerdo && !soloLectura ? h('p', { class: 'hint' }, `Monto acordado: ${RD(c.acuerdo.monto)} (calculado: ${RD(c.acuerdo.calculado)}). Motivo: ${c.acuerdo.motivo}`) : null,
+      c.completo && !soloLectura && ['administrador', 'gerencia'].includes(yo.role) && !(p.pagos ?? []).some((x) => x.clave === `ciclo-${c.ciclo}`) ? h('div', { class: 'acciones' },
+        h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+          const r = await confirmar(`Monto acordado del ciclo ${c.ciclo}`, `Calculado: ${RD(c.pagable)}. Si llegaron a otro acuerdo con ${p.medico}, escribe el monto que se le pagará y el motivo. Queda en la auditoría.`, { okTexto: 'Guardar monto acordado',
+            campos: [{ name: 'monto', label: 'Monto acordado RD$', value: c.acuerdo?.monto ?? c.pagable, type: 'number', inputmode: 'decimal' }, { name: 'motivo', label: 'Motivo del acuerdo', value: c.acuerdo?.motivo ?? '' }] });
+          if (!r) return;
+          try { await api('POST', `/api/aportes/participaciones/${p.id}/ciclos/${c.ciclo}/acuerdo`, { monto: r.monto, motivo: r.motivo }); aviso('Monto acordado guardado.', 'ok'); recargar(); } catch (e) { aviso(e.fields ? Object.values(e.fields).join(' ') : e.message, 'error'); }
+        } }, c.acuerdo ? 'Cambiar monto acordado' : 'Ajustar monto acordado'),
+        c.acuerdo ? h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar('Volver al calculado', `Se pagará el monto calculado: ${RD(c.pagable)}.`, { okTexto: 'Volver al calculado' }))) return; try { await api('POST', `/api/aportes/participaciones/${p.id}/ciclos/${c.ciclo}/acuerdo`, { monto: null }); recargar(); } catch (e) { aviso(e.message, 'error'); } } }, 'Volver al calculado') : null) : null,
       c.detalle?.length ? h('ul', { class: 'ap-ciclo-meds cd-meds' }, c.detalle.filter((dd) => dd.monto > 0 || dd.meses > 0).map((dd) => h('li', {},
         h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : c.completo ? 'Pasa al siguiente' : 'Aún no cumple')),
         h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(dd.minimos), 'aria-valuenow': String(Math.min(dd.meses, dd.minimos)), 'aria-label': `${nombreMed2(dd.medicamentoId)}: ${dd.meses} de ${dd.minimos} meses con receta` },
           h('span', { class: `av-fill ${dd.cumple ? 'bien' : 'atencion'}`, style: `--w:${Math.min(100, Math.round((dd.meses / Math.max(1, dd.minimos)) * 100))}%` })),
-        h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción promedio${dd.mesesCiclo ? ` (${fmtN.format(dd.pctSuma ?? 0)} ÷ ${fmtN.format(dd.mesesCiclo)} meses)` : ''} · vale ${RD(dd.monto)}`)))) : null);
+        h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción promedio${dd.mesesContados ? ` (${fmtN.format(dd.pctSuma ?? 0)} ÷ ${fmtN.format(dd.mesesContados)} ${c.completo ? 'meses del ciclo' : 'meses cerrados'})` : ''} · vale ${RD(dd.monto)}`)))) : null);
 
   };
   const cicloActual = enCurso ? tarjetaCiclo(enCurso) : null;
