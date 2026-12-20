@@ -34,6 +34,9 @@ services:
       # Lectura de facturas, PDF y fotos con inteligencia artificial (Claude): desactivada por ahora.
       # Para activarla: IA_LECTURA "activa" y una ANTHROPIC_API_KEY válida. Sin eso, solo la plantilla de Excel.
       - { key: IA_LECTURA, scope: RUN_TIME, value: "desactivada" }
+      # Fecha de la foto del voucher con IA (aprobado el 20/12/2026): solo lee la fecha, con un modelo económico.
+      # Para apagarla: "desactivada". No toca la lectura de ventas (IA_LECTURA).
+      - { key: IA_FECHA_VOUCHER, scope: RUN_TIME, value: "activa" }
       - { key: ANTHROPIC_API_KEY, scope: RUN_TIME, type: SECRET, value: "${ANTHROPIC_API_KEY}" }
       - { key: SPACES_KEY, scope: RUN_TIME, type: SECRET, value: "${SPACES_KEY}" }
       - { key: SPACES_SECRET, scope: RUN_TIME, type: SECRET, value: "${SPACES_SECRET}" }
