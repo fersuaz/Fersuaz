@@ -34,18 +34,19 @@ test('anual: lo diferido se paga al cerrar el ciclo si el medicamento llegó a s
   assert.deepEqual([soloApoyo.generado, soloApoyo.logrado], [0, false], 'categoría sin monto: apoyo, no logro');
   // Ciclo de 4 meses: "a" solo tuvo actividad 2 meses (mínimo 3) → pasa al siguiente ciclo; "b" sí cumple
   const p = (a, b) => evaluarMesAnual({ config: CAT_ANUAL, medicamentos: meds, actividad: { a, b } });
-  const ciclo = liquidarCicloAnual({ periodos: [p(1, 30), p(1, 0), p(0, 10), p(0, 0)], meta: 4 });
-  // Una vez por medicamento en el ciclo: a = 40,000 (C1 al 100 %); b = promedio de sus meses con actividad (30,000 al 100 % y 9,999 al 33.33 %) = 19,999.50
-  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 59999.5]);
-  assert.equal(ciclo.pagable, 19999.5, 'b cumplió sus meses mínimos');
-  assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 40000, meses: 2, minimos: 3 } });
+  const ciclo = liquidarCicloAnual({ periodos: [p(1, 30), p(1, 0), p(0, 10), p(0, 0)], meta: 4, categorias: CAT_ANUAL.categorias });
+  // Una vez por medicamento en el ciclo, con el promedio de su % entre los 4 meses del ciclo (regla del 20/12/2026):
+  // a = (100 + 100 + 0 + 0) ÷ 4 = 50 % de 40,000 = 20,000; b = (100 + 0 + 33.33 + 0) ÷ 4 = 33.33 % de 30,000 = 9,999.75
+  assert.deepEqual([ciclo.completo, ciclo.logrados, ciclo.fallidos, ciclo.generado], [true, 3, 1, 29999.75]);
+  assert.equal(ciclo.pagable, 9999.75, 'b cumplió sus meses mínimos');
+  assert.deepEqual(ciclo.pendienteElegibilidad, { a: { monto: 20000, meses: 2, minimos: 3 } });
   assert.deepEqual(ciclo.detalle.find((d) => d.medicamentoId === 'b').pctPromedio, 33.33, '(100 + 0 + 33.33 + 0) / 4');
-  // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga lo de este ciclo más lo arrastrado
-  const ciclo2 = liquidarCicloAnual({ periodos: [p(1, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4, arrastre: ciclo.pendienteElegibilidad });
-  assert.equal(ciclo2.pagable, 80000);
+  // Siguiente ciclo: "a" llega a 3 meses con el arrastre → se paga lo de este ciclo (100 ÷ 4 = 25 % = 10,000) más lo arrastrado
+  const ciclo2 = liquidarCicloAnual({ periodos: [p(1, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4, arrastre: ciclo.pendienteElegibilidad, categorias: CAT_ANUAL.categorias });
+  assert.equal(ciclo2.pagable, 30000);
   assert.deepEqual(ciclo2.pendienteElegibilidad, {});
   // Sin logros: no se paga nada
-  assert.equal(liquidarCicloAnual({ periodos: [p(0, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4 }).pagable, 0);
+  assert.equal(liquidarCicloAnual({ periodos: [p(0, 0), p(0, 0), p(0, 0), p(0, 0)], meta: 4, categorias: CAT_ANUAL.categorias }).pagable, 0);
   assert.equal(liquidarCicloAnual({ periodos: [p(1, 30)], meta: 4 }).completo, false);
   assert.equal(cicloDe('2026-05', '2026-01', 4), 2);
   assert.equal(cicloDe('2025-12', '2026-01', 4), 0);
@@ -187,4 +188,22 @@ test('mensual con montos por categoría: cada medicamento elegible paga su % del
   assert.deepEqual([r.generado, r.pagable], [20000, 20000], 'C1 al 80 % = 16,000 + C2 al 40 % = 4,000; C3 no elegible; el monto fijo no se usa');
   const sinMontos = evaluarMesMensual({ config: { categorias: [{ id: 'C1' }] }, montoMensual: 7000, medicamentos: [{ medicamentoId: 'a', categoria: 'C1' }], ajustes: { a: 30 } });
   assert.equal(sinMontos.generado, 7000, 'sin montos por categoría: el monto mensual del médico, como antes');
+});
+
+test('aporte anual (regla del 20/12/2026): suma de los % del ciclo ÷ meses del ciclo, y ese % del monto de la categoría', () => {
+  const categorias = [{ id: 'C1', monto: 40000, mesesMinimos: 1 }, { id: 'C2', monto: 26000, mesesMinimos: 1 }];
+  const mes = (pcts) => ({ logrado: true, meds: Object.entries(pcts).map(([id, pct]) => ({ medicamentoId: id, categoria: id === 'x' ? 'C1' : 'C2', pct, monto: pct > 0 ? 1 : 0, mesesMinimos: 1 })) });
+  // Ejemplo de la gerencia: 12 meses al 100 % en C1 → 1,200 ÷ 12 = 100 % → RD$ 40,000.
+  const lleno = liquidarCicloAnual({ periodos: Array.from({ length: 12 }, () => mes({ x: 100 })), meta: 12, categorias });
+  assert.deepEqual([lleno.detalle[0].pctSuma, lleno.detalle[0].pctPromedio, lleno.pagable], [1200, 100, 40000]);
+  // Meses que bajan (100, 25, 30, 50, 80 y el resto al 100 %): promedio menor.
+  const pcts = [100, 25, 30, 50, 80, 100, 100, 100, 100, 100, 100, 100]; // suma 985 → 82.08 %
+  const bajo = liquidarCicloAnual({ periodos: pcts.map((p) => mes({ x: p })), meta: 12, categorias });
+  assert.deepEqual([bajo.detalle[0].pctSuma, bajo.detalle[0].pctPromedio, bajo.pagable], [985, 82.08, 32833.33]);
+  // Meses sin receta cuentan 0 %; meta configurada del médico (6 meses).
+  const seis = liquidarCicloAnual({ periodos: [mes({ y: 100 }), mes({ y: 0 }), mes({ y: 50 }), mes({ y: 0 }), mes({ y: 100 }), mes({ y: 50 })], meta: 6, categorias });
+  assert.deepEqual([seis.detalle[0].pctPromedio, seis.pagable], [50, 13000]);
+  // En curso: los meses que faltan cuentan 0 %; el monto sube mes a mes.
+  const curso = liquidarCicloAnual({ periodos: [mes({ x: 100 }), mes({ x: 100 }), mes({ x: 100 })], meta: 12, categorias });
+  assert.deepEqual([curso.completo, curso.detalle[0].pctPromedio, curso.generado], [false, 25, 10000]);
 });

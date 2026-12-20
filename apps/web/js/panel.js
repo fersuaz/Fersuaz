@@ -2697,7 +2697,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
         h('div', { class: 'pm-med-cab' }, h('strong', {}, nombreMed2(dd.medicamentoId)), h('span', { class: dd.cumple ? 'chip ok' : 'chip pendiente' }, dd.cumple ? 'Cumple' : c.completo ? 'Pasa al siguiente' : 'Aún no cumple')),
         h('div', { class: 'av-pista', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(dd.minimos), 'aria-valuenow': String(Math.min(dd.meses, dd.minimos)), 'aria-label': `${nombreMed2(dd.medicamentoId)}: ${dd.meses} de ${dd.minimos} meses con receta` },
           h('span', { class: `av-fill ${dd.cumple ? 'bien' : 'atencion'}`, style: `--w:${Math.min(100, Math.round((dd.meses / Math.max(1, dd.minimos)) * 100))}%` })),
-        h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción · vale ${RD(dd.monto)}`)))) : null);
+        h('span', { class: 'hint' }, `${fmtN.format(dd.meses)} de ${fmtN.format(dd.minimos)} mes(es) con receta · ${fmtN.format(dd.pctPromedio)} % de prescripción promedio${dd.mesesCiclo ? ` (${fmtN.format(dd.pctSuma ?? 0)} ÷ ${fmtN.format(dd.mesesCiclo)} meses)` : ''} · vale ${RD(dd.monto)}`)))) : null);
 
   };
   const cicloActual = enCurso ? tarjetaCiclo(enCurso) : null;

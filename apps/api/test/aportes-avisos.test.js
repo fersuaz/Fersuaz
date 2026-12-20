@@ -16,14 +16,15 @@ test('sugerencias anuales: meses que faltan, mes sin receta, ya no llega y tramo
   const cfg = { categorias: [{ id: 'C1', modo: 'fijo', monto: 40000 }, { id: 'C2', modo: 'rangos', monto: 30000, rangos: 3, unidadesRequeridas: 6 }] };
   const p1 = mes('2026-01', [{ medicamentoId: 'a', categoria: 'C1', pct: 100, monto: 40000, mesesMinimos: 3 }, { medicamentoId: 'b', categoria: 'C2', pct: 50, monto: 20000, mesesMinimos: 1 }]);
   const p2 = mes('2026-02', [{ medicamentoId: 'a', categoria: 'C1', pct: 0, monto: 0, mesesMinimos: 3 }, { medicamentoId: 'b', categoria: 'C2', pct: 50, monto: 20000, mesesMinimos: 1 }]);
-  const ciclo = liquidarCicloAnual({ periodos: [p1.resultado, p2.resultado], meta: 3 });
+  const ciclo = liquidarCicloAnual({ periodos: [p1.resultado, p2.resultado], meta: 3, categorias: cfg.categorias });
   const s = sugerencias({ tipo: 'anual', periodo: p2, ciclo, config: cfg, nombres });
   assert.match(s[0], /Tableta Ejemplo ya no llega a sus 3 meses/, 'lleva 1 de 3 y queda 1 mes: urgente');
   assert.ok(s.some((x) => /En febrero 2026 no hubo recetas aprobadas de Tableta Ejemplo/.test(x)));
-  assert.ok(s.some((x) => /Crema Ejemplo va en 50 % .*la meta es 6.*RD\$ 30,000.00/.test(x)));
-  const bien = liquidarCicloAnual({ periodos: [p1.resultado], meta: 3 });
+  // Promedio del ciclo de 3 meses: (50 + 50) ÷ 3 = 33.33 %.
+  assert.ok(s.some((x) => /Crema Ejemplo va en 33[.,]33 % .*la meta es 6.*RD\$ 30,000.00/.test(x)), s.join(' | '));
+  const bien = liquidarCicloAnual({ periodos: [p1.resultado], meta: 3, categorias: cfg.categorias });
   const s2 = sugerencias({ tipo: 'anual', periodo: p1, ciclo: bien, config: cfg, nombres });
-  assert.match(s2[0], /A Tableta Ejemplo le faltan 2 meses con receta \(lleva 1 de 3\) para cobrar RD\$ 40,000.00. Quedan 2/);
+  assert.match(s2[0], /A Tableta Ejemplo le faltan 2 meses con receta \(lleva 1 de 3\) para cobrar RD\$ 13,333.33. Quedan 2/);
 });
 
 test('sugerencias mensual y rango, y textos de aviso', () => {

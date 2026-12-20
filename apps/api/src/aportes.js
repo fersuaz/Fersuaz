@@ -294,7 +294,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     let arrastre = {}; const out = [];
     for (let c = 1; c <= ult; c++) {
       const ps = (porCiclo.get(c) ?? []).sort((a, b) => a.mes.localeCompare(b.mes));
-      const liq = liquidarCicloAnual({ periodos: ps.map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
+      const liq = liquidarCicloAnual({ periodos: ps.map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre, categorias: cfg?.config.categorias ?? [] });
       const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
       // Cada mes con sus medicamentos con apoyo (categoría y % de prescripción), también los que no generan monto:
       // así el médico ve que sí apoyó, pero que esa categoría no tiene aporte (o no llegó al % mínimo).
@@ -311,7 +311,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     // con lo que pasó del anterior: así se ve dónde va el médico.
     if (out.length && out.at(-1).completo) {
       const c = out.at(-1).ciclo + 1; const desde = ini ? sumarMeses(ini, (c - 1) * meta) : null;
-      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: [], ...liquidarCicloAnual({ periodos: [], meta, arrastre }), arrastreRecibido: arrastre });
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: [], ...liquidarCicloAnual({ periodos: [], meta, arrastre, categorias: cfg?.config.categorias ?? [] }), arrastreRecibido: arrastre });
     }
     return out;
   }
@@ -661,6 +661,8 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     const pagadosViejos = new Set(plan.pagos.map((x) => `${x.clave}|${x.tipo}|${x.mes}`));
     let sinPagoMonto = 0; let sinPagoCant = 0; let anualGenerado = 0;
     const metaGeneral = anualVigente?.config.metaMeses ?? plan.configAnual?.metaMeses ?? 12;
+    // Categorías con su id (C1, C2…) para el promedio del ciclo: las vigentes o las que se proponen del portal anterior.
+    const catsAnual = anualVigente?.config.categorias ?? (plan.configAnual ? validarConfig('anual', plan.configAnual).config?.categorias : null) ?? [];
     for (const it of plan.items) for (const a of it.aportes) {
       if (a.tipo !== 'anual') {
         for (const per of a.periodos) if (per.pagable > 0 && !pagadosViejos.has(`${it.clave}|${a.tipo}|${per.mes}`)) { sinPagoMonto += per.pagable; sinPagoCant++; }
@@ -672,7 +674,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       for (const per of a.periodos) { const c = cicloDe(per.mes, ini, meta) || 1; porCiclo.set(c, [...(porCiclo.get(c) ?? []), per]); }
       let arrastre = {};
       for (const c of [...porCiclo.keys()].sort((x, y) => x - y)) {
-        const liq = liquidarCicloAnual({ periodos: porCiclo.get(c).map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre });
+        const liq = liquidarCicloAnual({ periodos: porCiclo.get(c).map((x) => ({ ...x.resultado, generado: x.generado, logrado: x.logrado })), meta, arrastre, categorias: catsAnual });
         anualGenerado += liq.generado - Object.values(arrastre).reduce((t2, x) => t2 + x.monto, 0);
         if (!liq.completo) break;
         arrastre = liq.pendienteElegibilidad;

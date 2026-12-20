@@ -49,8 +49,9 @@ test('aporte anual: con el ciclo 1 completo, el ciclo 2 queda en curso con lo qu
     const d = (await call('GET', `/api/aportes/participaciones/${p.id}`, null, tg)).body.item;
     assert.deepEqual(d.ciclos.map((c) => [c.ciclo, c.completo]), [[1, true], [2, false]]);
     assert.equal(d.ciclos[1].desde, '2026-10'); assert.equal(d.cicloActual.ciclo, 2);
-    assert.equal(Object.values(d.ciclos[1].arrastreRecibido).reduce((s, x) => s + x.monto, 0), 40000, '6 de 7 meses: pasa al ciclo 2');
-    assert.equal(d.totales.pendiente, 40000, 'en espera: una sola vez');
-    assert.equal(d.totales.generado, 40000);
+    // Promedio del ciclo: 6 meses al 100 % y 1 sin receta → 600 ÷ 7 = 85.71 % de RD$ 40,000 = RD$ 34,285.71.
+    assert.equal(Object.values(d.ciclos[1].arrastreRecibido).reduce((s, x) => s + x.monto, 0), 34285.71, '6 de 7 meses: pasa al ciclo 2');
+    assert.equal(d.totales.pendiente, 34285.71, 'en espera: una sola vez');
+    assert.equal(d.totales.generado, 34285.71);
   } finally { server.close(); }
 });
