@@ -125,8 +125,10 @@ test('importar por API: solo administración, vista previa, aplicar sin duplicar
     assert.equal((await call('POST', '/api/aportes/importar', { fuente }, tok.ger)).status, 403);
     assert.equal((await call('POST', '/api/aportes/importar', { fuente: { otra: 1 } }, tok.adm)).status, 422);
     const vista = (await call('POST', '/api/aportes/importar', { fuente }, tok.adm)).body;
-    assert.equal(vista.resumen.generado, 15000 + 10000 + 400, 'anual por ciclo + mensual + rango');
-    assert.deepEqual([vista.resumen.medicos, vista.resumen.meses, vista.sinPago.cantidad, vista.sinPago.monto], [3, 6, 3, 20400], 'marzo mensual (5,000), mayo rango (400) y el ciclo anual (Tableta 10,000 + Producto Viejo 5,000, una vez cada uno)');
+    // Anual (regla del 20/12/2026, promedio del ciclo de 3 meses): Tableta (100 + 0 + 100) ÷ 3 = 66.67 % de RD$ 40,000 = 26,666.67;
+    // Producto Viejo (0 + 0 + 50) ÷ 3 = 16.67 % de RD$ 26,000 = 4,333.33. Total anual 31,000.
+    assert.equal(vista.resumen.generado, 31000 + 10000 + 400, 'anual por ciclo + mensual + rango');
+    assert.deepEqual([vista.resumen.medicos, vista.resumen.meses, vista.sinPago.cantidad, vista.sinPago.monto], [3, 6, 3, 36400], 'marzo mensual (5,000), mayo rango (400) y el ciclo anual (Tableta 26,666.67 + Producto Viejo 4,333.33, una vez cada uno)');
     assert.equal((await data.list('aportePeriodos')).length, 0, 'la vista previa no guarda');
     assert.deepEqual([vista.hayConfigAnual, vista.configAnual.categorias.map((c) => c.monto), vista.configAnual.metaMeses], [false, [40000, 26000], 12], 'propone la configuración anual del portal anterior');
     const prod = await data.insert('medicamentos', { nombre: 'Producto Nuevo Ejemplo', precio: 10, activo: true });
@@ -150,8 +152,8 @@ test('importar por API: solo administración, vista previa, aplicar sin duplicar
     const det = (await call('GET', `/api/aportes/participaciones/${anual.id}`, null, tok.ger)).body.item;
     assert.deepEqual(det.periodos.map((p) => [p.mes, p.fuente, p.ciclo]), [['2026-01', 'historico', 1], ['2026-02', 'historico', 1], ['2026-03', 'historico', 1]]);
     assert.equal(det.ciclos[0].completo, true);
-    assert.equal(det.ciclos[0].pagable, 15000, 'una vez por medicamento: Tableta 10,000 (llegó a sus 2 meses) + Producto Viejo 5,000');
-    assert.equal(anual.totales.generado, 15000, 'lo generado del anual es por ciclo, no la suma de los meses');
+    assert.equal(det.ciclos[0].pagable, 31000, 'una vez por medicamento, con el promedio del ciclo: Tableta 26,666.67 (llegó a sus 2 meses) + Producto Viejo 4,333.33');
+    assert.equal(anual.totales.generado, 31000, 'lo generado del anual es por ciclo, no la suma de los meses');
     assert.deepEqual(det.porPagar, [], 'el ciclo se marcó pagado en el portal anterior por decisión de la administración');
     assert.ok(store.audit.some((a) => a.action === 'aportes_historial_importado'));
   } finally { server.close(); }
