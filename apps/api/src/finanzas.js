@@ -440,5 +440,16 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
 
   async function excluirDelPago(actor, body) { permitir(actor); return excl.excluir(actor, body); }
   async function devolverAlPago(actor, clave) { permitir(actor); return excl.devolver(actor, clave); }
-  return { panel, porPagar, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte, excluirDelPago, devolverAlPago, pagarLote };
+  /**
+   * Lote de pagos de la semana de pago: lo que ya está listo para pagar, armado solo para que finanzas revise y pague.
+   * No paga nada: solo resume. Lo usa el aviso automático del día 22 (y del 28 si sigue pendiente).
+   */
+  async function resumenLote() {
+    const sistema = { id: null, role: 'finanzas', status: 'activo', fullName: 'FERSUAZ (automático)' };
+    const listos = (await porPagar(sistema)).filter((f) => f.listo);
+    const porTipo = { medico: 0, farmacia: 0, dependiente: 0 };
+    for (const f of listos) porTipo[f.tipo === 'medico' ? 'medico' : f.tipo === 'farmacia' ? 'farmacia' : 'dependiente']++;
+    return { n: listos.length, total: r2(listos.reduce((t, f) => t + (Number(f.neto ?? f.monto) || 0), 0)), porTipo, sinCuenta: listos.filter((f) => !f.conCuenta).length };
+  }
+  return { panel, porPagar, resumenLote, pagos, actividad, registrarVista, pagarComision, pagarAcumulado, reporte, excluirDelPago, devolverAlPago, pagarLote };
 }

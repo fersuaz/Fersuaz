@@ -55,7 +55,7 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null }) {
+export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -201,6 +201,20 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     if ([25, ultimoDia - 2, ultimoDia].includes(diaMes) && (await ultima('aviso_cierre_mes'))?.valor?.fecha !== h) {
       await marcar('aviso_cierre_mes', h);
       corrio.push(['cierreMes', await cierreMes(h, { conCorreo: diaMes === 25 })]);
+    }
+    // Semana de pago (22 al 28): el 22 se avisa a finanzas que el lote está armado; el 28, si aún queda algo sin pagar.
+    if (pagos && ['22', '28'].includes(h.slice(8, 10)) && (await ultima('aviso_lote_pagos'))?.valor?.fecha !== h) {
+      await marcar('aviso_lote_pagos', h);
+      const r = await pagos.resumenLote();
+      if (r.n) {
+        const RD = (x) => `RD$${x.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const partes = [r.porTipo.medico && `${r.porTipo.medico} a médicos`, r.porTipo.dependiente && `${r.porTipo.dependiente} a dependientes`, r.porTipo.farmacia && `${r.porTipo.farmacia} a farmacias`].filter(Boolean).join(', ');
+        const ultimo = h.slice(8, 10) === '28'; const np = r.n === 1 ? '1 pago' : `${r.n} pagos`;
+        await notificarRoles(['finanzas'], { tipo: 'lote_pagos', titulo: ultimo ? `Último día de la semana de pago: queda${r.n === 1 ? '' : 'n'} ${np} (${RD(r.total)})` : `Lote de pagos listo: ${np} por ${RD(r.total)}`,
+          texto: `Ya está armado con todo lo aprobado: ${partes}.${r.sinCuenta ? ` ${r.sinCuenta} no tienen cuenta de banco todavía; esos no se pueden pagar hasta que la agreguen.` : ''} Revísalo en «Por pagar» y paga en lote.`,
+          enlace: '#finPorPagar' }, { conCorreo: true });
+      }
+      corrio.push(['lotePagos', { pagos: r.n, total: r.total }]);
     }
     // Día 1 de cada mes: los vouchers pendientes fuera de su período se rechazan solos (antes era un botón).
     // La gestión recibe un aviso con cuántos fueron. Desactivar: VOUCHERS_AUTO=off en el servidor.
