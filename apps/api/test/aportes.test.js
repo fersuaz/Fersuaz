@@ -190,7 +190,7 @@ test('mensual con montos por categoría: cada medicamento elegible paga su % del
   assert.equal(sinMontos.generado, 7000, 'sin montos por categoría: el monto mensual del médico, como antes');
 });
 
-test('aporte anual (regla del 20/12/2026): suma de los % del ciclo ÷ meses del ciclo, y ese % del monto de la categoría', () => {
+test('aporte anual (regla del 20/12/2026): suma de los % ÷ meses (cerrados en curso; del ciclo al completar), y ese % del monto de la categoría', () => {
   const categorias = [{ id: 'C1', monto: 40000, mesesMinimos: 1 }, { id: 'C2', monto: 26000, mesesMinimos: 1 }];
   const mes = (pcts) => ({ logrado: true, meds: Object.entries(pcts).map(([id, pct]) => ({ medicamentoId: id, categoria: id === 'x' ? 'C1' : 'C2', pct, monto: pct > 0 ? 1 : 0, mesesMinimos: 1 })) });
   // Ejemplo de la gerencia: 12 meses al 100 % en C1 → 1,200 ÷ 12 = 100 % → RD$ 40,000.
@@ -203,7 +203,13 @@ test('aporte anual (regla del 20/12/2026): suma de los % del ciclo ÷ meses del 
   // Meses sin receta cuentan 0 %; meta configurada del médico (6 meses).
   const seis = liquidarCicloAnual({ periodos: [mes({ y: 100 }), mes({ y: 0 }), mes({ y: 50 }), mes({ y: 0 }), mes({ y: 100 }), mes({ y: 50 })], meta: 6, categorias });
   assert.deepEqual([seis.detalle[0].pctPromedio, seis.pagable], [50, 13000]);
-  // En curso: los meses que faltan cuentan 0 %; el monto sube mes a mes.
-  const curso = liquidarCicloAnual({ periodos: [mes({ x: 100 }), mes({ x: 100 }), mes({ x: 100 })], meta: 12, categorias });
-  assert.deepEqual([curso.completo, curso.detalle[0].pctPromedio, curso.generado], [false, 25, 10000]);
+  // Dinámico: en curso cuenta el promedio de los meses ya cerrados. 5 medicamentos en C1 al 100 % el primer mes
+  // = RD$ 200,000 si se pagara ese día; luego sube o baja con el promedio.
+  const cinco = (pct) => ({ logrado: true, meds: ['m1', 'm2', 'm3', 'm4', 'm5'].map((id) => ({ medicamentoId: id, categoria: 'C1', pct, monto: pct > 0 ? 1 : 0, mesesMinimos: 1 })) });
+  const mes1 = liquidarCicloAnual({ periodos: [cinco(100)], meta: 12, categorias });
+  assert.deepEqual([mes1.completo, mes1.detalle[0].pctPromedio, mes1.detalle[0].mesesContados, mes1.generado], [false, 100, 1, 200000]);
+  const mes2 = liquidarCicloAnual({ periodos: [cinco(100), cinco(50)], meta: 12, categorias });
+  assert.deepEqual([mes2.detalle[0].pctPromedio, mes2.generado], [75, 150000], 'baja: (100 + 50) ÷ 2 = 75 %');
+  const mes3 = liquidarCicloAnual({ periodos: [cinco(100), cinco(50), cinco(100)], meta: 12, categorias });
+  assert.equal(mes3.generado, 166666.65, 'sube: (100 + 50 + 100) ÷ 3 = 83.33 % → 33,333.33 por medicamento');
 });

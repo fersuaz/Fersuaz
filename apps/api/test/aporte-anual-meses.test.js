@@ -55,3 +55,43 @@ test('aporte anual: con el ciclo 1 completo, el ciclo 2 queda en curso con lo qu
     assert.equal(d.totales.generado, 34285.71);
   } finally { server.close(); }
 });
+
+test('aporte anual: monto acordado de un ciclo completo; solo gestión, con motivo, se paga ese monto y lo pagado no cambia', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const ph = await hashPassword('clave123456');
+    await store.createUser({ fullName: 'Ger Ejemplo', email: 'g@x.do', status: 'activo', passwordHash: ph, role: 'gerencia' });
+    await store.createUser({ fullName: 'Fin Ejemplo', email: 'f@x.do', status: 'activo', passwordHash: ph, role: 'finanzas' });
+    const tg = (await call('POST', '/api/auth/login', { email: 'g@x.do', password: 'clave123456' })).body.token;
+    const tf = (await call('POST', '/api/auth/login', { email: 'f@x.do', password: 'clave123456' })).body.token;
+    await data.insert('aporteConfigs', { tipo: 'anual', version: 1, config: { metaMeses: 12, isrPct: 0, categorias: [{ id: 'C1', etiqueta: 'C1', monto: 40000, mesesMinimos: 1 }] } });
+    const med = await data.insert('medicos', { nombre: 'Ejemplo Acuerdo', especialidad: 'Pediatría', provincia: 'La Vega', municipio: 'La Vega', estado: 'validado' });
+    const p = await data.insert('aporteParticipaciones', { medicoId: med.id, tipo: 'anual', fechaAceptacion: '2026-01-01', fechaInicio: '2026-01-01', metaMeses: 3, medicamentos: [] });
+    for (const [mes, pct] of [['2026-01', 100], ['2026-02', 50], ['2026-03', 0]]) {
+      const meds = [{ medicamentoId: 'm1', medicamento: 'Ejemplo', categoria: 'C1', pct, monto: pct ? 40000 * pct / 100 : 0, mesesMinimos: 1 }];
+      await data.insert('aportePeriodos', { participacionId: p.id, tipo: 'anual', mes, entrada: {}, resultado: { meds }, generado: 0, pagable: 0, diferido: 0, logrado: pct > 0, ciclo: 1, fuente: 'cierre' });
+    }
+    const ver = async () => (await call('GET', `/api/aportes/participaciones/${p.id}`, null, tg)).body.item;
+    let d = await ver();
+    assert.equal(d.porPagar[0].monto, 20000, '(100 + 50 + 0) ÷ 3 = 50 % de 40,000');
+    const ruta = `/api/aportes/participaciones/${p.id}/ciclos/1/acuerdo`;
+    assert.equal((await call('POST', ruta, { monto: 25000, motivo: 'Acuerdo de ejemplo con el médico' }, tf)).status, 403, 'finanzas no ajusta');
+    assert.equal((await call('POST', ruta, { monto: 25000, motivo: 'corto' }, tg)).status, 422, 'sin motivo claro no');
+    assert.equal((await call('POST', `/api/aportes/participaciones/${p.id}/ciclos/2/acuerdo`, { monto: 1, motivo: 'Ciclo que sigue en curso' }, tg)).status, 409, 'en curso no se ajusta');
+    const r = await call('POST', ruta, { monto: 25000, motivo: 'Acuerdo de ejemplo con el médico' }, tg);
+    assert.equal(r.status, 200); assert.deepEqual([r.body.acuerdo.monto, r.body.calculado], [25000, 20000]);
+    d = await ver();
+    assert.deepEqual([d.porPagar[0].monto, d.porPagar[0].calculado, /monto acordado/.test(d.porPagar[0].titulo)], [25000, 20000, true]);
+    assert.equal(d.ciclos[0].acuerdo.motivo, 'Acuerdo de ejemplo con el médico');
+    // Quitar el acuerdo vuelve al calculado; volver a ponerlo y pagar.
+    await call('POST', ruta, { monto: null }, tg);
+    assert.equal((await ver()).porPagar[0].monto, 20000);
+    await call('POST', ruta, { monto: 25000, motivo: 'Acuerdo de ejemplo con el médico' }, tg);
+    const pago = await call('POST', `/api/aportes/participaciones/${p.id}/pagar`, { clave: 'ciclo-1', referencia: 'EJ-1' }, tf);
+    assert.equal(pago.status, 200); assert.equal(pago.body.item.monto, 25000);
+    assert.equal((await call('POST', ruta, { monto: 30000, motivo: 'Otro acuerdo de ejemplo' }, tg)).status, 409, 'lo pagado no cambia');
+  } finally { server.close(); }
+});

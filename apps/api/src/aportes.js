@@ -304,7 +304,7 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
         return { medicamentoId: m.medicamentoId, medicamento: m.medicamento ?? null, categoria: m.categoria ?? null, categoriaNombre: k?.etiqueta ?? null, pct: Number(m.pct) || 0, monto: Number(m.monto) || 0,
           motivo: Number(m.monto) > 0 ? null : !k || !(Number(k.monto) > 0) ? 'sin_monto' : (Number(m.pct) || 0) < (Number(k.pctMinimo) || 0) ? 'bajo_minimo' : 'sin_monto' };
       });
-      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado, fuera: Boolean(x.resultado?.fueraDeModalidad), meds: medsMes(x) })), ...liq, arrastreRecibido: arrastre });
+      out.push({ ciclo: c, desde, hasta: desde ? sumarMeses(desde, meta - 1) : null, meses: ps.map((x) => ({ mes: x.mes, logrado: x.logrado, generado: x.generado, fuera: Boolean(x.resultado?.fueraDeModalidad), meds: medsMes(x) })), ...liq, arrastreRecibido: arrastre, acuerdo: liq.completo ? (p.acuerdosCiclo?.[`ciclo-${c}`] ?? null) : null });
       if (liq.completo) arrastre = liq.pendienteElegibilidad;
     }
     // Si el último ciclo ya se completó, el siguiente está en curso (aunque aún no tenga meses cerrados),
@@ -340,8 +340,10 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       const cfg = cfgs[0];
       for (const c of ciclosAnuales(p, periodos, cfg)) {
         const clave = `ciclo-${c.ciclo}`;
-        if (!c.completo || c.pagable <= 0 || pagado.has(clave)) continue;
-        out.push({ clave, titulo: `Ciclo ${c.ciclo} (${nombreMes(c.desde)} a ${nombreMes(c.hasta)})`, monto: c.pagable, meses: c.meses.map((m) => m.mes), desde: c.hasta, listo: true, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
+        // Monto acordado con el médico (si la gestión lo ajustó): reemplaza lo calculado para pagar este ciclo.
+        const monto = c.acuerdo ? c.acuerdo.monto : c.pagable;
+        if (!c.completo || monto <= 0 || pagado.has(clave)) continue;
+        out.push({ clave, titulo: `Ciclo ${c.ciclo} (${nombreMes(c.desde)} a ${nombreMes(c.hasta)})${c.acuerdo ? ' · monto acordado' : ''}`, monto, calculado: c.pagable, acuerdo: c.acuerdo, meses: c.meses.map((m) => m.mes), desde: c.hasta, listo: true, isrPct: cfg?.config.isrPct ?? ISR_DEFECTO });
       }
       return out;
     }
@@ -444,6 +446,36 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
       else if (correoMedico) { const m = await data.get('medicos', p.medicoId); if (m) await correoMedico(m, { titulo: a.titulo, texto: a.texto }); }
     } catch (e) { console.error('Aviso de pago:', e.message); }
     return fila;
+  }
+  /**
+   * Monto acordado de un ciclo anual completo y sin pagar (acuerdo distinto con el médico). Solo la administración y la
+   * gerencia. `monto: null` lo quita y vuelve al calculado. Queda en la auditoría con el calculado, el acordado y el motivo.
+   */
+  async function acordarCiclo(actor, id, ciclo, { monto, motivo } = {}) {
+    permitir(activo(actor) && ['administrador', 'gerencia'].includes(actor.role), 'Solo la administración o la gerencia ajustan el monto de un ciclo.');
+    const p = await data.get('aporteParticipaciones', String(id));
+    if (!p) throw new HttpError(404, 'Esa participación no existe.');
+    if (p.tipo !== 'anual') throw new HttpError(409, 'Solo el aporte anual tiene ciclos.');
+    const n = Number(ciclo); const clave = `ciclo-${n}`;
+    const cfgs = await cfgsTodas();
+    const periodos = await data.list('aportePeriodos', { participacionId: p.id });
+    const c = ciclosAnuales(p, periodos, cfgs.anual[0]).find((x) => x.ciclo === n);
+    if (!c) throw new HttpError(404, 'Ese ciclo no existe.');
+    if (!c.completo) throw new HttpError(409, 'El monto se ajusta cuando el ciclo está completo.');
+    if ((await data.list('aportePagos', { participacionId: p.id })).some((x) => x.clave === clave)) throw new HttpError(409, 'Ese ciclo ya está pagado: lo pagado no se cambia.');
+    const antes = p.acuerdosCiclo?.[clave] ?? null;
+    const todos = { ...(p.acuerdosCiclo ?? {}) };
+    if (monto == null || monto === '') delete todos[clave];
+    else {
+      const e = {}; const m = Number(monto);
+      if (!Number.isFinite(m) || m < 0 || m > 10_000_000) e.monto = 'Escribe un monto entre RD$ 0 y RD$ 10,000,000.';
+      if (String(motivo ?? '').trim().length < 10) e.motivo = 'Explica el acuerdo con el médico (al menos 10 letras).';
+      if (Object.keys(e).length) throw new HttpError(422, 'Revisa el monto y el motivo.', e);
+      todos[clave] = { monto: r2(m), calculado: c.pagable, motivo: String(motivo).trim().slice(0, 500), por: actor.id, en: new Date().toISOString() };
+    }
+    await data.update('aporteParticipaciones', p.id, { acuerdosCiclo: todos, actualizadoPor: actor.id });
+    await audit({ actorId: actor.id, action: 'aporte_ciclo_acordado', entity: 'aporte_participacion', entityId: p.id, before: { clave, acuerdo: antes }, after: { clave, acuerdo: todos[clave] ?? null, calculado: c.pagable } });
+    return { clave, acuerdo: todos[clave] ?? null, calculado: c.pagable };
   }
   /** Solicitud de cambio de modalidad que hizo el médico desde su perfil (o null). */
   const solicitudDe = (m) => (m?.aporteCambioTipo ? { tipo: m.aporteCambioTipo, motivo: m.aporteCambioMotivo ?? null, fecha: m.aporteCambioAt ? String(m.aporteCambioAt).slice(0, 10) : null } : null);
@@ -794,5 +826,5 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     return { ...resumenCorte, aplicado: true };
   }
 
-  return { noEsElMismo, elegirAportePorAsignar, quitarDePorAsignar, devolverAPorAsignar, crearFichaDeCuenta, verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
+  return { noEsElMismo, elegirAportePorAsignar, quitarDePorAsignar, devolverAPorAsignar, crearFichaDeCuenta, verConfig, guardarConfig, guardarParticipacion, cambiarEstado, cambiarModalidad, previsualizar, cerrarMes, listar, detalle, pagar, acordarCiclo, mios, importarHistorial, enviarMensaje, corte, enlazarMedico, solicitarCambio, retirarSolicitud, porAsignar };
 }
