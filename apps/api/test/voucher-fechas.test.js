@@ -97,3 +97,31 @@ test('día 1 de cada mes: los vouchers fuera de período se rechazan solos, con 
   reloj = new Date('2027-01-02T13:00:00Z');
   assert.equal((await r.revisar()).corrio.some(([k]) => k === 'rechazoFueraPeriodo'), false);
 });
+
+test('vouchers pendientes: el sistema marca los listos para aprobar y dice qué mirar en los demás', async () => {
+  const { createComercial } = await import('../src/comercial.js');
+  const store = new MemoryStore(); const data = new MemoryData();
+  const reloj = new Date('2026-12-20T15:00:00Z');
+  const c = createComercial({ data, users: store, files: new MemoryFiles(), audit: async () => {}, now: () => reloj });
+  const adm = await store.createUser({ fullName: 'Admin Ejemplo', email: 'a@x.do', status: 'activo', passwordHash: 'x', role: 'administrador' });
+  const farm = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo' });
+  const dep = await store.createUser({ fullName: 'Dep Ejemplo', email: 'd@x.do', status: 'activo', passwordHash: 'x', role: 'dependiente', farmaciaId: farm.id });
+  const sinFarm = await store.createUser({ fullName: 'Dep Sin Farmacia', email: 's@x.do', status: 'activo', passwordHash: 'x', role: 'dependiente' });
+  const base = { estado: 'pendiente', items: [{ medicamento: 'Ejemplo 10 mg', cantidad: 1, monto: 100 }], total: 100, foto: { clave: 'v/ejemplo.jpg' }, establecimientoId: 'e1', createdAt: '2026-12-10T12:00:00Z' };
+  const bien = await data.insert('vouchers', { ...base, dependienteId: dep.id, fecha: '2026-12-10' });
+  const sinMed = await data.insert('vouchers', { ...base, dependienteId: dep.id, fecha: '2026-12-11', items: [], total: 0 });
+  const otroMes = await data.insert('vouchers', { ...base, dependienteId: dep.id, fecha: '2026-11-30' });
+  const sinF = await data.insert('vouchers', { ...base, dependienteId: sinFarm.id, fecha: '2026-12-12' });
+  const igualA = await data.insert('vouchers', { ...base, dependienteId: dep.id, fecha: '2026-12-15', total: 250 });
+  await data.insert('vouchers', { ...base, dependienteId: dep.id, fecha: '2026-12-15', total: 250, estado: 'aprobado' });
+  const lista = new Map((await c.vouchers.listar(adm, { estado: 'pendiente' })).map((v) => [v.id, v]));
+  assert.equal(lista.get(bien.id).listo, true); assert.deepEqual(lista.get(bien.id).revisarPor, []);
+  assert.deepEqual(lista.get(sinMed.id).revisarPor, ['Faltan los medicamentos', 'No tiene monto']);
+  assert.deepEqual(lista.get(otroMes.id).revisarPor, ['Es de otro período']);
+  assert.deepEqual(lista.get(sinF.id).revisarPor, ['La dependiente no tiene farmacia ligada']);
+  assert.match(lista.get(igualA.id).revisarPor[0], /misma fecha y el mismo monto/);
+  // Solo marca: nada cambia de estado.
+  assert.ok([...lista.values()].every((v) => v.estado === 'pendiente'));
+  // Fuera de la lista de pendientes no se marca.
+  assert.equal((await c.vouchers.listar(adm, {})).some((v) => 'listo' in v), false);
+});

@@ -4562,7 +4562,23 @@ V.revisar = async (previos) => {
     { id: 'desde', etiqueta: 'Desde', tipo: 'desde', valor: (v) => v.fecha },
     { id: 'hasta', etiqueta: 'Hasta', tipo: 'hasta', valor: (v) => v.fecha },
     { id: 'min', etiqueta: 'Total desde RD$', tipo: 'minimo', valor: (v) => v.total },
+    { id: 'listo', etiqueta: 'Revisión', tipo: 'opciones', opciones: [{ value: 'si', label: 'Listos para aprobar' }, { value: 'no', label: 'Para mirar a mano' }], valor: (v) => (v.listo ? 'si' : 'no') },
   ];
+  // Listos para aprobar: el sistema ya revisó período, fecha, medicamentos, establecimiento, monto, foto, cuenta y repetidos.
+  const listos = items.filter((v) => v.listo);
+  async function aprobarListos() {
+    const total = RD(listos.reduce((n, v) => n + v.total, 0));
+    if (!(await confirmar(`Aprobar ${fmtN.format(listos.length)} voucher(s) listos`, `El sistema revisó que estén en su período, con fecha, medicamentos, establecimiento, monto y foto, que la cuenta esté activa y con farmacia, y que no haya otro igual. Son ${fmtN.format(listos.length)} por ${total}. Quedan con la nota "Voucher aprobado por FERSUAZ".`, { okTexto: `Sí, aprobar ${fmtN.format(listos.length)}` }))) return;
+    try {
+      const out = await api('POST', '/api/vouchers/decidir', { ids: listos.map((v) => v.id), aprobar: true, motivo: 'Voucher aprobado por FERSUAZ' });
+      aviso(out.errores.length ? `${fmtN.format(out.hechos)} aprobado(s); ${out.errores.length} no se pudieron: ${out.errores[0].error}` : `Listo: ${fmtN.format(out.hechos)} voucher(s) aprobado(s).`, out.errores.length ? 'error' : 'ok');
+    } catch (e) { alert(e.message); }
+    router();
+  }
+  const cajaListos = listos.length ? h('div', { class: 'aviso listos-aprobar', role: 'status' },
+    h('p', {}, h('strong', {}, `${fmtN.format(listos.length)} de ${fmtN.format(items.length)} están listos para aprobar`), ` (${RD(listos.reduce((n, v) => n + v.total, 0))}). Los demás tienen algo que mirar a mano; lo dice cada fila.`),
+    h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn', type: 'button', onclick: aprobarListos }, `Aprobar los ${fmtN.format(listos.length)} listos`)),
+    h('p', { class: 'hint', style: 'margin:0;flex-basis:100%' }, 'Para ver solo esos, usa el filtro «Revisión» → «Listos para aprobar».')) : null;
   // Selección: una por una o todas las que se ven con los filtros (en todas las páginas).
   const sel = new Set();
   const elegidos = () => vistos.filter((v) => sel.has(v.id));
@@ -4600,12 +4616,13 @@ V.revisar = async (previos) => {
     { t: 'Dependiente', v: (v) => [v.dependiente, sub(v.farmacia ?? ''), v.municipio ? sub(`${v.municipio}, ${v.provincia}`) : null] },
     { t: 'Foto', v: (v) => (v.foto ? h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => abrirFoto(v) }, 'Ver foto') : v.referencia ?? '') }, { t: 'Fecha', v: (v) => fecha(v.fecha) },
     { t: 'Medicamentos', v: (v) => [v.items.length ? medsDe(v) : null, v.medico ? sub(v.medico) : null, v.establecimiento ? sub(v.establecimiento) : null, faltaDe(v).length ? h('span', { class: 'chip pendiente falta-chip' }, `Falta: ${faltaDe(v).join(', ')}`) : null,
+      v.listo ? h('span', { class: 'chip ok' }, 'Listo para aprobar') : (v.revisarPor?.length ? h('span', { class: 'hint revisar-por' }, `Mirar: ${v.revisarPor.join('; ')}.`) : null),
       h('button', { class: 'btn-enlace btn-completar', type: 'button', onclick: async () => { if (await corregirRevision({ tipo: 'vouchers', x: v, foto: v.foto?.clave })) router(); } }, 'Corregir datos')] }, { t: 'Total', num: true, v: (v) => RD(v.total) },
     { t: '', clase: 'td-acciones', v: (v) => h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, h('button', { class: 'btn btn-peq', disabled: faltaDe(v).length > 0, title: faltaDe(v).length ? `Antes de aprobar, pon: ${faltaDe(v).join(', ')} (Corregir datos)` : null, onclick: async () => { if (await decidir(v, true)) router(); } }, 'Aprobar'), h('button', { class: 'btn-sec btn-peq', onclick: async () => { if (await decidir(v, false)) router(); } }, 'Rechazar')) },
   ];
 
   return vista('Vouchers por revisar', 'Todos los pendientes, de cualquier dependiente, provincia o municipio. Solo los aprobados cuentan para la comisión. En la foto puedes comparar lo cargado, corregir el medicamento, el médico o el establecimiento, y aprobar o rechazar sin cerrarla.',
-    listaFiltrada('revisar', filas, campos, (vs, activos) => { vistos = vs; for (const id of [...sel]) if (!vs.some((v) => v.id === id)) sel.delete(id); pintarLote(); return h('div', {}, loteCaja, tabla(cols, vs, activos ? ['Ningún voucher pendiente con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay vouchers pendientes', 'Cuando un dependiente cargue uno, aparecerá aquí.'], { porPagina: 25 })); }, (vs) => `Total ${RD(vs.reduce((n, v) => n + v.total, 0))}`));
+    listaFiltrada('revisar', filas, campos, (vs, activos) => { vistos = vs; for (const id of [...sel]) if (!vs.some((v) => v.id === id)) sel.delete(id); pintarLote(); return h('div', {}, cajaListos, loteCaja, tabla(cols, vs, activos ? ['Ningún voucher pendiente con estos filtros', 'Cambia o limpia los filtros.'] : ['No hay vouchers pendientes', 'Cuando un dependiente cargue uno, aparecerá aquí.'], { porPagina: 25 })); }, (vs) => `Total ${RD(vs.reduce((n, v) => n + v.total, 0))}`));
 };
 /**
  * Revisión global: recetas, vouchers y reportes de farmacia por revisar en un solo lugar.
