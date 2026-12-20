@@ -69,3 +69,30 @@ test('recordatorio de datos por completar: recetas de representantes y vouchers 
   await r.revisar();
   assert.equal(enviados.find(([id, x]) => id === rep.id && x.tipo === 'datos_pendientes')[2].conCorreo, true);
 });
+
+test('cierre de mes: el 25, dos días antes y el último día se avisa a quien carga; nadie más; sin repetir', async () => {
+  const store = new MemoryStore(); const data = new MemoryData();
+  const mk = (email, role, position) => store.createUser({ fullName: `${role} Ejemplo`, email, role, position, status: 'activo', passwordHash: 'x' });
+  const dep = await mk('d@x.do', 'dependiente', 'Dependiente'); const enc = await mk('e@x.do', 'dependiente', 'Encargado');
+  const rep = await mk('r@x.do', 'representante', 'Visitador'); await mk('m@x.do', 'medico'); await mk('f@x.do', 'finanzas');
+  await store.createUser({ fullName: 'Inactivo Ejemplo', email: 'i@x.do', role: 'dependiente', status: 'pendiente', passwordHash: 'x' });
+  let dia = '2027-01-24'; const avisos = [];
+  const r = createRecordatorios({ data, users: store, notificar: async (id, m, o) => avisos.push([id, m, o]), hoy: () => dia, ahora: () => new Date(`${dia}T13:00:00Z`) });
+  const veces = async (d) => { dia = d; await r.revisar(); return avisos.filter(([, m]) => m.tipo === 'cierre_mes').length; };
+  assert.equal(await veces('2027-01-24'), 0, 'antes del 25 no');
+  assert.equal(await veces('2027-01-25'), 3, 'dependiente, encargado y representante');
+  const deDep = avisos.find(([id, m]) => id === dep.id && m.tipo === 'cierre_mes');
+  assert.match(deDep[1].titulo, /Quedan 7 días para cargar tus vouchers de enero/); assert.equal(deDep[2].conCorreo, true, 'el 25 también por correo');
+  assert.match(avisos.find(([id, m]) => id === enc.id && m.tipo === 'cierre_mes')[1].texto, /reporte de ventas de enero/);
+  assert.match(avisos.find(([id, m]) => id === rep.id && m.tipo === 'cierre_mes')[1].texto, /recetas y vouchers de enero/);
+  assert.equal(await veces('2027-01-25'), 3, 'el mismo día no se repite');
+  assert.equal(await veces('2027-01-26'), 3, 'el 26 no toca');
+  assert.equal(await veces('2027-01-29'), 6, 'dos días antes del último');
+  assert.equal(await veces('2027-01-31'), 9, 'el último día');
+  const ult = avisos.filter(([, m]) => m.tipo === 'cierre_mes').at(-1);
+  assert.match(ult[1].titulo, /Hoy es el último día/); assert.equal(ult[2].conCorreo, false);
+  // Febrero (28 días): el 25, el 26 y el 28.
+  avisos.length = 0;
+  for (const d of ['2027-02-25', '2027-02-26', '2027-02-27', '2027-02-28']) await veces(d);
+  assert.equal(avisos.filter(([, m]) => m.tipo === 'cierre_mes').length, 9);
+});

@@ -129,6 +129,30 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     return { enviados, recetas: recetas.length };
   }
 
+  /**
+   * Cierre de mes: el día 25, dos días antes del último y el último día, se recuerda a dependientes, encargados y
+   * representantes que lo del mes solo se carga hasta el último día; después el sistema lo rechaza.
+   */
+  async function cierreMes(h, { conCorreo = false } = {}) {
+    const [a, m] = h.split('-').map(Number);
+    const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+    const mes = new Intl.DateTimeFormat('es-DO', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(a, m - 1, 15)));
+    const quedan = ultimo - Number(h.slice(8, 10));
+    const cuando = quedan === 0 ? 'hoy' : quedan === 1 ? 'mañana' : `el ${ultimo} de ${mes}`;
+    const dias = quedan === 0 ? 'Hoy es el último día' : `Quedan ${quedan + 1} días`;
+    let enviados = 0;
+    for (const u of (await users.listUsers()).filter(activo)) {
+      let msg = null;
+      if (u.role === 'dependiente' && u.position === 'Encargado') msg = { titulo: `${dias} para el reporte de ${mes}`, texto: `El mes cierra ${cuando}. Sube el reporte de ventas de ${mes} de tu farmacia (PDF o Excel) antes de que termine.`, enlace: '#reporte' };
+      else if (u.role === 'dependiente') msg = { titulo: `${dias} para cargar tus vouchers de ${mes}`, texto: `El mes cierra ${cuando}. Los vouchers de ${mes} solo se cargan hasta ese día; después el sistema los rechaza. Revisa que todos tengan sus medicamentos.`, enlace: '#voucher' };
+      else if (u.role === 'representante') msg = { titulo: `${dias} para cargar lo de ${mes}`, texto: `El mes cierra ${cuando}. Carga tus recetas${['Vendedor', 'PVC', 'Visitador', 'Promotora'].includes(u.position) ? ' y vouchers' : ''} de ${mes} y completa las que les falten datos: solo lo aprobado cuenta para tus metas.`, enlace: '#receta' };
+      if (!msg) continue;
+      await notificar(u.id, { tipo: 'cierre_mes', ...msg }, { conCorreo });
+      enviados++;
+    }
+    return { enviados };
+  }
+
   /** Revisa la hora (Santo Domingo) y corre lo que toque. Pensado para llamarse cada pocos minutos. */
   async function revisar() {
     const h = hoy(); // AAAA-MM-DD en Santo Domingo
@@ -171,6 +195,13 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
       await marcar('aviso_reunion_cierre', h);
       corrio.push(['reunionCierre', await cierres.avisosCierre()]);
     }
+    // Días 25, último menos 2 y último día del mes: recordatorio de cierre (el 25 también por correo).
+    const ultimoDia = new Date(Date.UTC(Number(h.slice(0, 4)), Number(h.slice(5, 7)), 0)).getUTCDate();
+    const diaMes = Number(h.slice(8, 10));
+    if ([25, ultimoDia - 2, ultimoDia].includes(diaMes) && (await ultima('aviso_cierre_mes'))?.valor?.fecha !== h) {
+      await marcar('aviso_cierre_mes', h);
+      corrio.push(['cierreMes', await cierreMes(h, { conCorreo: diaMes === 25 })]);
+    }
     // Día 1 de cada mes: los vouchers pendientes fuera de su período se rechazan solos (antes era un botón).
     // La gestión recibe un aviso con cuántos fueron. Desactivar: VOUCHERS_AUTO=off en el servidor.
     if (vouchers && h.slice(8, 10) === '01' && (await ultima('rechazo_fuera_periodo'))?.valor?.fecha !== h) {
@@ -197,5 +228,5 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
     }
     return { corrio };
   }
-  return { pendientesSemanal, resumenMedicos, datosPendientes, revisar };
+  return { pendientesSemanal, resumenMedicos, datosPendientes, cierreMes, revisar };
 }
