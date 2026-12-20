@@ -68,26 +68,28 @@ test('reporte de pagos: marcar todo y pagar de una vez, sin pagar dos veces ni p
   } finally { server.close(); }
 });
 
-test('semana de pago: el 22 finanzas recibe el lote armado (sin pagar nada); el 28 solo si sigue pendiente', async () => {
+test('lote de pagos: el primer día laboral del mes finanzas recibe el lote armado; no paga nada; fin de semana pasa al lunes', async () => {
+  const { esPrimerDiaLaboral } = await import('../src/recordatorios.js');
+  // Enero 2027 empieza viernes; mayo 2027 sábado (→ lunes 3); agosto 2027 domingo (→ lunes 2).
+  assert.equal(esPrimerDiaLaboral('2027-01-01'), true);
+  assert.equal(esPrimerDiaLaboral('2027-05-01'), false); assert.equal(esPrimerDiaLaboral('2027-05-02'), false); assert.equal(esPrimerDiaLaboral('2027-05-03'), true);
+  assert.equal(esPrimerDiaLaboral('2027-08-01'), false); assert.equal(esPrimerDiaLaboral('2027-08-02'), true);
+  assert.equal(esPrimerDiaLaboral('2027-02-01'), true); assert.equal(esPrimerDiaLaboral('2027-02-02'), false, 'el 1 ya fue laboral');
+  assert.equal(esPrimerDiaLaboral('2027-03-22'), false);
   const store = new MemoryStore(); const data = new MemoryData();
-  let reloj = new Date('2026-11-22T13:00:00Z');
+  let reloj = new Date('2027-01-01T13:00:00Z');
   const app = createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => reloj });
   const ph = await hashPassword('clave123456');
   const fin = await store.createUser({ fullName: 'Fin Ejemplo', email: 'f@x.do', status: 'activo', passwordHash: ph, role: 'finanzas' });
   const far = await data.insert('farmacias', { nombre: 'Farmacia Ejemplo', provincia: 'La Vega', municipio: 'La Vega', estado: 'validada' });
   const dep = await store.createUser({ fullName: 'Dependiente Ejemplo', email: 'd@x.do', status: 'activo', passwordHash: ph, role: 'dependiente', farmaciaId: far.id });
   await data.insert('cuentasBanco', { farmaciaId: far.id, banco: 'popular', tipo: 'corriente', numero: '7001112223', titular: 'Farmacia Ejemplo SRL' });
-  await data.insert('cierres', { dependienteId: dep.id, periodo: '2026-10', desde: '2026-10-01', hasta: '2026-10-31', ventas: 10000, porcentaje: 10, comision: 1000, voucherIds: [] });
+  await data.insert('cierres', { dependienteId: dep.id, periodo: '2026-11', desde: '2026-11-01', hasta: '2026-11-30', ventas: 10000, porcentaje: 10, comision: 1000, voucherIds: [] });
   const r = await app.recordatorios.revisar();
   const lote = r.corrio.find(([k]) => k === 'lotePagos');
-  assert.ok(lote, 'corrió el día 22'); assert.equal(lote[1].pagos, 1); assert.equal(lote[1].total, 1000);
+  assert.ok(lote, 'corrió el viernes 1'); assert.equal(lote[1].pagos, 1); assert.equal(lote[1].total, 1000);
   const avisos = (await data.list('notificaciones', { usuarioId: fin.id })).filter((x) => x.tipo === 'lote_pagos');
   assert.equal(avisos.length, 1); assert.match(avisos[0].titulo, /Lote de pagos listo: 1 pago por RD\$1,000\.00/); assert.match(avisos[0].texto, /1 a dependientes/);
   assert.equal((await data.list('cierres'))[0].pagadoAt ?? null, null, 'no paga nada');
-  reloj = new Date('2026-11-23T13:00:00Z');
-  assert.equal((await app.recordatorios.revisar()).corrio.some(([k]) => k === 'lotePagos'), false, 'el 23 no avisa');
-  reloj = new Date('2026-11-28T13:00:00Z');
-  await app.recordatorios.revisar();
-  const ult = (await data.list('notificaciones', { usuarioId: fin.id })).filter((x) => x.tipo === 'lote_pagos').at(-1);
-  assert.match(ult.titulo, /Último día de la semana de pago: queda 1 pago/);
+  for (const d of ['2027-01-04', '2027-01-22', '2027-01-28']) { reloj = new Date(`${d}T13:00:00Z`); assert.equal((await app.recordatorios.revisar()).corrio.some(([k]) => k === 'lotePagos'), false, d); }
 });

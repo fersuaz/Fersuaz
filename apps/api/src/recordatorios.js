@@ -56,6 +56,13 @@ export async function pendientesDe(u, { data }) {
   return out;
 }
 
+/** ¿Es el primer día laboral (lunes a viernes) del mes? El 1 si cae entre semana; si no, el lunes 2 o 3. */
+export function esPrimerDiaLaboral(dia) {
+  const d = new Date(`${dia}T12:00:00Z`); const n = d.getUTCDate(); const sem = d.getUTCDay(); // 0 domingo, 6 sábado
+  if (sem === 0 || sem === 6) return false;
+  return n === 1 || (sem === 1 && (n === 2 || n === 3));
+}
+
 export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, correoPendiente = null, salud = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
@@ -203,15 +210,16 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
       await marcar('aviso_cierre_mes', h);
       corrio.push(['cierreMes', await cierreMes(h, { conCorreo: diaMes === 25 })]);
     }
-    // Semana de pago (22 al 28): el 22 se avisa a finanzas que el lote está armado; el 28, si aún queda algo sin pagar.
-    if (pagos && ['22', '28'].includes(h.slice(8, 10)) && (await ultima('aviso_lote_pagos'))?.valor?.fecha !== h) {
+    // Lote de pagos: el primer día laboral del mes (el 1 si cae de lunes a viernes; si cae sábado o domingo, el lunes
+    // siguiente) se avisa a finanzas que el lote está armado. Solo avisa: los pagos los hace finanzas.
+    if (pagos && esPrimerDiaLaboral(h) && (await ultima('aviso_lote_pagos'))?.valor?.fecha !== h) {
       await marcar('aviso_lote_pagos', h);
       const r = await pagos.resumenLote();
       if (r.n) {
         const RD = (x) => `RD$${x.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         const partes = [r.porTipo.medico && `${r.porTipo.medico} a médicos`, r.porTipo.dependiente && `${r.porTipo.dependiente} a dependientes`, r.porTipo.farmacia && `${r.porTipo.farmacia} a farmacias`].filter(Boolean).join(', ');
-        const ultimo = h.slice(8, 10) === '28'; const np = r.n === 1 ? '1 pago' : `${r.n} pagos`;
-        await notificarRoles(['finanzas'], { tipo: 'lote_pagos', titulo: ultimo ? `Último día de la semana de pago: queda${r.n === 1 ? '' : 'n'} ${np} (${RD(r.total)})` : `Lote de pagos listo: ${np} por ${RD(r.total)}`,
+        const np = r.n === 1 ? '1 pago' : `${r.n} pagos`;
+        await notificarRoles(['finanzas'], { tipo: 'lote_pagos', titulo: `Lote de pagos listo: ${np} por ${RD(r.total)}`,
           texto: `Ya está armado con todo lo aprobado: ${partes}.${r.sinCuenta ? ` ${r.sinCuenta} no tienen cuenta de banco todavía; esos no se pueden pagar hasta que la agreguen.` : ''} Revísalo en «Por pagar» y paga en lote.`,
           enlace: '#finPorPagar' }, { conCorreo: true });
       }
