@@ -3090,3 +3090,11 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .aviso.fuera-periodo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; background: #fff; color: #0F2A44; border: 1.5px solid #C0462C; border-radius: 16px; padding: 1rem 1.25rem; }
 .aviso.fuera-periodo p { margin: 0; flex: 1 1 28rem; }
 .aviso.fuera-periodo strong { color: #C0462C; }
+
+/* Pestañas de la opción del menú (menú agrupado, 20/12/2026) */
+.pestanas-centro { display: flex; flex-wrap: wrap; gap: .25rem; border-bottom: 1px solid var(--linea); margin: 0 0 1.25rem; }
+.pestanas-centro a { font: 600 .95rem/1 var(--sans); color: var(--texto-2); text-decoration: none; padding: .85rem 1rem; min-height: 44px; display: inline-flex; align-items: center; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.pestanas-centro a:hover { color: var(--marino); }
+.pestanas-centro a[aria-current="page"] { color: var(--marino); border-bottom-color: var(--marino); }
+.pestanas-centro a:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
+@media (max-width: 767px) { .pestanas-centro { flex-wrap: nowrap; overflow-x: auto; } .pestanas-centro a { white-space: nowrap; } }

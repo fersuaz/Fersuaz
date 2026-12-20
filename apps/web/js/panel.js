@@ -9500,6 +9500,9 @@ async function tareaDatosPendientes() {
 let yo;
 // Íconos de trazo simple (24×24, esquinas redondeadas), dibujados para FERSUAZ.
 const ICONOS = {
+  desPanel: '<path d="M4 20.5h16"/><path d="M7 17V11M12 17V6.5M17 17v-8"/>',
+  finReporte: '<path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4Z"/><path d="M9 8.5h6M9 12h6M9 15.5h3"/>',
+  desReportes: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M12 17v-6M9.5 13.5 12 11l2.5 2.5"/>',
   bannerVentas: '<rect x="3" y="4.5" width="18" height="13" rx="2"/><path d="M7 14l3-3 2.5 2L17 8.5"/><path d="M9 20.5h6"/>',
   reporte: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5v4h4M10 12h5M10 15.5h5"/>',
   misReportes: '<path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4Z"/><path d="M9 8.5h6M9 12h6M9 15.5h3"/>',
@@ -10341,7 +10344,7 @@ async function tarjetaFoto() {
 
 const MENU_APORTE = { anual: 'miAnual', mensual: 'miMensual', rango: 'miRango' };
 const MENU_APORTE_TXT = { anual: 'Mi aporte anual', mensual: 'Mi aporte mensual', rango: 'Mi aporte por rango' };
-function menuPara(u) {
+function menuCompleto(u) {
   const G = ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role);
   // El médico ve su perfil según el aporte que le configuró la administración: una pestaña por modalidad.
   if (u.role === 'medico') {
@@ -10384,9 +10387,88 @@ function menuPara(u) {
     ...(u.role !== 'finanzas' ? [['', [['soporte', 'Servicio al cliente'], ['solicitudes', 'Cuentas y accesos']], 'pie']] : []),
   ];
 }
+// ---------------------------------------------------------------- menú agrupado (aprobado el 20/12/2026)
+// Cada opción del menú reúne varias pantallas de antes como pestañas. Las pantallas y sus permisos no cambian:
+// solo se muestran las pestañas que el menú completo del rol ya permitía. Para volver al menú de antes:
+// cambiar AGRUPAR_MENU a false.
+const AGRUPAR_MENU = true;
+const CENTROS_GESTION = [
+  ['Inicio', [['inicio', 'Resumen'], ['tareas', 'Tareas']]],
+  ['Revisión', [['revisionGlobal', 'Por revisar'], ['misRecetas', 'Recetas'], ['reportes', 'Reportes'], ['alertas', 'Alertas']]],
+  ['Pagos y aportes', [['finReporte', 'Reporte de pagos'], ['aportesCloseUp', 'Aportes'], ['comisiones', 'Comisiones']]],
+  ['Desempeño', [['desPanel', 'Panel'], ['desComparador', 'Comparar'], ['desArticulos', 'Artículos'], ['desTerritorios', 'Territorios'], ['kpis', 'KPI'], ['territorio', 'Movimiento']]],
+  ['Metas', [['metas', 'Avance'], ['desMetas', 'Configurar'], ['metasEtapas', 'Por etapas'], ['bannerVentas', 'Banner']]],
+  ['Inventario', [['inventario', 'Farmacias'], ['invZona', 'Por zona'], ['pasarInventario', 'Pasar'], ['reposicion', 'Reposición'], ['colocar', 'Colocar']]],
+  ['Rutas y cronogramas', [['planRuta', 'Plan de ruta'], ['cronogramas', 'Por aprobar'], ['cronogramasEquipo', 'Del equipo'], ['cronogramasTrabajo', 'De trabajo']]],
+  ['Viáticos', [['viaticos', 'Presupuestos'], ['perfiles', 'Perfiles'], ['precios', 'Combustible'], ['hoteles', 'Hoteles']]],
+  ['Equipo', [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones'], ['solicitudes', 'Cuentas']]],
+  ['Catálogo', [['catalogo', 'Catálogo'], ['establecimientos', 'Centros']]],
+  ['Comunicación', [['calendario', 'Calendario'], ['cumpleanos', 'Cumpleaños'], ['marketing', 'Marketing']]],
+  ['Carga de reportes', [['desReportes', 'Reportes']]],
+  ['Servicio al cliente', [['soporte', 'Servicio']]],
+];
+const CENTROS_REP = [
+  ['Inicio', [['inicio', 'Inicio']]],
+  ['Mi día', [['miRuta', 'Mi ruta'], ['operativo', 'Operativo'], ['jornadas', 'Jornadas']]],
+  ['Cargar', [['receta', 'Receta'], ['voucher', 'Voucher']]],
+  ['Lo que cargué', [['misRecetas', 'Recetas'], ['misVouchers', 'Vouchers']]],
+  ['Mis metas', [['metas', 'Metas'], ['miMetaEtapa', 'Por etapas']]],
+  ['Mi desempeño', [['miDesempeno', 'Resumen'], ['desComparador', 'Comparar'], ['misTerritorios', 'Territorios'], ['territorio', 'Movimiento']]],
+  ['Mi zona', [['invZona', 'Inventario'], ['pasarInventario', 'Pasar'], ['colocar', 'Colocar'], ['reposicion', 'Reposición'], ['catalogo', 'Farmacias'], ['inventario', 'Inventario general'], ['establecimientos', 'Centros'], ['alertas', 'Alertas']]],
+  ['Mi presupuesto', [['presupuesto', 'Presupuesto']]],
+  ['Equipo', [['cronogramasEquipo', 'Cronogramas']]],
+  ['Calendario', [['calendario', 'Calendario']]],
+];
+const CENTROS_FIN = [
+  ['Hoy', [['inicio', 'Resumen'], ['finHoy', 'Pendiente hoy']]],
+  ['Por pagar', [['finPorPagar', 'Por pagar'], ['finPendientes', 'Pendientes']]],
+  ['Pagos', [['finReporte', 'Reporte'], ['finPagos', 'Todos']]],
+  ['Mi actividad', [['finActividad', 'Actividad']]],
+  ['Calendario', [['calendario', 'Calendario']]],
+];
+/** Pestañas de la opción del menú a la que pertenece cada pantalla: ruta → { nombre, tabs:[[ruta, etiqueta]] }. */
+let CENTRO_DE = new Map();
+/** Ícono de cada opción del menú: el de su primera pestaña que tenga uno. */
+let ICONO_DE = new Map();
+/** Junta el menú completo del rol en centros con pestañas. Lo que el menú completo no tenía, no aparece. */
+function agruparMenu(completo, centros) {
+  const todos = completo.flatMap(([, items]) => items);
+  const visibles = new Map(todos.filter(([, l]) => l).map(([id, l]) => [id, l]));
+  const usados = new Set(); const grupo = []; CENTRO_DE = new Map(); ICONO_DE = new Map();
+  for (const [nombre, tabs] of centros) {
+    const ok = tabs.filter(([id]) => visibles.has(id) && !usados.has(id));
+    if (!ok.length) continue;
+    ok.forEach(([id]) => usados.add(id));
+    const centro = { nombre, tabs: ok };
+    ok.forEach(([id]) => CENTRO_DE.set(id, centro));
+    grupo.push([ok[0][0], nombre]);
+    const ico = ok.find(([id]) => ICONOS[id]); if (ico) ICONO_DE.set(ok[0][0], ico[0]);
+  }
+  // Seguridad: una pantalla visible que ningún centro recoge sigue en el menú, con su nombre de antes.
+  for (const [id, l] of visibles) if (!usados.has(id)) grupo.push([id, l]);
+  // Las pantallas de detalle (sin nombre) y las pestañas siguen permitidas, pero no se muestran sueltas.
+  const ocultas = todos.filter(([id, l]) => !l || (usados.has(id) && !grupo.some(([g]) => g === id))).map(([id]) => [id, null]);
+  return [[null, [...grupo, ...ocultas]]];
+}
+function menuPara(u) {
+  const completo = menuCompleto(u);
+  if (!AGRUPAR_MENU) { CENTRO_DE = new Map(); return completo; }
+  if (u.role === 'finanzas') return agruparMenu(completo, CENTROS_FIN);
+  if (u.role === 'representante') return agruparMenu(completo, CENTROS_REP);
+  if (['administrador', 'gerencia', 'supervisor'].includes(u.role)) return agruparMenu(completo, CENTROS_GESTION);
+  CENTRO_DE = new Map(); return completo; // médico, dependiente y encargado: su menú ya es corto
+}
+/** Barra de pestañas de la opción del menú, arriba de la pantalla. Son enlaces: atrás y adelante funcionan. */
+function pestanasCentro(id) {
+  const c = CENTRO_DE.get(id);
+  if (!c || c.tabs.length < 2) return null;
+  return h('nav', { class: 'pestanas-centro', 'aria-label': c.nombre },
+    ...c.tabs.map(([r, l]) => h('a', { href: `#${r}`, 'aria-current': r === id ? 'page' : null }, l)));
+}
 function pintarMenu(secciones, actual) {
   const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
-  const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': id === padre ? 'page' : null, 'data-tip': label }, icono(id), h('span', { class: 'etq' }, label));
+  const enCentro = (id) => { const c = CENTRO_DE.get(padre); return c ? c.tabs[0][0] === id : id === padre; };
+  const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': enCentro(id) ? 'page' : null, 'data-tip': label }, icono(ICONO_DE.get(id) ?? id), h('span', { class: 'etq' }, label));
   // Grupos plegables: cada título abre o cierra su lista. El grupo de la página actual siempre se ve.
   // Se recuerda qué grupos abrió la persona (en este navegador). Por defecto, cerrados salvo el actual.
   let abiertos; try { abiertos = new Set(JSON.parse(localStorage.getItem('fz-menu-abiertos') ?? '[]')); } catch { abiertos = new Set(); }
@@ -10512,7 +10594,8 @@ async function router() {
   clearTimeout(espera); document.body.classList.remove('vista-cargando'); cont.removeAttribute('aria-busy');
   if (!nodos.length) return; // la vista redirigió a otra dirección
   const otraSeccion = rutaPintada !== id; rutaPintada = id;
-  cont.replaceChildren(...nodos);
+  const pest = pestanasCentro({ planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes' }[id] ?? id);
+  cont.replaceChildren(...(pest ? [pest] : []), ...nodos);
   franjaVacaciones(cont);
   franjaCorreo(cont);
   pintarBanners(cont, id);
