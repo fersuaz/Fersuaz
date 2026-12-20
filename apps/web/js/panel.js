@@ -10544,8 +10544,11 @@ function menuPara(u) {
 function pestanasCentro(id) {
   const c = CENTRO_DE.get(id);
   if (!c || c.tabs.length < 2) return null;
-  return h('nav', { class: 'pestanas-centro', 'aria-label': c.nombre },
+  const nav = h('nav', { class: 'pestanas-centro', 'aria-label': c.nombre },
     ...c.tabs.map(([r, l]) => h('a', { href: `#${r}`, 'aria-current': r === id ? 'page' : null }, l)));
+  // En el teléfono las pestañas se desplazan: la activa queda a la vista (centrada), sin mover la página.
+  requestAnimationFrame(() => { const a = nav.querySelector('[aria-current="page"]'); if (a && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2); });
+  return nav;
 }
 function pintarMenu(secciones, actual) {
   const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;

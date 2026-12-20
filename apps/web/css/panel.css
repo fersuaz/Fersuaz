@@ -3120,3 +3120,32 @@ button.perfil-cuenta#ver-tour { background: none; border: 0; width: 100%; text-a
 .fr-cifra.alerta dd { color: #C0462C; }
 .lote-agregar input { border: 1.5px solid #C7D6E3; border-radius: 10px; padding: .65rem .8rem; font: inherit; min-height: 44px; background: #fff; color: #0F2A44; }
 .lote-agregar input:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+
+/* Responsive (20/12/2026): nada en una pantalla puede ser más ancho que el teléfono.
+   Las tablas y las pestañas largas se desplazan dentro de su propia caja; el resto se ajusta al ancho. */
+html, body { max-width: 100%; overflow-x: clip; }
+#vista { min-width: 0; max-width: 100%; }
+#vista .field, #vista label, #vista fieldset, #vista .tarjeta, #vista section, #vista form, #vista dl > div, #vista [class*='rejilla'] > *, #vista [class*='grid'] > * { min-width: 0; }
+.pestanas-centro a, .segmentos button { flex-shrink: 0; white-space: nowrap; }
+#vista img, #vista svg, #vista video, #vista canvas, #vista iframe { max-width: 100%; }
+#vista input, #vista select, #vista textarea { max-width: 100%; }
+#vista table { min-width: auto; }
+.pestanas-centro { max-width: 100%; scrollbar-width: none; }
+.pestanas-centro::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) {
+  #vista input[type="month"], #vista input[type="date"], #vista input[type="time"], #vista input[type="week"], #vista input[type="datetime-local"] { width: 100%; min-width: 0; display: block; }
+  #vista .field, #vista label { min-width: 0; max-width: 100%; }
+  .kpi-periodo .field { flex: 1 1 100%; width: 100%; }
+  #vista h1, #vista h2, #vista h3 { overflow-wrap: anywhere; }
+  #vista .acciones { flex-wrap: wrap; }
+  #vista .acciones > .btn, #vista .acciones > .btn-sec { max-width: 100%; white-space: normal; }
+  /* Pestañas de la opción del menú: se ve que hay más a la derecha. */
+  .pestanas-centro { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
+  .pestanas-centro a { padding: .85rem .8rem; }
+}
+.kpi-filtros > *, .py-controles > *, .vac-lista-cab > * { min-width: 0; max-width: 100%; }
+.py-controles .segmentos, .vac-lista-cab .segmentos { margin-bottom: 0; }
+.kpi-periodo > * { min-width: 0; max-width: 100%; }
+@media (max-width: 640px) {
+  .segmentos { mask-image: linear-gradient(to right, #000 88%, transparent); -webkit-mask-image: linear-gradient(to right, #000 88%, transparent); }
+}
