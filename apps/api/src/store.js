@@ -105,9 +105,16 @@ export class PostgresStore {
     const { rows } = await this.pool.query('SELECT * FROM users WHERE status = $1 ORDER BY created_at', [status]);
     return rows.map((r) => this.#map(r));
   }
+  #usuarios = null;
+  /** Todos los usuarios, con la misma memoria por huella que los catálogos (correcta con varios servidores). */
   async listUsers() {
+    const { rows: [h] } = await this.pool.query('SELECT count(*)::int AS n, max(created_at) AS c, max(updated_at) AS u FROM users');
+    const huella = `${h.n}|${h.c?.toISOString?.() ?? ''}|${h.u?.toISOString?.() ?? ''}`;
+    if (this.#usuarios?.huella === huella) return structuredClone(this.#usuarios.filas);
     const { rows } = await this.pool.query('SELECT * FROM users ORDER BY full_name');
-    return rows.map((r) => this.#map(r));
+    const filas = rows.map((r) => this.#map(r));
+    this.#usuarios = { huella, filas };
+    return structuredClone(filas);
   }
   async listAudit({ actorId = null, actions = null, entityId = null, limit = 300 } = {}) {
     const w = []; const v = [];

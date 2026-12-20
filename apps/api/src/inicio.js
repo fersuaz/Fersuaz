@@ -6,6 +6,8 @@ import { AuthError as HttpError } from './auth.js';
 import { dentroDeZona, excluidoDeRuta, TIPOS_ESTABLECIMIENTO } from './territorio.js';
 import { cumpleTodo } from './hoteles.js';
 import { hoyRD } from './periodos.js';
+import { rangoMes } from './data.js';
+const porMes = (m) => { const r = rangoMes(m); return r ? { fecha: r } : {}; };
 import { resumenComercial } from './inicio-comercial.js';
 
 const GESTION = ['administrador', 'gerencia', 'supervisor', 'finanzas'];
@@ -87,29 +89,29 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
     const todos = await users.listUsers();
     const activos = todos.filter((u) => u.status === 'activo');
     const reps = activos.filter((u) => u.role === 'representante');
-    const farmacias = (await data.list('farmacias')).filter(activoLugar);
-    const ests = (await data.list('establecimientos')).filter(activoLugar);
-    const hoteles = (await data.list('hoteles')).filter((h) => h.estado !== 'inactivo');
-    const crons = (await data.list('cronogramas')).filter((x) => x.estado === 'aprobado' && x.fecha.startsWith(mes));
-    const zonas = await data.list('zonas');
+    // Lecturas independientes en paralelo; los cronogramas, solo los del mes.
+    const [farmsT, estsT, hotelesT, crons, zonas] = await Promise.all([data.list('farmacias'), data.list('establecimientos'), data.list('hoteles'),
+      data.list('cronogramas', { estado: 'aprobado', ...porMes(mes) }), data.list('zonas')]);
+    const farmacias = farmsT.filter(activoLugar); const ests = estsT.filter(activoLugar);
+    const hoteles = hotelesT.filter((h) => h.estado !== 'inactivo');
     const cobertura = reps.map((u) => {
       const z = zonas.find((x) => x.representanteId === u.id);
       const enZona = z ? farmacias.filter((f) => dentroDeZona(z, f.provincia, f.municipio) && !excluidoDeRuta(z, f.id)).length + ests.filter((e) => dentroDeZona(z, e.provincia, e.municipio) && !excluidoDeRuta(z, e.id)).length : 0;
       const prog = new Set(crons.filter((x) => x.representanteId === u.id).flatMap((x) => x.lugares.map((l) => `${l.refTipo}:${l.refId}`))).size;
       return { id: u.id, nombre: u.fullName, posicion: u.position, provincias: z?.provincias ?? [], lugares: enZona, programados: prog, dias: crons.filter((x) => x.representanteId === u.id).length, cobertura: enZona ? r2((prog / enZona) * 100) : 0 };
     });
-    let viaticos = null;
-    if (GESTION.includes(me.role)) {
-      try { const k = await v.consolidado(me, mes); viaticos = { totales: k.totales, porRepresentante: k.filas.map((f) => ({ nombre: f.nombre, valor: f.total ?? 0, estado: f.estado, entregado: f.entregado })), porEstado: contar(k.filas, 'estado') }; } catch { viaticos = null; }
-    }
-    const pendientes = (await data.list('vouchers')).filter((x) => x.estado === 'pendiente').length;
-    // Lo recetado y vendido del mes contra el anterior, y el avance de metas del equipo.
+    // Viáticos, vouchers pendientes, KPI y metas no dependen entre sí: se calculan a la vez.
     const [yy, mm] = mes.split('-').map(Number); const ant = new Date(Date.UTC(yy, mm - 2, 1)).toISOString().slice(0, 7);
-    let comercial = null; let avanceMetas = null;
-    if (kpis) { try { comercial = resumenComercial(await kpis.lineasDe(mes, mes), await kpis.lineasDe(ant, ant)); } catch { comercial = null; } }
-    if (metas) {
+    const [viaticos, pendientes, comercial, metasAE] = await Promise.all([
+      GESTION.includes(me.role) ? v.consolidado(me, mes).then((k) => ({ totales: k.totales, porRepresentante: k.filas.map((f) => ({ nombre: f.nombre, valor: f.total ?? 0, estado: f.estado, entregado: f.entregado })), porEstado: contar(k.filas, 'estado') })).catch(() => null) : null,
+      data.list('vouchers', { estado: 'pendiente' }).then((xs) => xs.length),
+      kpis ? Promise.all([kpis.lineasDe(mes, mes), kpis.lineasDe(ant, ant)]).then(([a, b]) => resumenComercial(a, b)).catch(() => null) : null,
+      metas ? Promise.all([metas.avance(me, { mes }), metas.equipos(me, { mes })]).catch(() => null) : null,
+    ]);
+    let avanceMetas = null;
+    if (metasAE) {
       try {
-        const a = await metas.avance(me, { mes }); const e = await metas.equipos(me, { mes });
+        const [a, e] = metasAE;
         const conProm = a.items.filter((x) => x.promedio != null);
         const conMeta = e.equipos.filter((x) => x.meta);
         avanceMetas = {

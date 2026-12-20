@@ -163,7 +163,7 @@ export function createMetas({ data, users, audit, hoy }) {
   async function calcular(reps, mes) {
     const { valor: config } = await leer();
     const precios = new Map((await data.list('medicamentos')).map((m) => [m.id, Number(m.precio) || 0]));
-    const jornadas = (await data.list('jornadas')).filter((j) => j.fecha.startsWith(mes));
+    const jornadas = (await data.list('jornadas', fechaDelMes(mes))).filter((j) => String(j.fecha).startsWith(mes));
     const recetas = (await data.list('recetas', fechaDelMes(mes))).filter((r) => recetaCuenta(r) && String(r.fecha).startsWith(mes));
     const dias = diasDe(mes);
     const zonas = new Map((await data.list('zonas')).map((z) => [z.representanteId, z]));

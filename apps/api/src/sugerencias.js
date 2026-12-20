@@ -4,6 +4,8 @@ import { TIENDA_ACTIVA } from './tienda.js';
 // quién del equipo debería hacerlo y adónde ir en el panel. Ordenadas por prioridad e impacto en RD$.
 import { AuthError as HttpError } from './auth.js';
 import { dentroDeZona } from './territorio.js';
+import { rangoMes } from './data.js';
+const porMes = (m) => { const r = rangoMes(m); return r ? { fecha: r } : {}; };
 import { faltaParaContar } from './comercial.js';
 
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -79,12 +81,12 @@ export function createSugerencias({ data, users, movimiento, metas, hoy }) {
     // 6. Datos que faltan para medir bien.
     const sinFarmacia = usuarios.filter((u) => u.role === 'dependiente' && u.status === 'activo' && !u.farmaciaId);
     if (sinFarmacia.length) add({ tipo: 'dependientes_sin_farmacia', clave: 'dep', prioridad: 'alta', impacto: 0, titulo: `Ligar ${sinFarmacia.length} dependiente(s) a su farmacia`, porque: 'Sus vouchers no se pueden ubicar en provincia, municipio ni equipo, y no cuentan para las metas de la zona.', quien: 'Supervisión', enlace: '#solicitudes?sec=dependientes' });
-    const pendFarm = (await data.list('farmacias')).filter((f) => f.estado === 'pendiente');
+    const pendFarm = await data.list('farmacias', { estado: 'pendiente' });
     if (pendFarm.length) add({ tipo: 'farmacias_pendientes', clave: 'far', prioridad: 'baja', impacto: 0, titulo: `Validar ${pendFarm.length} farmacia(s) nueva(s)`, porque: 'Las agregaron dependientes o el equipo; validarlas las suma a las rutas y a la tienda.', quien: 'Gerencia', enlace: '#catalogo?ver=farmacias' });
     // Recetas de representantes que no cuentan: les falta el establecimiento o el medicamento. Tarea del representante
     // (la gestión también puede ponerlos al revisar; entonces cuentan).
     const sinContar = new Map();
-    for (const r of await data.list('recetas')) {
+    for (const r of await data.list('recetas', porMes(mes))) {
       if (!r.promotoraId || ['rechazada', 'anulada'].includes(r.estado) || !String(r.fecha ?? '').startsWith(mes)) continue;
       const f = faltaParaContar(r); if (!f.length) continue;
       const id = r.cargadoPor ?? r.promotoraId; const x = sinContar.get(id) ?? { n: 0, falta: new Map() };
@@ -98,10 +100,10 @@ export function createSugerencias({ data, users, movimiento, metas, hoy }) {
         quien: `${u.fullName}${u.position ? ` (${u.position.toLowerCase()})` : ''}`, enlace: '#revisarRecetas' });
     }
     // 7. Operación del día: vouchers por revisar y pedidos sin confirmar.
-    const pend = (await data.list('vouchers')).filter((v) => v.estado === 'pendiente');
+    const pend = await data.list('vouchers', { estado: 'pendiente' });
     if (pend.length) add({ tipo: 'vouchers_pendientes', clave: 'vou', prioridad: pend.length >= 20 ? 'alta' : 'media', impacto: r2(pend.reduce((s, v) => s + Number(v.total || 0), 0)), titulo: `Revisar ${pend.length} voucher(s)`, porque: `Suman ${RD(pend.reduce((s, v) => s + Number(v.total || 0), 0))}. Las dependientes ven su comisión cuando se aprueban; aprobar a tiempo las motiva a seguir vendiendo.`, quien: 'Supervisión o finanzas', enlace: '#revisar' });
     const hace1d = new Date(Date.now() - 864e5).toISOString();
-    const pedidos = (await data.list('pedidos')).filter((p) => p.estado === 'recibido' && String(p.createdAt) < hace1d);
+    const pedidos = (await data.list('pedidos', { estado: 'recibido' })).filter((p) => String(p.createdAt) < hace1d);
     if (TIENDA_ACTIVA && pedidos.length) add({ tipo: 'pedidos_sin_confirmar', clave: 'ped', prioridad: 'alta', impacto: r2(pedidos.reduce((s, p) => s + Number(p.total || 0), 0)), titulo: `Confirmar ${pedidos.length} pedido(s) de la tienda`, porque: `Llevan más de un día sin confirmar y suman ${RD(pedidos.reduce((s, p) => s + Number(p.total || 0), 0))}.`, quien: 'El vendedor de cada zona', enlace: '#pedidos?estado=recibido' });
     // 8. Lo que más se vende: asegurar inventario y llevarlo a otras zonas.
     const top = mov.medicamentosTop[0];

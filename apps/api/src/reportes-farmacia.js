@@ -191,8 +191,10 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
 
   /** Avisos para quien revisa: vouchers aprobados de la misma farmacia en el período y reportes que se cruzan. */
   async function avisosDe(r, { reportes, vouchers, depsDe }) {
+    // Vouchers aprobados agrupados por dependiente una sola vez por consulta.
+    const porDep = vouchers.__porDep ?? (vouchers.__porDep = vouchers.reduce((m, v) => { if (v.estado === 'aprobado') { if (!m.has(v.dependienteId)) m.set(v.dependienteId, []); m.get(v.dependienteId).push(v); } return m; }, new Map()));
     const deps = depsDe.get(r.farmaciaId) ?? new Set();
-    const vs = vouchers.filter((v) => v.estado === 'aprobado' && deps.has(v.dependienteId) && v.fecha >= r.desde && v.fecha <= r.hasta);
+    const vs = [...deps].flatMap((d) => porDep.get(d) ?? []).filter((v) => v.fecha >= r.desde && v.fecha <= r.hasta);
     const cruzados = reportes.filter((x) => x.id !== r.id && x.farmaciaId === r.farmaciaId && x.estado !== 'rechazado' && diasCruzados(x, r) > 0);
     const out = [];
     if (vs.length) out.push({ tipo: 'vouchers', texto: `La farmacia tiene ${vs.length} voucher(s) aprobado(s) en este período por ${RD(vs.reduce((s, v) => s + Number(v.total), 0))}. Si el reporte los incluye, se pagarían dos veces.`, cantidad: vs.length, total: r2(vs.reduce((s, v) => s + Number(v.total), 0)) });
@@ -208,7 +210,8 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (!ve) { const f = await farmaciaDe(actor); xs = todos.filter((r) => r.farmaciaId === f.id); }
     if (filtro.estado) xs = xs.filter((r) => r.estado === filtro.estado);
     const F = new Map(farmacias.map((f) => [f.id, f])); const N = new Map(us.map((u) => [u.id, u.fullName]));
-    const ctx = ve ? { reportes: todos, vouchers: await data.list('vouchers'), depsDe: us.filter((u) => u.role === 'dependiente' && u.farmaciaId).reduce((m, u) => m.set(u.farmaciaId, (m.get(u.farmaciaId) ?? new Set()).add(u.id)), new Map()) } : null;
+    // Para los avisos solo importan los vouchers aprobados (antes se leían todos y se recorrían por cada reporte).
+    const ctx = ve && xs.some((r) => r.estado === 'pendiente') ? { reportes: todos, vouchers: await data.list('vouchers', { estado: 'aprobado' }), depsDe: us.filter((u) => u.role === 'dependiente' && u.farmaciaId).reduce((m, u) => m.set(u.farmaciaId, (m.get(u.farmaciaId) ?? new Set()).add(u.id)), new Map()) } : null;
     const out = []; const pctAct = await pctComision();
     for (const r of xs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
       const f = F.get(r.farmaciaId);
