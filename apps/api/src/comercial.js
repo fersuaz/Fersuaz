@@ -693,14 +693,28 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
     },
     async rechazarFueraPeriodo(actor) {
       permitir(tieneRol(actor, ['administrador', 'gerencia']), 'Solo la administración o la gerencia.');
-      let rechazados = 0; const errores = [];
+      const { rechazados, errores } = await this.rechazarFueraPeriodoComo(actor);
+      return { rechazados, errores };
+    },
+    /**
+     * Tarea automática del día 1 de cada mes: rechaza los pendientes fuera de su período sin que nadie toque el botón.
+     * Queda en la auditoría como hecho por el sistema (sin persona) y cada dependiente recibe el motivo como siempre.
+     */
+    async rechazarFueraPeriodoAutomatico() {
+      return this.rechazarFueraPeriodoComo({ id: null, role: 'administrador', status: 'activo', fullName: 'FERSUAZ (automático)' }, { automatico: true });
+    },
+    async rechazarFueraPeriodoComo(actor, { automatico = false } = {}) {
+      let rechazados = 0; const errores = []; const porDependiente = new Map();
       for (const v of (await data.list('vouchers', { estado: 'pendiente' })).filter(fueraDePeriodo)) {
         const cargado = hoyRD(new Date(v.createdAt ?? now()));
         const motivo = String(v.fecha) < INICIO_VOUCHERS ? `${MSG_INICIO}` : `Fuera del período: el voucher es de ${mesTxt(v.fecha)} y se cargó en ${mesTxt(cargado)}. Cada mes solo se cargan vouchers de ese mes.`;
-        try { await this.decidir(actor, v.id, false, motivo, { corregible: false }); rechazados++; } catch (e) { errores.push({ id: v.id, error: e.message }); }
+        try {
+          await this.decidir(actor, v.id, false, motivo, { corregible: false }); rechazados++;
+          if (v.dependienteId) { const x = porDependiente.get(v.dependienteId) ?? []; x.push({ fecha: v.fecha, total: Number(v.total) || 0, motivo }); porDependiente.set(v.dependienteId, x); }
+        } catch (e) { errores.push({ id: v.id, error: e.message }); }
       }
-      await audit({ actorId: actor.id, action: 'vouchers_fuera_periodo_rechazados', entity: 'voucher', entityId: 'lote', after: { rechazados, errores: errores.length } });
-      return { rechazados, errores };
+      await audit({ actorId: actor.id, action: 'vouchers_fuera_periodo_rechazados', entity: 'voucher', entityId: 'lote', after: { rechazados, errores: errores.length, automatico } });
+      return { rechazados, errores, porDependiente };
     },
     async decidirLote(actor, { ids, aprobar, motivo, corregible } = {}) {
       permitir(tieneRol(actor, ['administrador', 'gerencia', 'supervisor', 'finanzas']), 'No tienes permiso para revisar vouchers.');

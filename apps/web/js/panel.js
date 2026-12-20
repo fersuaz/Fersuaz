@@ -4666,7 +4666,7 @@ V.revisionGlobal = async () => {
         try { const r = await api('POST', '/api/vouchers/fuera-periodo/rechazar'); aviso(`Listo: ${fmtN.format(r.rechazados)} voucher(s) rechazados por estar fuera del período.${r.errores.length ? ` ${fmtN.format(r.errores.length)} no se pudieron.` : ''}`, r.errores.length ? 'error' : 'ok'); router(); }
         catch (e) { b.disabled = false; aviso(e.message, 'error'); }
       } }, `Rechazar ${fmtN.format(fp.total)}`);
-      fueraPer = h('div', { class: 'aviso fuera-periodo', role: 'note' }, h('p', {}, h('strong', {}, `${fmtN.format(fp.total)} voucher(s) fuera del período (${RD(fp.monto)}).`), ' Son anteriores al 1 de noviembre de 2026 o de un mes distinto al mes en que se cargaron. No se pueden aprobar.'), b);
+      fueraPer = h('div', { class: 'aviso fuera-periodo', role: 'note' }, h('p', {}, h('strong', {}, `${fmtN.format(fp.total)} voucher(s) fuera del período (${RD(fp.monto)}).`), ' Son anteriores al 1 de noviembre de 2026 o de un mes distinto al mes en que se cargaron. No se pueden aprobar. El día 1 de cada mes el sistema los rechaza solo; puedes hacerlo ahora con el botón.'), b);
     }
   }
   const tablero = [fueraPer, kpis, h('div', { class: 'rg-graficos' }, dona, barras('Pendientes por municipio', cuenta(delTipo, (f) => f.municipio), '#3085AC'), barras('Pendientes por quien cargó', cuenta(delTipo, (f) => f.quien), '#003463'))];
