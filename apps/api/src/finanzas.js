@@ -61,7 +61,7 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
   /** Todo lo que hay que pagar, en una sola lista: médicos (aportes) y farmacias (reportes aprobados). */
   async function porPagar(actor) {
     const hoy = hoyRD(now());
-    const [{ items: parts }, reps, cuentas, medicos] = await Promise.all([aportes.listar(actor), reportes.listar(actor), cuentasTodas(), data.list('medicos')]);
+    const [{ items: parts }, reps, cuentas, medicos] = await Promise.all([aportes.listar(actor), reportes.listar(actor, { estado: 'aprobado' }), cuentasTodas(), data.list('medicos')]);
     const conCuentaMed = new Set(cuentas.filter((c) => c.medicoId).map((c) => c.medicoId));
     const conCuentaFar = new Set(cuentas.filter((c) => c.farmaciaId).map((c) => c.farmaciaId));
     const M = new Map(medicos.map((m) => [m.id, m]));
@@ -136,7 +136,8 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
    * Se deben, pero se pagan al cerrar el período (Comisiones). % propio de la dependiente o el general.
    */
   async function comisionesAbiertas(cuentas) {
-    const [vouchers, cierres, us, farmacias, cfgs] = await Promise.all([data.list('vouchers'), data.list('cierres'), store.listUsers(), data.list('farmacias'), data.list('configuracion')]);
+    // Solo los aprobados: los demás no generan comisión (y así no se leen los 25 000 vouchers en cada reporte).
+    const [vouchers, cierres, us, farmacias, cfgs] = await Promise.all([data.list('vouchers', { estado: 'aprobado' }), data.list('cierres'), store.listUsers(), data.list('farmacias'), data.list('configuracion')]);
     const cerrados = new Set(cierres.flatMap((c) => c.voucherIds ?? []));
     const CFG = new Map(cfgs.map((c) => [c.clave, c.valor])); const general = Number(CFG.get('comision_global')?.porcentaje);
     const U = new Map(us.map((u) => [u.id, u])); const F = new Map(farmacias.map((f) => [f.id, f]));
@@ -241,7 +242,9 @@ export function createFinanzas({ data, store, aportes, reportes, notificar = nul
     filas = filas.filter((f) => tipo === 'todos' || (tipo === 'dependiente' || tipo === 'farmacia' ? f.tipo === tipo : f.tipo === 'medico' && f.modalidad === tipo));
     const NOM = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte por rango' };
     // Fechas de cada pago: cuándo se cargó, cuándo se aprobó y cuándo se pagó (día en hora de Santo Domingo).
-    const [repsT, cierresT, vouchersT] = await Promise.all([data.list('reportesFarmacia'), data.list('cierres'), data.list('vouchers')]);
+    // Vouchers: solo hacen falta para las fechas de los cierres de dependientes (y solo los aprobados están en un cierre).
+    const conCierre = filas.some((f) => f.tipo === 'dependiente' && !f.enCurso);
+    const [repsT, cierresT, vouchersT] = await Promise.all([data.list('reportesFarmacia'), data.list('cierres'), conCierre ? data.list('vouchers', { estado: 'aprobado' }) : []]);
     const RF = new Map(repsT.map((r) => [r.id, r])); const CI = new Map(cierresT.map((c) => [c.id, c])); const VO = new Map(vouchersT.map((v) => [v.id, v]));
     const dia = (iso) => (iso ? hoyRD(new Date(iso)) : null);
     const ultima = (xs) => xs.filter(Boolean).map(String).sort().pop() ?? null;

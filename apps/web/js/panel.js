@@ -4303,8 +4303,9 @@ V.misRecetas = async () => {
 };
 
 /** Recetas por revisar: las de promotoras y médicos. Aprobar o rechazar, una por una, desde la foto o todas. */
-V.revisarRecetas = async () => {
-  const { items } = await api('GET', '/api/recetas?estado=pendiente');
+V.revisarRecetas = async (previas) => {
+  // Revisión global ya trae los pendientes: se reusan para no pedir la misma lista dos veces.
+  const items = Array.isArray(previas) ? previas : (await api('GET', '/api/recetas?estado=pendiente')).items;
   const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
   const uni = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const meds = (r) => medsTexto(r.items);
@@ -4501,9 +4502,9 @@ V.alertas = async () => {
 };
 
 // ---------------------------------------------------------------- vistas: gestión
-V.revisar = async () => {
+V.revisar = async (previos) => {
   // Por defecto: todos los pendientes, de cualquier usuario, provincia o municipio. Los filtros son opcionales.
-  const { items } = await api('GET', '/api/vouchers?estado=pendiente');
+  const items = Array.isArray(previos) ? previos : (await api('GET', '/api/vouchers?estado=pendiente')).items;
   const sub = (x) => h('small', { style: 'display:block;color:var(--texto-2)' }, x);
   const medsDe = (v) => medsTexto(v.items);
   const unicos = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -4674,7 +4675,7 @@ V.revisionGlobal = async () => {
 
   // Un tipo: su revisión completa debajo del tablero.
   if (tipo !== 'todos') {
-    const propia = await ({ recetas: V.revisarRecetas, vouchers: V.revisar, reportes: V.reportesFarmacia })[tipo]();
+    const propia = await ({ recetas: () => V.revisarRecetas(rec), vouchers: () => V.revisar(vou), reportes: () => V.reportesFarmacia() })[tipo]();
     return vista(rgTitulo, rgSub, selTipo, ...tablero, ...propia.slice(2));
   }
 

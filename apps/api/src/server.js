@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { gzip } from 'node:zlib';
 import { SinRevisionDominio, crearRevisorDominios, revisarCorreo } from './correo-dominio.js';
 import { pathToFileURL } from 'node:url';
 import { MemoryStore, PostgresStore } from './store.js';
@@ -265,6 +266,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     return { tipo: src.tipo, provincia, municipio };
   }
 
+  const COMPRIMIR_DESDE = 8 * 1024;
   function send(res, status, body, origin, raw) {
     const headers = { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
     if (origin && allowedOrigins.includes(origin)) {
@@ -275,8 +277,19 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     }
     if (raw) { headers['content-type'] = raw.tipo; if (raw.cache) headers['cache-control'] = raw.cache; res.writeHead(status, headers); return res.end(raw.buf); }
     headers['content-type'] = 'application/json; charset=utf-8';
+    if (status === 204) { res.writeHead(status, headers); return res.end(); }
+    const texto = JSON.stringify(body);
+    // Respuestas grandes (listas de recetas, vouchers, pagos) van comprimidas: de 10 MB a menos de 1 MB.
+    // Se comprime fuera del hilo principal para no frenar a los demás usuarios.
+    if (texto.length >= COMPRIMIR_DESDE && /\bgzip\b/.test(res.aceptaCodificacion ?? '')) {
+      return gzip(texto, { level: 5 }, (err, buf) => {
+        if (err) { res.writeHead(status, headers); return res.end(texto); }
+        res.writeHead(status, { ...headers, 'content-encoding': 'gzip', vary: headers.vary ? `${headers.vary}, Accept-Encoding` : 'Accept-Encoding' });
+        res.end(buf);
+      });
+    }
     res.writeHead(status, headers);
-    res.end(status === 204 ? undefined : JSON.stringify(body));
+    res.end(texto);
   }
 
   async function currentUser(req) {
@@ -1101,6 +1114,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     const t0 = Date.now();
     res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); });
     const origin = req.headers.origin;
+    res.aceptaCodificacion = String(req.headers['accept-encoding'] ?? '');
     const url = new URL(req.url, 'http://localhost');
     try {
       if (req.method === 'OPTIONS') return send(res, 204, null, origin);
