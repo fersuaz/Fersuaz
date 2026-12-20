@@ -62,13 +62,26 @@ const HERRAMIENTA_MEDICOS = {
   },
 };
 
+const HERRAMIENTA_FECHA = {
+  name: 'registrar_fecha',
+  description: 'Registra la fecha de compra impresa en el voucher o factura de farmacia.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      fecha: { type: 'string', description: 'Fecha de la compra en formato AAAA-MM-DD. Vacía si no se ve con seguridad.' },
+      nota: { type: 'string', description: 'Por qué no se pudo leer, si es el caso (borrosa, cortada, sin fecha).' },
+    },
+    required: ['fecha'],
+  },
+};
+
 export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 'claude-sonnet-5-5' } = {}) {
   async function llamar(archivo, herramienta, instruccion, sinResultado) {
       const r = await fetchImpl(URL_API, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({
-          model: modelo, max_tokens: 16000, tools: [herramienta], tool_choice: { type: 'tool', name: herramienta.name },
+          model: modelo, max_tokens: herramienta === HERRAMIENTA_FECHA ? 300 : 16000, tools: [herramienta], tool_choice: { type: 'tool', name: herramienta.name },
           messages: [{ role: 'user', content: [archivo, { type: 'text', text: instruccion }] }],
         }),
       });
@@ -120,6 +133,22 @@ export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 
       ].filter(Boolean).join('\n');
       const uso = await llamar(archivo, HERRAMIENTA, instruccion, 'La inteligencia artificial no devolvió líneas de venta. Revisa que el archivo sea legible.');
       return { filas: Array.isArray(uso.input?.filas) ? uso.input.filas : [], notas: uso.input?.notas || null };
+    },
+    /**
+     * Fecha impresa en la foto de un voucher. Solo la fecha: nada más se guarda. Devuelve { fecha: 'AAAA-MM-DD' | null, nota }.
+     */
+    async leerFechaVoucher({ tipo, base64 }) {
+      const archivo = contenido({ tipo, base64 });
+      const instruccion = [
+        'Es la foto de un voucher o factura de una farmacia de República Dominicana.',
+        'Lee SOLO la fecha de la compra y regístrala con registrar_fecha, en formato AAAA-MM-DD.',
+        '- En República Dominicana las fechas se escriben día/mes/año: 05/12/2026 es el 5 de diciembre de 2026.',
+        '- Si hay varias fechas (vencimiento, impresión), usa la de la compra o emisión.',
+        '- Si no se ve con seguridad, deja la fecha vacía y explica en la nota. No adivines.',
+      ].join('\n');
+      const uso = await llamar(archivo, HERRAMIENTA_FECHA, instruccion, 'No se pudo leer la fecha.');
+      const f = String(uso.input?.fecha ?? '').trim();
+      return { fecha: /^\d{4}-\d{2}-\d{2}$/.test(f) && !Number.isNaN(Date.parse(`${f}T12:00:00Z`)) ? f : null, nota: uso.input?.nota ? String(uso.input.nota).slice(0, 200) : null };
     },
     /** Lista de médicos (directorio, hoja de visitas, foto de una lista): nombre, especialidad, centro, teléfono, redes. */
     async leerMedicos({ tipo, base64, texto, establecimientos = [] }) {

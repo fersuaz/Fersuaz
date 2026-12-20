@@ -4537,7 +4537,7 @@ V.revisar = async (previos) => {
     } catch (e) { alert(e.message); return null; }
   }
   const etiquetasDe = (v) => ({ titulo: 'Datos del voucher', lineas: v.items.length ? v.items.map((i) => ({ texto: `${i.medicamento}${i.presentacion ? `, ${i.presentacion}` : ''}`, extra: `${cantLinea(i)} × ${RD(i.precio ?? (i.monto / (i.cantidad || 1)))} = ${RD(i.monto)}` })) : [{ texto: 'Sin medicamentos', extra: 'Agrégalos antes de aprobar' }],
-    notas: [`Fecha del voucher: ${fecha(v.fecha)}`, v.medico ? `Médico: ${v.medico}` : 'Sin médico', v.establecimiento ? `Establecimiento: ${v.establecimiento}` : 'Sin establecimiento', v.cargadoPor ? `Cargado por ${v.cargadoPor}` : null].filter(Boolean), total: `Total ${RD(v.total)}` });
+    notas: [`Fecha del voucher: ${fecha(v.fecha)}`, v.fechaLeida ? `Fecha en la foto (leída con IA): ${fecha(String(v.fechaLeida).slice(0, 10))}${String(v.fechaLeida).slice(0, 10) !== v.fecha ? ' · no coincide' : ''}` : null, v.medico ? `Médico: ${v.medico}` : 'Sin médico', v.establecimiento ? `Establecimiento: ${v.establecimiento}` : 'Sin establecimiento', v.cargadoPor ? `Cargado por ${v.cargadoPor}` : null].filter(Boolean), total: `Total ${RD(v.total)}` });
   // En la foto: los datos se corrigen al lado (medicamento, médico, establecimiento) y se aprueba sin cerrar.
   const abrirFoto = async (v) => {
     const [ms, cm] = await Promise.all([medicamentos(), catalogoMedicos()]);

@@ -69,7 +69,7 @@ export function telefonoRD(v) {
 export const telefonoVisible = (d) => (d ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : '');
 const telefonoOculto = (d) => (d ? `···-···-${d.slice(6)}` : '');
 
-export function createComercial({ data, users, files, audit, now = () => new Date() }) {
+export function createComercial({ data, users, files, audit, now = () => new Date(), lectorFecha = null, enSegundoPlano = (fn) => { fn().catch((e) => console.error('Fecha del voucher:', e.message)); } }) {
   const compartirAlertas = memoriaCompartida({ data }); // datos del mes compartidos entre usuarios (solo lectura)
   const hoy = () => hoyRD(now());
   /** Mes (AAAA-MM) en hora de Santo Domingo de una fecha ISO. */
@@ -387,6 +387,7 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
       const dep = us.get(v.dependienteId); const motivos = [];
       if (fueraDePeriodo(v)) motivos.push('Es de otro período');
       if (v.fecha > hoyStr) motivos.push('La fecha es futura');
+      if (v.fechaLeida && String(v.fechaLeida).slice(0, 10) !== v.fecha) motivos.push(`La foto dice ${String(v.fechaLeida).slice(0, 10)} y se eligió ${v.fecha}`);
       if (!v.items?.length) motivos.push('Faltan los medicamentos');
       if (!v.establecimientoId) motivos.push('Falta el establecimiento');
       if (!(Number(v.total) > 0) && !v.sinPrecio) motivos.push('No tiene monto');
@@ -617,6 +618,15 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         establecimientoId: establecimiento?.id ?? (await establecimientoDeFarmacia(dep.farmaciaId, actor.id)), // por defecto: la farmacia donde trabaja
       });
       await audit({ actorId: actor.id, action: 'voucher_cargado', entity: 'voucher', entityId: v.id, after: { total: v.total, dependienteId: dep.id, ...(dep.id !== actor.id ? { cargadoPor: actor.fullName } : {}) } });
+      // Fecha de la foto con IA (si está activa): se lee después de guardar, sin hacer esperar a quien carga.
+      // Si no coincide con la elegida, la revisión lo muestra y el voucher no sale como «listo para aprobar».
+      if (lectorFecha?.activo && input.foto && ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(input.foto.tipo)) {
+        const foto64 = String(input.foto.base64 ?? ''); const tipo = input.foto.tipo;
+        enSegundoPlano(async () => {
+          const r = await lectorFecha.leerFechaVoucher({ tipo, base64: foto64 });
+          await data.update('vouchers', v.id, { fechaLeida: r.fecha, fechaLeidaNota: r.fecha ? null : (r.nota ?? 'No se pudo leer la fecha.') });
+        });
+      }
       return v;
     },
     async listar(actor, filtro = {}) {
