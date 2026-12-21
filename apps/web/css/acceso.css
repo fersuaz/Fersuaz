@@ -285,3 +285,14 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .desglose-agregar:focus-visible { outline: 2px solid var(--celeste-texto); outline-offset: 2px; }
 .marcas-vacio { margin: 0; padding: .6rem .7rem; color: var(--texto-2); font-size: .92rem; }
 .lista-marcas.sin-vistos { display: none; }
+
+/* Face ID / huella y código de 2 pasos (20/12/2026) */
+.faceid { margin-top: 1rem; }
+.faceid-sep { display: flex; align-items: center; gap: .75rem; color: #52677A; font-size: .9rem; margin: 0 0 1rem; }
+.faceid-sep::before, .faceid-sep::after { content: ""; flex: 1; height: 1px; background: #C7D6E3; }
+#btn-faceid { display: inline-flex; align-items: center; justify-content: center; gap: .6rem; width: 100%; }
+#c2p-codigo { font-size: 1.6rem; letter-spacing: .5rem; text-align: center; font-variant-numeric: tabular-nums; }
+#btn-faceid { background: #fff; color: #003463; border: 1.5px solid #003463; box-shadow: none; }
+#btn-faceid:hover { background: #E9F0F6; }
+#btn-faceid:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
+#btn-faceid { border-radius: 999px; min-height: 52px; }

@@ -121,18 +121,80 @@ login.addEventListener('submit', async (e) => {
     const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: login.email.value, password: login.password.value }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) return say('status-entrar', 'error', body.error ?? 'No pudimos iniciar tu sesión.');
-    const store = login.recordar.checked ? localStorage : sessionStorage;
-    try {
-      store.setItem('fersuaz.token', body.token);
-      if (login.recordar.checked) localStorage.setItem('fersuaz.email', login.email.value.trim()); else localStorage.removeItem('fersuaz.email');
-    } catch {}
-    say('status-entrar', 'ok', `Hola, ${body.user.fullName}. Abriendo tu panel…`);
-    // Volver a la página de la tienda de donde vino (solo páginas propias del sitio).
-    const volver = new URLSearchParams(location.search).get('volver') ?? '';
-    location.href = /^(tienda|producto)\.html(\?id=[\w-]+)?$/.test(volver) ? volver : 'panel.html';
+    // Verificación en 2 pasos: todavía sin sesión; se pide el código que llegó al correo.
+    if (body.dosFactores) return pedirCodigoEntrada(body);
+    abrirPanel(body, 'status-entrar');
   } catch { say('status-entrar', 'error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); }
   finally { btn.disabled = false; btn.textContent = 'Continuar'; }
 });
 
 activarDesplegables();
 activarNumeros();
+
+// ------------------------------------------------ sesión, código de 2 pasos y Face ID (20/12/2026)
+function abrirPanel(body, estado) {
+  const store = login.recordar.checked ? localStorage : sessionStorage;
+  try {
+    store.setItem('fersuaz.token', body.token);
+    if (login.recordar.checked && login.email.value.trim()) localStorage.setItem('fersuaz.email', login.email.value.trim()); else if (!login.recordar.checked) localStorage.removeItem('fersuaz.email');
+  } catch {}
+  say(estado, 'ok', `Hola, ${body.user.fullName}. Abriendo tu panel…`);
+  // Volver a la página de la tienda de donde vino (solo páginas propias del sitio).
+  const volver = new URLSearchParams(location.search).get('volver') ?? '';
+  location.href = /^(tienda|producto)\.html(\?id=[\w-]+)?$/.test(volver) ? volver : 'panel.html';
+}
+const postApi = async (ruta, datos) => { const r = await fetch(`${baseApi()}${ruta}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(datos ?? {}) }); const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error ?? 'No pudimos conectar con el servidor.'); return b; };
+
+const c2p = document.getElementById('codigo2p');
+let desafio2p = null;
+function pedirCodigoEntrada(b) {
+  desafio2p = b.desafio;
+  login.hidden = true; document.getElementById('faceid').hidden = true;
+  c2p.hidden = false;
+  document.getElementById('c2p-ayuda').textContent = `Te enviamos un código de 6 números a ${b.enviadoA}. Vence en ${b.venceMin} minutos. Si no lo ves, revisa el correo no deseado.`;
+  say('status-c2p', 'info', '');
+  c2p.codigo.value = ''; c2p.codigo.focus();
+}
+c2p?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = c2p.querySelector('button[type="submit"]');
+  if (!/^\d{6}$/.test(c2p.codigo.value.trim())) return say('status-c2p', 'error', 'Escribe los 6 números del código.');
+  btn.disabled = true;
+  try { abrirPanel(await postApi('/api/auth/login/codigo', { desafio: desafio2p, codigo: c2p.codigo.value.trim() }), 'status-c2p'); }
+  catch (er) { say('status-c2p', 'error', er.message); if (/Vuelve a escribir/.test(er.message)) setTimeout(volverAClave, 2500); }
+  finally { btn.disabled = false; }
+});
+c2p?.codigo.addEventListener('input', () => { c2p.codigo.value = c2p.codigo.value.replace(/\D/g, '').slice(0, 6); if (c2p.codigo.value.length === 6) c2p.requestSubmit(); });
+document.getElementById('c2p-reenviar')?.addEventListener('click', async () => {
+  try { const r = await postApi('/api/auth/login/codigo/reenviar', { desafio: desafio2p }); say('status-c2p', 'ok', `Listo: enviamos otro código a ${r.enviadoA}.`); } catch (er) { say('status-c2p', 'error', er.message); }
+});
+function volverAClave() { c2p.hidden = true; login.hidden = false; mostrarFaceId(); login.password.value = ''; login.password.focus(); }
+document.getElementById('c2p-volver')?.addEventListener('click', volverAClave);
+
+// Face ID / Touch ID / huella: solo si el dispositivo lo tiene. Nada biométrico sale del teléfono.
+const deB64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+const aB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const nombreBiometria = () => { const u = navigator.userAgent; return /iPhone|iPad/.test(u) ? 'Face ID' : /Macintosh/.test(u) ? 'Touch ID' : /Android/.test(u) ? 'tu huella' : /Windows/.test(u) ? 'Windows Hello' : 'huella o rostro'; };
+async function mostrarFaceId() {
+  const caja = document.getElementById('faceid');
+  try {
+    if (!window.PublicKeyCredential || !(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return;
+    document.getElementById('faceid-texto').textContent = `Entrar con ${nombreBiometria()}`;
+    caja.hidden = false;
+  } catch {}
+}
+document.getElementById('btn-faceid')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget; btn.disabled = true;
+  say('status-faceid', 'info', '');
+  try {
+    const op = await postApi('/api/auth/llave/opciones');
+    const cred = await navigator.credentials.get({ publicKey: { challenge: deB64(op.challenge), rpId: op.rpId, userVerification: 'required', timeout: op.timeout, allowCredentials: [] } });
+    if (!cred) throw new Error('Se canceló.');
+    const r = cred.response;
+    abrirPanel(await postApi('/api/auth/llave/entrar', { id: cred.id, clientDataJSON: aB64(r.clientDataJSON), authenticatorData: aB64(r.authenticatorData), signature: aB64(r.signature), userHandle: r.userHandle ? aB64(r.userHandle) : null }), 'status-faceid');
+  } catch (er) {
+    const cancelado = er?.name === 'NotAllowedError' || er?.name === 'AbortError';
+    say('status-faceid', 'error', cancelado ? `No se completó ${nombreBiometria()}. Si todavía no lo activaste, entra con tu contraseña y actívalo en Mi cuenta.` : er.message);
+  } finally { btn.disabled = false; }
+});
+mostrarFaceId();

@@ -6772,6 +6772,62 @@ async function marcarOcupadas(cont, posicion, excluirId) {
 
 /** Primera entrada con contraseña temporal: debe elegir la suya antes de usar el panel. */
 /** Mi cuenta: cada persona ve su usuario y corrige su teléfono, su correo y su contraseña. */
+// ------------------------------------------------ Seguridad de acceso (20/12/2026): Face ID y verificación en 2 pasos
+const b64aBytes = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(String(s).length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+const bytesAB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const nombreBio = () => { const u = navigator.userAgent; return /iPhone|iPad/.test(u) ? 'Face ID' : /Macintosh/.test(u) ? 'Touch ID' : /Android/.test(u) ? 'tu huella' : /Windows/.test(u) ? 'Windows Hello' : 'huella o rostro'; };
+async function bioDisponible() { try { return Boolean(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch { return false; } }
+/** Crea la llave en este dispositivo (pide Face ID, Touch ID o huella). */
+async function activarBio() {
+  const op = await api('POST', '/api/auth/llaves/opciones');
+  const cred = await navigator.credentials.create({ publicKey: { ...op, challenge: b64aBytes(op.challenge), user: { ...op.user, id: b64aBytes(op.user.id) }, excludeCredentials: (op.excludeCredentials ?? []).map((c) => ({ ...c, id: b64aBytes(c.id) })) } });
+  if (!cred) throw new Error('Se canceló.');
+  const out = await api('POST', '/api/auth/llaves', { clientDataJSON: bytesAB64(cred.response.clientDataJSON), attestationObject: bytesAB64(cred.response.attestationObject), transports: cred.response.getTransports?.() ?? null });
+  try { localStorage.setItem('fz-llave', out.item.credencial); } catch {}
+  return out.item;
+}
+const errorBio = (e) => (e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? `No se completó ${nombreBio()}. Intenta de nuevo cuando quieras.` : e?.name === 'InvalidStateError' ? `${nombreBio()} ya está activo en este dispositivo.` : e.message);
+
+async function tarjetaSeguridad(u) {
+  let d; try { d = await api('GET', '/api/auth/llaves'); } catch { return null; }
+  const hay = await bioDisponible();
+  let mia = null; try { mia = localStorage.getItem('fz-llave'); } catch {}
+  const esta = d.items.some((k) => k.credencial === mia);
+  const fecha = (x) => (x ? new Date(x).toLocaleDateString('es-DO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'America/Santo_Domingo' }) : 'nunca');
+  const lista = d.items.length ? h('ul', { class: 'seg-llaves' }, ...d.items.map((k) => h('li', {},
+    h('span', {}, h('strong', {}, k.nombre), k.credencial === mia ? h('span', { class: 'chip ok', style: 'margin-left:.4rem' }, 'Este dispositivo') : null, h('small', { class: 'hint', style: 'display:block' }, `Activado el ${fecha(k.creada)} · último uso: ${fecha(k.ultimoUso)}`)),
+    h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar('Quitar dispositivo', `${k.nombre} ya no podrá entrar con Face ID ni huella. Podrá entrar con la contraseña.`, { okTexto: 'Quitar' }))) return; try { await api('POST', `/api/auth/llaves/${k.id}/quitar`); router(); } catch (e) { aviso(e.message, 'error'); } } }, 'Quitar')))) : null;
+  const bio = h('div', { class: 'seg-bloque' }, h('h3', {}, `Entrar con ${nombreBio()}`),
+    h('p', { class: 'hint' }, `Entras sin contraseña ni código: el teléfono comprueba que eres tú. Tu cara o tu huella nunca salen del dispositivo; FERSUAZ.NET no las recibe.`),
+    lista,
+    hay && !esta ? h('button', { class: 'btn', type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; try { await activarBio(); aviso(`Listo: la próxima vez entra con ${nombreBio()}.`, 'ok'); router(); } catch (er) { aviso(errorBio(er), 'error'); e.currentTarget.disabled = false; } } }, `Activar ${nombreBio()} en este dispositivo`)
+      : !hay ? h('p', { class: 'hint' }, 'Este dispositivo o navegador no tiene Face ID, Touch ID ni huella disponibles para la web.') : null);
+  const correoOk = Boolean(u.correoVerificadoEn);
+  const dos = h('div', { class: 'seg-bloque' }, h('h3', {}, 'Verificación en 2 pasos'),
+    h('p', { class: 'hint' }, d.dosFactores ? 'Activa: al entrar con contraseña te pedimos un código que llega a tu correo.' : 'Opcional. Al entrar con contraseña te pediremos además un código que llega a tu correo. Con Face ID no hace falta.'),
+    !correoOk && !d.dosFactores ? h('p', { class: 'aviso' }, 'Primero confirma tu correo (arriba, en tus datos): ahí te llegará el código.') : null,
+    h('button', { class: d.dosFactores ? 'btn-sec' : 'btn', type: 'button', disabled: !correoOk && !d.dosFactores ? true : null, onclick: async () => {
+      try {
+        if (d.dosFactores) {
+          const r = await confirmar('Quitar la verificación en 2 pasos', 'Escribe tu contraseña para confirmarlo.', { okTexto: 'Quitar', campos: [{ name: 'clave', label: 'Contraseña', type: 'password', autocomplete: 'current-password' }] });
+          if (!r) return; await api('POST', '/api/auth/dos-factores', { activo: false, clave: r.clave }); aviso('Listo: ya no se pide el código.', 'ok');
+        } else { await api('POST', '/api/auth/dos-factores', { activo: true }); aviso('Listo: desde ahora te pediremos el código al entrar con contraseña.', 'ok'); }
+        router();
+      } catch (e) { aviso(e.message, 'error'); }
+    } }, d.dosFactores ? 'Quitar la verificación en 2 pasos' : 'Activar la verificación en 2 pasos'));
+  return h('section', { class: 'tarjeta seguridad', 'aria-labelledby': 'seg-t' }, h('h2', { id: 'seg-t' }, 'Seguridad de acceso'), bio, dos);
+}
+
+/** Una sola vez por dispositivo, después de entrar con contraseña: ofrecer Face ID o huella. */
+async function ofrecerBio() {
+  try {
+    if (localStorage.getItem('fz-llave') || localStorage.getItem('fz-bio-ofrecido') || yo.debeCambiarClave) return;
+    if (!(await bioDisponible())) return;
+    localStorage.setItem('fz-bio-ofrecido', '1');
+    if (!(await confirmar(`¿Entrar con ${nombreBio()} la próxima vez?`, `Es más rápido y seguro: sin escribir la contraseña. Tu cara o tu huella nunca salen de este dispositivo. Puedes quitarlo cuando quieras en Mi cuenta.`, { okTexto: `Sí, activar ${nombreBio()}` }))) return;
+    await activarBio(); aviso(`Listo: la próxima vez entra con ${nombreBio()}.`, 'ok');
+  } catch (e) { aviso(errorBio(e), 'error'); }
+}
 V.cuenta = async () => {
   const { user: u } = await api('GET', '/api/auth/me');
   const b = h('button', { class: 'btn', type: 'submit' }, 'Guardar mis datos');
@@ -6810,7 +6866,7 @@ V.cuenta = async () => {
     if (!fn.fechaNacimiento.value) { aviso('Elige tu fecha de nacimiento.', 'error'); fn.fechaNacimiento.focus(); return; }
     if (await enviar(fn, bn, () => api('POST', '/api/auth/mis-datos', { fechaNacimiento: fn.fechaNacimiento.value }))) router();
   });
-  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', yo.vacaciones?.puede ? tarjetaVacaciones() : null, ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, trat, f, fn, fc);
+  return vista('Mi cuenta', 'Tus datos de acceso y de contacto.', yo.vacaciones?.puede ? tarjetaVacaciones() : null, ['representante', 'administrador', 'gerencia', 'supervisor'].includes(u.role) ? await tarjetaFoto() : null, await tarjetaSeguridad(u), trat, f, fn, fc);
 };
 /** Metas por etapas (gestión): reglas para todos y la meta de cada visitador o PVC. Se recalcula al escribir. */
 V.metasEtapas = async () => {
@@ -11931,6 +11987,8 @@ $('#salir').addEventListener('click', salir);
   // Una vez por sesión (no en cada pantalla), salvo que la persona lo haya pausado.
   let vistoSesion = false; try { vistoSesion = sessionStorage.getItem('fz-tour') === '1'; sessionStorage.setItem('fz-tour', '1'); } catch { /* sin almacenamiento */ }
   if (!vistoSesion) setTimeout(() => abrirTour({ automatico: true }), 900);
+  // Face ID o huella: se ofrece una vez por dispositivo, cuando no está abierto el recorrido de bienvenida.
+  else setTimeout(ofrecerBio, 1500);
 })();
 
 activarDesplegables();

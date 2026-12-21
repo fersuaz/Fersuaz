@@ -51,6 +51,26 @@
           <button class="btn btn-acceso" type="submit">Continuar</button>
           <div class="status" id="status-entrar" role="status" aria-live="polite"></div>
         </form>
+        <div class="faceid" id="faceid" hidden>
+          <p class="faceid-sep" aria-hidden="true"><span>o</span></p>
+          <button type="button" class="btn-sec btn-acceso" id="btn-faceid"><svg viewBox="0 0 24 24" aria-hidden="true" width="22" height="22"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 9.5v1M15 9.5v1M12 9.5v3.5h-1M9.5 15.5c1.4 1.2 3.6 1.2 5 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span id="faceid-texto">Entrar con Face ID</span></button>
+          <div class="status" id="status-faceid" role="status" aria-live="polite"></div>
+        </div>
+
+        <form id="codigo2p" class="recuperar" novalidate hidden>
+          <h2>Revisa tu correo</h2>
+          <p id="c2p-ayuda">Te enviamos un código de 6 números.</p>
+          <div class="field">
+            <label for="c2p-codigo">Código</label>
+            <input id="c2p-codigo" name="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
+          </div>
+          <button class="btn btn-acceso" type="submit">Entrar</button>
+          <div class="acceso-fila">
+            <button type="button" class="enlace" id="c2p-reenviar">Enviar otro código</button>
+            <button type="button" class="enlace" id="c2p-volver">Volver</button>
+          </div>
+          <div class="status" id="status-c2p" role="status" aria-live="polite"></div>
+        </form>
         <button type="button" class="enlace pwa-enlace" data-instalar hidden>Instalar la app FERSUAZ (celular o computadora)</button>
 
         <form id="recuperar" class="recuperar" novalidate hidden>
