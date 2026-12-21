@@ -81,7 +81,8 @@ export function createAcceso({ store, altas, data }) {
     if (u.id === actor.id) throw new HttpError(409, 'Tu propia contraseña se cambia en Mi cuenta.');
     if (u.role === 'administrador' && actor.role !== 'administrador') throw new HttpError(403, 'Solo la administración restablece la contraseña de un administrador.');
     const ini = await altas.claveInicial();
-    await store.updateUser(u.id, { passwordHash: ini.passwordHash, debeCambiarClave: true });
+    // Restablecer el acceso también quita la verificación en 2 pasos: si no le llega el correo, así puede volver a entrar.
+    await store.updateUser(u.id, { passwordHash: ini.passwordHash, debeCambiarClave: true, dosFactores: false });
     await store.addAudit({ actorId: actor.id, action: 'clave_restablecida', entity: 'user', entityId: u.id, after: { global: ini.global } });
     return { nombre: u.fullName, entraCon: u.email ?? u.username, usuario: u.username ?? null, ...altas.credenciales(u.username ?? u.email, ini) };
   }

@@ -18,6 +18,8 @@ export const COLECCIONES = {
   planDias: { tabla: 'plan_dias_representante', campos: ['representanteId', 'diasDentro', 'diasFuera', 'fuente', 'actualizadoPor'], json: [] },
   ventasFarmacia: { tabla: 'ventas_farmacia', campos: ['farmaciaId', 'medicamentoId', 'unidades', 'precioUnitario', 'monto', 'fecha', 'factura', 'provincia', 'municipio', 'lote', 'fuente', 'archivo', 'cargadoPor'], json: [] },
   codigosCorreo: { tabla: 'codigos_correo', campos: ['userId', 'correo', 'hash', 'expira', 'intentos', 'usadoEn', 'proposito'], json: [] },
+  llavesAcceso: { tabla: 'llaves_acceso', campos: ['userId', 'credencial', 'clavePublica', 'alg', 'contador', 'nombre', 'transportes', 'ultimoUso'], json: ['clavePublica', 'transportes'] },
+  desafiosAcceso: { tabla: 'desafios_acceso', campos: ['hash', 'tipo', 'userId', 'expira', 'usadoEn'], json: [] },
   codigosRegistro: { tabla: 'codigos_registro', campos: ['correo', 'hash', 'expira', 'intentos', 'usadoEn', 'verificadoEn', 'cuentaId'], json: [] },
   configuracion: { tabla: 'configuracion', campos: ['clave', 'valor', 'actualizadoPor'], json: ['valor'] },
   saludEventos: { tabla: 'salud_eventos', campos: ['dia', 'tipo', 'metodo', 'ruta', 'estado', 'ms', 'instancia'], json: [] },

@@ -64,6 +64,8 @@ import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
 import { createSalud } from './salud.js';
 import { createReporteLote } from './reporte-lote.js';
+import { createDosFactores } from './dos-factores.js';
+import { createLlaves, rpDe } from './llaves.js';
 import { createCuentasPrueba } from './cuentas-prueba.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
@@ -85,7 +87,7 @@ async function readJson(req, limit = MAX_BODY) {
 
 const publico = ({ passwordHash, ...u }) => u;
 
-export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, dominios = new SinRevisionDominio() }) {
+export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio() }) {
   const n = createNotificaciones({ data, users: store, correo, sitio });
   const avisar = (fn) => fn().catch((e) => console.error('Notificación:', e.message));
   const t = createTerritorio({ data, users: store, audit: (e) => store.addAudit(e), now });
@@ -302,6 +304,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   const salud = createSalud({ data, ahora: now ?? (() => new Date()) });
   const verifCorreo = createVerificacionCorreo({ store, data, correo, secreto: sessionSecret, sitio, ahora: now ?? (() => new Date()) });
+  // Seguridad de acceso (20/12/2026): código al correo (opcional) y entrada con Face ID o huella.
+  const dosF = createDosFactores({ store, data, correo, secreto: sessionSecret, ahora: now ?? (() => new Date()) });
+  const llaves = createLlaves({ data, store, secreto: sessionSecret, origenes: allowedOrigins, rpId: rpDe(allowedOrigins, webauthnRpId), ahora: now ?? (() => new Date()) });
+  const sesion = async (u) => ({ user: { ...publico(u), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(u) }, token: signSession({ sub: u.id, role: u.role }, sessionSecret) });
   // [método, patrón, manejador(ctx), { auth, limite }]
   const R = [];
   const ruta = (m, p, h, o = {}) => R.push([m, typeof p === 'string' ? new RegExp(`^${p}$`) : p, h, { auth: true, ...o }]);
@@ -375,8 +381,21 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   }, { auth: false });
   ruta('POST', '/api/auth/login', async ({ body }) => {
     const user = await auth.login(body.email, body.password);
-    return { user: { ...user, verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(user) }, token: signSession({ sub: user.id, role: user.role }, sessionSecret) };
+    // Verificación en 2 pasos: si la activó, todavía no hay sesión; primero el código que llega a su correo.
+    const completo = await store.findUserById(user.id);
+    if (dosF.pide(completo)) return dosF.iniciar(completo);
+    return sesion(user);
   }, { auth: false });
+  ruta('POST', '/api/auth/login/codigo', async ({ body }) => sesion(await dosF.confirmar(body?.desafio, body?.codigo)), { auth: false });
+  ruta('POST', '/api/auth/login/codigo/reenviar', async ({ body }) => dosF.reenviar(body?.desafio), { auth: false });
+  ruta('POST', '/api/auth/dos-factores', async ({ me, body }) => dosF.cambiar(me, body ?? {}));
+  // Face ID o huella (llaves de acceso). Entrar: sin sesión. Activar, ver y quitar: con sesión.
+  ruta('POST', '/api/auth/llave/opciones', async () => llaves.opcionesEntrada(), { auth: false });
+  ruta('POST', '/api/auth/llave/entrar', async ({ body }) => sesion(await llaves.entrar(body ?? {})), { auth: false });
+  ruta('GET', '/api/auth/llaves', async ({ me }) => ({ items: await llaves.listar(me), dosFactores: Boolean((await store.findUserById(me.id))?.dosFactores) }));
+  ruta('POST', '/api/auth/llaves/opciones', async ({ me }) => llaves.opcionesRegistro(me));
+  ruta('POST', '/api/auth/llaves', async ({ me, body, ua }) => [201, { item: await llaves.registrar(me, body ?? {}, ua) }]);
+  ruta('POST', /^\/api\/auth\/llaves\/([\w-]+)\/quitar$/, async ({ me, p }) => llaves.quitar(me, p[1]));
   ruta('GET', '/api/auth/me', async ({ me }) => ({ user: { ...publico(me), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(me) } }));
   // Verificación del correo: código de 6 dígitos (vence en 15 min) y bienvenida al confirmarlo.
   ruta('POST', '/api/auth/verificar-correo/enviar', async ({ me }) => verifCorreo.enviar(me));
@@ -1161,7 +1180,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
       }
       const body = req.method === 'POST' ? await readJson(req, o.limite ?? MAX_BODY) : {};
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || null;
-      const out = await h({ me, body, q: url.searchParams, p: url.pathname.match(re), ip });
+      const out = await h({ me, body, q: url.searchParams, p: url.pathname.match(re), ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) });
       if (out && out.raw) return send(res, 200, null, origin, out.raw);
       const [status, payload] = Array.isArray(out) ? out : [200, out];
       return send(res, status, payload, origin);
