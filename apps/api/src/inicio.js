@@ -173,15 +173,33 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
     return { usuarioId: u.id, farmacia: { id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio, sector: f.sector ?? null } };
   }
 
+  /**
+   * Cargo en la farmacia: Dependiente (carga vouchers) o Encargado (sube el reporte de ventas). Solo la administración
+   * y la gerencia lo cambian. El menú de la persona cambia en su próxima entrada; queda en la auditoría y se le avisa.
+   */
+  async function cambiarCargo(actor, usuarioId, cargo, { audit, notificar }) {
+    if (!(actor?.status === 'activo' && ['administrador', 'gerencia'].includes(actor.role))) throw new HttpError(403, 'Solo la administración o la gerencia cambian el cargo.');
+    const u = await users.findUserById(usuarioId);
+    if (!u || u.role !== 'dependiente') throw new HttpError(404, 'Esa cuenta no es de una farmacia.');
+    if (!['Dependiente', 'Encargado'].includes(cargo)) throw new HttpError(422, 'Elige Dependiente o Encargado.', { cargo: 'Elige un cargo.' });
+    const antes = u.position === 'Encargado' ? 'Encargado' : 'Dependiente';
+    if (antes === cargo) return { usuarioId: u.id, cargo };
+    await users.updateUser(u.id, { position: cargo });
+    await audit({ actorId: actor.id, action: 'dependiente_cargo', entity: 'user', entityId: u.id, before: { cargo: antes }, after: { cargo } });
+    if (notificar) await notificar(u.id, { tipo: 'cuenta', titulo: cargo === 'Encargado' ? 'Ahora eres encargado de tu farmacia' : 'Ahora cargas vouchers en tu farmacia',
+      texto: cargo === 'Encargado' ? 'Desde tu próxima entrada verás «Cargar reporte»: sube cada mes el reporte de ventas de la farmacia en PDF o Excel.' : 'Desde tu próxima entrada verás «Cargar voucher» para cargar los vouchers de tus ventas.', enlace: '#inicio' });
+    return { usuarioId: u.id, cargo };
+  }
+
   async function dependientes(actor) {
     if (!(actor?.status === 'activo' && ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para esta acción.');
     const ds = (await users.listUsers()).filter((u) => u.role === 'dependiente' && u.status === 'activo');
     const out = [];
     // Encargada: la dependiente que ya cargó un reporte de su farmacia (sigue cargando vouchers también).
     const encargadas = new Set((await data.list('reportesFarmacia')).map((r) => r.cargadoPor));
-    for (const u of ds) { const { farmacia, candidatas } = await farmaciaDe(u); out.push({ id: u.id, nombre: u.fullName, encargada: encargadas.has(u.id), escrita: u.pharmacy ?? null, provinciaEscrita: u.province ?? null, farmacia: farmacia && { id: farmacia.id, nombre: farmacia.nombre, provincia: farmacia.provincia, municipio: farmacia.municipio, sector: farmacia.sector ?? null }, candidatas: candidatas.map((f) => ({ id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio })) }); }
+    for (const u of ds) { const { farmacia, candidatas } = await farmaciaDe(u); out.push({ id: u.id, nombre: u.fullName, cargo: u.position === 'Encargado' ? 'Encargado' : 'Dependiente', encargada: encargadas.has(u.id), escrita: u.pharmacy ?? null, provinciaEscrita: u.province ?? null, farmacia: farmacia && { id: farmacia.id, nombre: farmacia.nombre, provincia: farmacia.provincia, municipio: farmacia.municipio, sector: farmacia.sector ?? null }, candidatas: candidatas.map((f) => ({ id: f.id, nombre: f.nombre, provincia: f.provincia, municipio: f.municipio })) }); }
     return out.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 
-  return { resumen, ligarFarmacia, dependientes };
+  return { resumen, ligarFarmacia, cambiarCargo, dependientes };
 }
