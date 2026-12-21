@@ -4992,10 +4992,16 @@ V.solicitudes = async () => {
     router();
   };
   const tablaDepsDe = (lista) => tabla([
-    { t: 'Dependiente', v: (d) => [d.nombre, d.encargada ? h('span', { class: 'chip ok', style: 'margin-left:.4rem' }, 'Encargada: carga reportes') : null, d.escrita ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Escribió: ${d.escrita}`) : null] },
+    { t: 'Dependiente', v: (d) => [d.nombre, d.cargo === 'Encargado' ? h('span', { class: 'chip ok', style: 'margin-left:.4rem' }, 'Encargado: sube el reporte') : d.encargada ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Subió reportes') : null, d.escrita ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Escribió: ${d.escrita}`) : null] },
     { t: 'Farmacia', v: (d) => d.farmacia ? [d.farmacia.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, [d.farmacia.sector, d.farmacia.municipio, d.farmacia.provincia].filter(Boolean).join(', '))] : h('span', { class: 'chip pendiente' }, 'Sin ligar') },
     { t: 'Cuenta de banco', v: (d) => cuentas[d.id] ? [cuentas[d.id].bancoNombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${cuentas[d.id].tipoNombre}, ${cuentas[d.id].numero}`)] : h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
-    { t: '', v: (d) => yo.role !== 'finanzas' ? h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar' : 'Ligar') : '' },
+    { t: '', v: (d) => yo.role !== 'finanzas' ? h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar farmacia' : 'Ligar'),
+      ['administrador', 'gerencia'].includes(yo.role) ? h('button', { class: 'btn-sec btn-peq', onclick: async () => {
+        const nuevo = d.cargo === 'Encargado' ? 'Dependiente' : 'Encargado';
+        if (!(await confirmar(`Cambiar a ${nuevo}`, nuevo === 'Encargado' ? `${d.nombre} verá «Cargar reporte» para subir el reporte de ventas de la farmacia (PDF o Excel) y dejará de cargar vouchers. Se le avisa.` : `${d.nombre} volverá a cargar vouchers y dejará de subir el reporte de ventas. Se le avisa.`, { okTexto: `Sí, cambiar a ${nuevo}` }))) return;
+        try { await api('POST', `/api/usuarios/${d.id}/cargo`, { cargo: nuevo }); aviso(`${d.nombre} ahora es ${nuevo}.`, 'ok'); } catch (e) { aviso(e.message, 'error'); }
+        router();
+      } }, d.cargo === 'Encargado' ? 'Pasar a dependiente' : 'Hacer encargado') : null) : '' },
   ], lista, lista === deps ? ['No hay dependientes activas', 'Aparecen aquí cuando se aprueban sus cuentas.'] : ['Ninguna dependiente en este grupo', 'Elige otra opción del filtro.'], { exportar: { nombre: 'dependientes-y-farmacias', titulo: 'Dependientes y su farmacia' } });
   // Filtro por cuenta de banco: todas, con cuenta o sin cuenta.
   const conCuenta = deps.filter((d) => cuentas[d.id]); const sinCuenta = deps.filter((d) => !cuentas[d.id]);

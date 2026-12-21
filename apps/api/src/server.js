@@ -493,6 +493,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Panel de inicio por rol
   ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
+  ruta('POST', /^\/api\/usuarios\/([\w-]+)\/cargo$/, async ({ me, p, body }) => ({ item: await inicio.cambiarCargo(me, p[1], String(body?.cargo ?? ''), { audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m) }) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/farmacia$/, async ({ me, p, body }) => ({ item: await inicio.ligarFarmacia(me, p[1], body?.farmaciaId, (e) => store.addAudit(e)) }));
   ruta('GET', '/api/auth/pending', async ({ me }) => {
     const pend = (await store.listUsersByStatus('pendiente_aprobacion')).map(publico).filter((u) => u.id !== me.id);
