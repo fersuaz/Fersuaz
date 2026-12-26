@@ -11031,20 +11031,25 @@ const CU_CARGA_TXT = { vista_previa: ['cu-chip-guardado', 'Sin aplicar'], aplica
 async function cajaArchivoCloseUp() {
   let hist = [];
   try { hist = (await api('GET', '/api/closeup/cargas')).items; } catch { hist = []; }
-  const input = h('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', id: 'cu-archivo' });
+  const input = h('input', { type: 'file', accept: '.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', id: 'cu-archivo' });
   const estado = h('p', { class: 'hint', role: 'status', style: 'margin:0' });
   const boton = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const f = input.files?.[0];
-    if (!f) { aviso('Elige el archivo de Close-Up (.xlsx).', 'error'); return; }
-    if (!/\.xlsx$/i.test(f.name)) { aviso('El archivo debe ser .xlsx. Ábrelo en Excel y usa «Guardar como» Libro de Excel (.xlsx).', 'error'); return; }
-    if (f.size > 30 * 1024 * 1024) { aviso('El archivo pesa más de 30 MB.', 'error'); return; }
+    if (!f) { aviso('Elige el archivo de Close-Up (.xls o .xlsx).', 'error'); return; }
+    if (!/\.xlsx?$/i.test(f.name)) { aviso('El archivo debe ser el Excel de Close-Up (.xls o .xlsx).', 'error'); return; }
+    if (f.size > 60 * 1024 * 1024) { aviso('El archivo pesa más de 60 MB.', 'error'); return; }
     boton.disabled = true; estado.textContent = 'Leyendo el archivo… puede tardar hasta un minuto.';
-    try { const r = await api('POST', '/api/closeup/cargas', { archivo: await archivoB64(f), nombre: f.name }); location.hash = `#closeUpCarga?id=${r.carga.id}`; }
+    try {
+      // Se envía comprimido: un .xls de 35 MB viaja en unos 7 MB.
+      const gz = 'CompressionStream' in window ? await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob() : null;
+      const r = await api('POST', '/api/closeup/cargas', { archivo: await archivoB64(gz ?? f), nombre: f.name, ...(gz ? { comprimido: 'gzip' } : {}) });
+      location.hash = `#closeUpCarga?id=${r.carga.id}`;
+    }
     catch (e) { estado.textContent = ''; aviso(e.message, 'error'); } finally { boton.disabled = false; }
   } }, 'Leer archivo');
   return h('section', { class: 'tarjeta cu-archivo' },
     h('h2', {}, 'Archivo completo de Close-Up'),
-    h('p', { class: 'hint' }, 'En Close-Up, exporta «Médicos Prescriptores por Mercado» con «Todo el reporte con Drill Actual» y guárdalo como .xlsx. Aquí ves primero qué médicos se encontraron; las matrículas se guardan solo cuando confirmas.'),
+    h('p', { class: 'hint' }, 'En Close-Up, exporta «Médicos Prescriptores por Mercado» con «Todo el reporte con Drill Actual» (marca «Domicilios de médicos») y súbelo tal como sale (.xls). Aquí ves primero qué médicos se encontraron; las matrículas se guardan solo cuando confirmas.'),
     h('div', { class: 'acciones', style: 'align-items:center' }, h('label', { class: 'sr-only', for: 'cu-archivo' }, 'Archivo de Close-Up'), input, boton),
     estado,
     hist.length ? h('div', {}, h('h3', { style: 'font-size:1rem;margin:1rem 0 .4rem' }, 'Cargas anteriores'),
@@ -11084,7 +11089,7 @@ V.closeUpCarga = async () => {
   const ver = claves.includes(param('ver')) ? param('ver') : (claves.find((k) => filas(k).length) ?? 'dudosos');
   const ir = (v, aportes = soloAportes) => { location.hash = `#closeUpCarga?id=${carga.id}&ver=${v}&aportes=${aportes ? 1 : 0}`; };
   const seg = segmentos('Grupo de médicos', grupos, ver, (v) => ir(v));
-  const medicoTxt = (m) => (m ? [m.nombre, m.matricula ? ` · mat. ${m.matricula}` : '', m.aporte ? ` · ${m.aporte}` : ''].join('') : '—');
+  const medicoTxt = (m) => (m ? [m.nombre, m.especialidad && m.especialidad !== 'Por confirmar' ? ` · ${m.especialidad}` : '', m.provincia && m.provincia !== 'Por confirmar' ? ` · ${m.provincia}` : '', m.matricula ? ` · mat. ${m.matricula}` : '', m.aporte ? ` · ${m.aporte}` : ''].join('') : '—');
   const base = [
     // Ya aplicada, el nombre abre el perfil de Close-Up (sus medicamentos, categorías y %).
     { t: 'En Close-Up', v: (x) => [carga.estado === 'aplicada' ? h('a', { href: `#prescriptor?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)) : h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.matriculaCloseUp ? `Matrícula ${x.matriculaCloseUp}` : 'Sin matrícula en Close-Up', x.esp, x.lugar].filter(Boolean).join(' · '))] },
@@ -11094,7 +11099,8 @@ V.closeUpCarga = async () => {
       ? h('select', { 'aria-label': `Ficha para ${x.nombre}`, onchange: (e) => { decisiones[x.id] = e.target.value || undefined; } },
         h('option', { value: '' }, 'Dejar sin unir'), ...x.candidatos.map((m) => h('option', { value: m.id }, medicoTxt(m))))
       : x.candidatos.map(medicoTxt).join(' / ')) }, { t: 'Por qué', v: (x) => h('span', { class: 'hint' }, x.motivo) }],
-    porNombre: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
+    porNombre: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => [medicoTxt(x.medico), x.parecido ? h('small', { style: 'display:block;color:var(--texto-2)' }, 'Nombre parecido, misma especialidad y lugar') : null] },
+      ...(pendiente ? [{ t: '', v: (x) => h('label', { class: 'cu-filtro', style: 'font-weight:500' }, h('input', { type: 'checkbox', onchange: (e) => { decisiones[x.id] = e.target.checked ? 'ninguno' : undefined; } }), ' No es él') }] : [])],
     porMatricula: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
     noEncontrados: [...base, { t: 'Receta FERSUAZ', v: (x) => (x.prescribe ? 'Sí' : 'No') }],
     sinEncontrar: [{ t: 'Médico de aportes', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.aporte, x.matricula ? `Matrícula ${x.matricula}` : 'Sin matrícula', x.provincia].filter(Boolean).join(' · '))] },

@@ -1118,7 +1118,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/medico/prescripciones', async ({ me }) => closeUp.prescripciones(me));
   // Archivo completo de Close-Up: vista previa (emparejar por matrícula o nombre) y aplicar (guarda matrículas que faltan).
   const closeUpCarga = createCloseUpCarga({ data, audit: (e) => store.addAudit(e) });
-  ruta('POST', '/api/closeup/cargas', async ({ me, body }) => closeUpCarga.cargar(me, body ?? {}), { limite: 42 * 1024 * 1024 });
+  ruta('POST', '/api/closeup/cargas', async ({ me, body }) => closeUpCarga.cargar(me, body ?? {}), { limite: 64 * 1024 * 1024 });
   ruta('GET', '/api/closeup/cargas', async ({ me }) => closeUpCarga.historial(me));
   ruta('GET', /^\/api\/closeup\/cargas\/([\w-]+)$/, async ({ me, p }) => closeUpCarga.ver(me, p[1]));
   ruta('POST', /^\/api\/closeup\/cargas\/([\w-]+)\/aplicar$/, async ({ me, p, body }) => closeUpCarga.aplicar(me, p[1], body ?? {}));
