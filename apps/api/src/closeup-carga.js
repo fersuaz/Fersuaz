@@ -121,23 +121,51 @@ export function emparejar(registros, medicos) {
   return out;
 }
 
+/**
+ * Junta registros de varias cargas del mismo mes (regiones). Un mismo médico o institución queda una vez: sus lugares
+ * se unen por «Medico Unico» (el que trae domicilio gana) y la categoría y el % por mercado se recalculan.
+ */
+export function juntarRegistros(listas) {
+  if (listas.length === 1) return listas[0];
+  const out = new Map();
+  for (const regs of listas) for (const r of regs) {
+    const id = r.id ?? r.matricula; const x = out.get(id);
+    if (!x) { out.set(id, { ...r, lugares: [...(r.lugares ?? [])] }); continue; }
+    const porU = new Map(x.lugares.map((l) => [l.u, l]));
+    for (const l of r.lugares ?? []) { const y = porU.get(l.u); if (!y || (!y.k && l.k)) porU.set(l.u, l); }
+    x.lugares = [...porU.values()]; x.medicoId = x.medicoId ?? r.medicoId;
+  }
+  for (const x of out.values()) {
+    const m = {};
+    for (const l of x.lugares) for (const [merc, [cat, pct]] of Object.entries(l.m ?? {})) m[merc] = m[merc] ? [Math.min(m[merc][0], cat), r4(m[merc][1] + pct)] : [cat, pct];
+    x.mercados = m; x.prescribe = Object.keys(m).length > 0;
+  }
+  return [...out.values()];
+}
+
 export function createCloseUpCarga({ data, audit = async () => {} }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   const permitir = (ok, m) => { if (!ok) throw new HttpError(403, m); };
   const cache = new Map();
 
   async function datosDe(cargaId) {
-    const c = cache.get(cargaId); if (c) return c;
     const [d] = await data.list('closeupDatos', { cargaId });
-    if (!d) return null;
-    cache.clear(); cache.set(cargaId, d.datos); return d.datos;
+    return d?.datos ?? null;
   }
-  /** La última carga aplicada (la que alimenta instituciones y prescriptores). */
+  /**
+   * Lo vigente: las cargas aplicadas del último mes, una por región (Santo Domingo y Santiago se suman; el país
+   * completo también). Se junta en memoria y se guarda mientras no cambie ninguna carga.
+   */
   async function vigente() {
-    const cs = (await data.list('closeupCargas', { estado: 'aplicada' })).sort((a, b) => b.mes.localeCompare(a.mes) || String(b.aplicadaAt).localeCompare(String(a.aplicadaAt)));
-    if (!cs[0]) return null;
-    const d = await datosDe(cs[0].id);
-    return d ? { carga: cs[0], ...d } : null;
+    const cs = await data.list('closeupCargas', { estado: 'aplicada' });
+    const mes = cs.map((c) => c.mes).sort().at(-1); if (!mes) return null;
+    const del = cs.filter((c) => c.mes === mes).sort((a, b) => String(a.aplicadaAt).localeCompare(String(b.aplicadaAt)));
+    const llave = del.map((c) => `${c.id}:${c.aplicadaAt}`).join('|');
+    if (cache.has(llave)) return cache.get(llave);
+    const docs = (await Promise.all(del.map((c) => datosDe(c.id)))).filter(Boolean);
+    if (!docs.length) return null;
+    const v = { carga: { ...del.at(-1), geografia: [...new Set(del.map((c) => c.geografia).filter(Boolean))].join(' + ') || null }, registros: juntarRegistros(docs.map((d) => d.registros)) };
+    cache.clear(); cache.set(llave, v); return v;
   }
 
   function listas(registros, enlaces, medicos) {
@@ -171,8 +199,8 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
       medicos: leido.registros.filter((r) => r.tipo === 'medico').length, instituciones: leido.registros.filter((r) => r.tipo === 'institucion').length,
       prescriben: leido.registros.filter((r) => r.tipo === 'medico' && r.prescribe).length, medicosSinMatricula: leido.registros.filter((r) => r.tipo === 'medico' && !r.matricula).length,
       porMatricula: cuenta('matricula'), porNombre: cuenta('nombre'), dudosos: cuenta('dudoso'), noEncontrados: cuenta('no_encontrado'), mercados: leido.mercados };
-    // Una vista previa anterior del mismo mes se reemplaza (nunca se toca una carga aplicada).
-    for (const v of await data.list('closeupCargas', { mes: leido.mes, estado: 'vista_previa' })) {
+    // Una vista previa anterior del mismo mes y región se reemplaza (nunca se toca una carga aplicada).
+    for (const v of (await data.list('closeupCargas', { mes: leido.mes, estado: 'vista_previa' })).filter((x) => (x.geografia ?? '') === (leido.geografia ?? ''))) {
       for (const d of await data.list('closeupDatos', { cargaId: v.id })) await data.remove('closeupDatos', d.id);
       await data.update('closeupCargas', v.id, { estado: 'descartada' });
     }
@@ -229,7 +257,8 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     }
     for (const r of registros) { const k = r.id ?? r.matricula; if (final[k]) r.medicoId = final[k]; else delete r.medicoId; }
     await data.update('closeupDatos', doc.id, { datos: { registros, enlaces } });
-    for (const v of await data.list('closeupCargas', { mes: carga.mes, estado: 'aplicada' })) await data.update('closeupCargas', v.id, { estado: 'reemplazada' });
+    // Reemplaza solo la carga aplicada del mismo mes y la misma región (otra región del mes se suma).
+    for (const v of await data.list('closeupCargas', { mes: carga.mes, estado: 'aplicada' })) if ((v.geografia ?? '') === (carga.geografia ?? '')) await data.update('closeupCargas', v.id, { estado: 'reemplazada' });
     const resumen = { ...carga.resumen, unidos: Object.keys(final).length, matriculasNuevas: nuevas, omitidas: omitidas.length };
     const out = await data.update('closeupCargas', carga.id, { estado: 'aplicada', aplicadaPor: actor.id, aplicadaAt: new Date().toISOString(), resumen });
     cache.clear();

@@ -3176,3 +3176,40 @@ html, body { max-width: 100%; overflow-x: clip; }
 .cu-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .cu-hist li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; min-width: 0; }
 .cu-hist small { color: #52677A; }
+
+/* Instituciones y médicos prescriptores */
+.cu-cat { display: inline-block; padding: .2rem .6rem; border-radius: 8px; background: #E9F0F6; color: #003463; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.cu-sin-aporte { display: inline-flex; align-items: center; gap: .45rem; align-self: flex-start; margin: 0; padding: .45rem .9rem; border-radius: 999px; background: #E9F0F6; color: #003463; font-weight: 600; font-size: .9rem; }
+.cu-candado { display: inline-flex; }
+.cu-grid { display: flex; flex-wrap: wrap; gap: 1.25rem; align-items: flex-start; }
+.cu-grid > .tarjeta:first-child, .cu-grid > section:first-child { flex: 999 1 520px; min-width: 0; }
+.cu-grid > .tarjeta:nth-child(2), .cu-grid > aside { flex: 1 1 320px; min-width: 0; }
+.cu-grid h2 { margin: 0 0 .8rem; font-family: 'Poppins', sans-serif; font-weight: 500; font-size: 1.1rem; color: #003463; }
+.cu-meds { list-style: none; margin: 0 0 .8rem; padding: 0; display: grid; gap: .8rem; }
+.cu-fila { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .4rem .8rem; min-width: 0; }
+.cu-fila h2 { margin: 0; }
+.cu-der { display: inline-flex; align-items: center; gap: .6rem; }
+.cu-der strong { min-width: 4.2rem; text-align: right; font-variant-numeric: tabular-nums; }
+.cu-barra { display: block; height: 7px; margin-top: .35rem; border-radius: 4px; background: linear-gradient(90deg, #3085AC var(--p), #E9F0F6 var(--p)); }
+.cu-docs { display: grid; gap: .75rem; }
+.cu-doc { display: grid; gap: .4rem; padding: .9rem 1rem; border: 1px solid #C7D6E3; border-radius: 12px; min-width: 0; }
+.cu-doc p { margin: 0; }
+.cu-doc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .4rem; }
+.cu-resp { padding: .55rem .75rem; border-radius: 10px; background: #F5F8FB; }
+.cu-resp strong { color: #003463; }
+.cu-vacio { margin: 0; padding: 1rem; border: 1px dashed #C7D6E3; border-radius: 12px; color: #52677A; }
+.cu-otros { margin-top: 1rem; }
+.cu-otros summary { cursor: pointer; font-weight: 600; color: #246C8E; padding: .4rem 0; }
+.cu-bloqueo { padding: 1rem 1.2rem; border: 2px solid #C0462C; border-radius: 14px; background: #fff; }
+.cu-bloqueo p { margin: .3rem 0 0; }
+.tabla-scroll { overflow-x: auto; }
+.cu-tabla { width: 100%; min-width: 480px; border-collapse: collapse; }
+.cu-tabla th, .cu-tabla td { padding: .7rem .5rem; border-bottom: 1px solid #E9F0F6; text-align: left; }
+.cu-tabla thead th { color: #52677A; font-size: .85rem; border-bottom-color: #C7D6E3; }
+.cu-tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+.cu-tabla tfoot th, .cu-tabla tfoot td { border-bottom: 0; }
+.cu-bloq { color: #52677A; }
+.cu-lugares { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.cu-lugares li { display: grid; gap: .15rem; padding: .7rem .85rem; border-radius: 10px; background: #F5F8FB; min-width: 0; overflow-wrap: anywhere; }
+.cu-lugares span { color: #52677A; font-size: .9rem; }
+.cu-chip-tipo { background: #003463; color: #fff; }
