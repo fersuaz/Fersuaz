@@ -10557,7 +10557,7 @@ function menuCompleto(u) {
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
@@ -10573,7 +10573,7 @@ const AGRUPAR_MENU = true;
 const CENTROS_GESTION = [
   ['Inicio', [['inicio', 'Resumen'], ['tareas', 'Tareas']]],
   ['Revisión', [['revisionGlobal', 'Por revisar'], ['misRecetas', 'Recetas'], ['reportes', 'Reportes'], ['alertas', 'Alertas']]],
-  ['Pagos y aportes', [['finReporte', 'Reporte de pagos'], ['aportesCloseUp', 'Aportes'], ['comisiones', 'Comisiones']]],
+  ['Pagos y aportes', [['finReporte', 'Reporte de pagos'], ['aportesCloseUp', 'Aportes'], ['prescriptores', 'Prescriptores'], ['instituciones', 'Instituciones'], ['comisiones', 'Comisiones']]],
   ['Desempeño', [['desPanel', 'Panel'], ['desComparador', 'Comparar'], ['desArticulos', 'Artículos'], ['desTerritorios', 'Territorios'], ['kpis', 'KPI'], ['territorio', 'Movimiento']]],
   ['Metas', [['metas', 'Avance'], ['desMetas', 'Configurar'], ['metasEtapas', 'Por etapas'], ['bannerVentas', 'Banner']]],
   ['Inventario', [['inventario', 'Farmacias'], ['invZona', 'Por zona'], ['pasarInventario', 'Pasar'], ['reposicion', 'Reposición'], ['colocar', 'Colocar']]],
@@ -10647,7 +10647,7 @@ function pestanasCentro(id) {
   return nav;
 }
 function pintarMenu(secciones, actual) {
-  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes', closeUpCarga: 'closeUp' }[actual] ?? actual;
+  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes', closeUpCarga: 'closeUp', prescriptor: 'prescriptores', institucion: 'instituciones' }[actual] ?? actual;
   const enCentro = (id) => { const c = CENTRO_DE.get(padre); return c ? c.tabs[0][0] === id : id === padre; };
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': enCentro(id) ? 'page' : null, 'data-tip': label }, icono(ICONO_DE.get(id) ?? id), h('span', { class: 'etq' }, label));
   // Grupos plegables: cada título abre o cierra su lista. El grupo de la página actual siempre se ve.
@@ -11022,6 +11022,7 @@ V.closeUp = async () => {
     sinCats ? h('div', { class: 'aviso', role: 'note' }, 'Primero configura las categorías del aporte anual (C1 a C7) en Aportes a médicos.') : null,
     h('dl', { class: 'rejilla kpis' }, kpi('Médicos', fmtN.format(r.conteos.total), 'Del programa de aportes'), kpi('Sin registrar', fmtN.format(r.conteos.sin_cargar), 'Este mes'), kpi('Sin enviar', fmtN.format(r.conteos.guardado), 'Guardados'), kpi('Enviados', fmtN.format(r.conteos.enviado), 'Con su reporte', { destacada: true })),
     r.puedeEditar ? await cajaArchivoCloseUp() : null,
+    r.puedeEditar ? await cajaMercadosCloseUp() : null,
     h('div', { class: 'rc-seg' }, seg),
     xs.length ? tabla(cols, xs, ['', ''], { porPagina: 20, buscar: 'Buscar médico…' }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, r.items.length ? 'Ningún médico en este grupo' : 'Todavía no hay médicos en el programa de aportes'), r.items.length ? 'Elige otra opción.' : 'Aparecen aquí cuando participan en un aporte.'));
 };
@@ -11052,6 +11053,18 @@ async function cajaArchivoCloseUp() {
         h('span', { class: `chip ${CU_CARGA_TXT[c.estado]?.[0] ?? ''}` }, CU_CARGA_TXT[c.estado]?.[1] ?? c.estado),
         h('small', {}, `${fmtN.format(c.resumen?.medicos ?? 0)} médicos · ${fmtN.format(c.resumen?.instituciones ?? 0)} instituciones`)))))
       : null);
+}
+/** Qué medicamento de FERSUAZ es cada mercado de Close-Up (para mostrar el nombre comercial, como Pincel). */
+async function cajaMercadosCloseUp() {
+  let r; try { r = await api('GET', '/api/closeup/mercados'); } catch { return null; }
+  if (!r.items.length) return null;
+  const guardar = async (x, medicamentoId) => { try { await api('POST', '/api/closeup/mercados', { mercado: x.mercado, medicamentoId: medicamentoId || null }); aviso('Guardado.'); } catch (e) { aviso(e.message, 'error'); } };
+  return h('details', { class: 'tarjeta cu-archivo' }, h('summary', { style: 'cursor:pointer;font-weight:600;color:#003463' }, `Medicamento de cada mercado (${fmtN.format(r.items.filter((x) => x.medicamentoId).length)} de ${fmtN.format(r.items.length)})`),
+    h('p', { class: 'hint' }, 'Close-Up nombra los mercados por molécula. Elige nuestro medicamento para que instituciones y prescriptores muestren su nombre.'),
+    h('div', { class: 'tabla-scroll' }, h('table', { class: 'cu-tabla' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Mercado en Close-Up'), h('th', { scope: 'col' }, 'Nuestro medicamento'))),
+      h('tbody', {}, ...r.items.map((x) => h('tr', {}, h('td', {}, x.mercado),
+        h('td', {}, h('select', { 'aria-label': `Medicamento para ${x.mercado}`, onchange: (e) => guardar(x, e.target.value) },
+          h('option', { value: '' }, `Mostrar «${x.sugerido}»`), ...r.medicamentos.map((m) => h('option', { value: m.id, selected: m.id === x.medicamentoId }, m.nombre))))))))));
 }
 V.closeUpCarga = async () => {
   if (!['administrador', 'gerencia'].includes(yo.role)) { location.hash = '#inicio'; return []; }
@@ -11100,6 +11113,96 @@ V.closeUpCarga = async () => {
       : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), ver === 'dudosos' ? 'No hay médicos por revisar.' : 'Prueba otro grupo.'),
     pendiente ? h('div', { class: 'acciones' }, aplicar) : null);
 };
+/** Instituciones y médicos prescriptores (prototipo aprobado el 26 dic. 2026). Datos del último Close-Up aplicado. */
+const iconoCandado = () => { const e = h('span', { class: 'cu-candado', 'aria-hidden': 'true' }); e.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'; return e; };
+const pctCU = (n) => `${Number(n).toLocaleString('es-DO', { maximumFractionDigits: 2 })} %`;
+const chipCat = (c) => h('span', { class: 'cu-cat' }, `Categoría ${c}`);
+const sinCloseUp = (titulo) => vista(titulo, null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no hay un Close-Up aplicado'),
+  ['administrador', 'gerencia'].includes(yo.role) ? h('span', {}, 'Sube el archivo completo en ', h('a', { href: '#closeUp' }, 'Close Up'), ' y presiona «Guardar matrículas».') : 'Cuando la gerencia cargue el archivo de Close-Up, aquí aparecen los datos.'));
+const barraCU = (nombre, pct, max) => h('span', { class: 'cu-barra', role: 'img', 'aria-label': `${nombre}: ${pctCU(pct)}`, style: `--p:${Math.max(2, Math.min(100, (pct / (max || 1)) * 100))}%` });
+V.instituciones = async () => {
+  const r = await api('GET', '/api/instituciones');
+  if (r.sinDatos) return sinCloseUp('Instituciones');
+  const cols = [
+    { t: 'Institución', v: (x) => [h('a', { href: `#institucion?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.lugar, x.region].filter(Boolean).join(' · '))] },
+    { t: 'Medicamentos', num: true, v: (x) => fmtN.format(x.medicamentos) },
+    { t: 'Médicos en Close-Up', num: true, v: (x) => fmtN.format(x.medicos) },
+    { t: 'Nuestros médicos', num: true, v: (x) => (x.nuestros ? h('strong', {}, fmtN.format(x.nuestros)) : '0') },
+  ];
+  const conNuestros = r.items.filter((x) => x.nuestros).length;
+  return vista('Instituciones', `Hospitales y clínicas donde salen recetas de nuestros medicamentos, según Close-Up de ${nombreMesLargo(r.mes)}. Aquí solo se da seguimiento: las instituciones no reciben aporte.`,
+    h('dl', { class: 'rejilla kpis' }, kpi('Instituciones', fmtN.format(r.items.length), r.geografia ?? 'Close-Up'), kpi('Con nuestros médicos', fmtN.format(conNuestros), 'Médicos con ficha en FERSUAZ.NET'),
+      kpi('Recetan FERSUAZ', fmtN.format(r.items.filter((x) => x.medicamentos).length), 'Al menos un medicamento')),
+    r.items.length ? tabla(cols, r.items, ['', ''], { porPagina: 25, buscar: 'Buscar institución o ciudad…' }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Sin instituciones'), 'El último Close-Up no trae hospitales ni clínicas.'));
+};
+V.institucion = async () => {
+  const { item: d, mes } = await api('GET', `/api/instituciones/${encodeURIComponent(param('id') ?? '')}`);
+  const max = Math.max(...d.meds.map((m) => m.pct), 0);
+  const nuestros = d.medicos.filter((m) => m.nuestro); const otros = d.medicos.filter((m) => !m.nuestro);
+  const tarjetaMed = (m) => h('article', { class: 'cu-doc' },
+    h('div', { class: 'cu-doc-cab' }, h('a', { href: `#prescriptor?id=${encodeURIComponent(m.id)}` }, h('strong', {}, m.nombre)), h('span', { class: 'chip' }, m.tipo)),
+    h('p', {}, m.receta.length ? `Receta aquí: ${m.receta.map((x) => x.nombre).join(', ')}` : 'No receta nuestros medicamentos en este lugar.'),
+    m.responsableDe.length ? h('p', { class: 'cu-resp' }, h('strong', {}, 'Responsable: '), `es el único médico de esta institución que receta ${m.responsableDe.join(', ')}.`) : null);
+  return [h('a', { class: 'btn-sec btn-peq', href: '#instituciones', style: 'align-self:flex-start' }, '‹ Instituciones'),
+    ...vista(d.nombre, [d.lugar, d.region, d.matricula ? `Matrícula Close-Up ${d.matricula}` : null].filter(Boolean).join(' · '),
+      h('p', { class: 'cu-sin-aporte' }, iconoCandado(), 'Sin aporte · solo seguimiento'),
+      h('div', { class: 'pm-grid cu-grid' },
+        h('section', { class: 'tarjeta' }, h('h2', {}, 'Medicamentos que salen de aquí'),
+          d.meds.length ? h('ul', { class: 'cu-meds' }, ...d.meds.map((m) => h('li', {}, h('div', { class: 'cu-fila' }, h('span', {}, m.nombre), h('span', { class: 'cu-der' }, chipCat(m.cat), h('strong', {}, pctCU(m.pct)))), barraCU(m.nombre, m.pct, max))))
+            : h('p', { class: 'hint' }, 'En el último Close-Up esta institución no muestra recetas de nuestros medicamentos.'),
+          h('p', { class: 'hint' }, `Close-Up de ${nombreMesLargo(mes)}. Categoría 1 es la mejor posición frente a la competencia; el % es la parte de las recetas de ese mercado que lleva nuestro medicamento.`)),
+        h('section', { class: 'tarjeta' }, h('h2', {}, 'Nuestros médicos en esta institución'),
+          nuestros.length ? h('div', { class: 'cu-docs' }, ...nuestros.map(tarjetaMed))
+            : h('p', { class: 'cu-vacio' }, d.sinDomicilio ? 'Close-Up no trae el domicilio de esta institución, así que no se puede saber qué médicos atienden aquí.' : 'Todavía no tenemos médicos con ficha en esta institución.'),
+          otros.length ? h('details', { class: 'cu-otros' }, h('summary', {}, `Otros médicos de Close-Up aquí (${fmtN.format(otros.length)})`), h('div', { class: 'cu-docs' }, ...otros.slice(0, 60).map(tarjetaMed))) : null)))];
+};
+V.prescriptores = async () => {
+  const r = await api('GET', '/api/prescriptores');
+  if (r.sinDatos) return sinCloseUp('Médicos prescriptores');
+  const ver = ['todos', 'conFicha', 'sinFicha'].includes(param('ver')) ? param('ver') : 'todos';
+  const seg = segmentos('Médicos prescriptores', [['todos', `Todos (${fmtN.format(r.items.length)})`], ['conFicha', `Con ficha (${fmtN.format(r.items.filter((x) => x.conFicha).length)})`], ['sinFicha', `Sin ficha (${fmtN.format(r.items.filter((x) => !x.conFicha).length)})`]], ver, (v) => { location.hash = `#prescriptores?ver=${v}`; });
+  const xs = ver === 'todos' ? r.items : r.items.filter((x) => (ver === 'conFicha' ? x.conFicha : !x.conFicha));
+  const cols = [
+    { t: 'Médico', v: (x) => [h('a', { href: `#prescriptor?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.esp, x.lugar, x.conFicha ? null : 'Sin ficha en FERSUAZ.NET'].filter(Boolean).join(' · '))] },
+    { t: 'Medicamentos', num: true, v: (x) => fmtN.format(x.medicamentos) },
+    { t: 'Mejor categoría', v: (x) => (x.mejorCat ? chipCat(x.mejorCat) : '—') },
+    ...(r.conMontos ? [{ t: 'Referencia (bloqueado)', num: true, v: (x) => h('span', { class: 'hint' }, RD(x.montoReferencia)) }] : []),
+  ];
+  return vista('Médicos prescriptores', `Médicos que recetan nuestros medicamentos y no están en ningún aporte (anual, mensual ni por rango), según Close-Up de ${nombreMesLargo(r.mes)}. Su aporte está bloqueado: nunca se paga.`,
+    h('div', { class: 'rc-seg' }, seg),
+    xs.length ? tabla(cols, xs, ['', ''], { porPagina: 25, buscar: 'Buscar médico…' }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), 'Prueba otro grupo.'));
+};
+V.prescriptor = async () => {
+  const { item: p, mes, conMontos } = await api('GET', `/api/prescriptores/${encodeURIComponent(param('id') ?? '')}`);
+  const ini = iniciales(p.medico?.nombre ?? p.nombre) || 'M';
+  const bloq = p.bloqueado ? ' · bloqueado' : '';
+  const verMontos = conMontos && p.bloqueado; // con aporte, su monto real está en su aporte: aquí no se repite
+  const filas = p.meds.map((m) => h('tr', {}, h('td', {}, m.nombre), h('td', {}, chipCat(m.cat)), h('td', { class: 'num' }, h('strong', {}, pctCU(m.pct))),
+    verMontos ? h('td', { class: 'num cu-bloq' }, m.monto == null ? 'Sin monto' : `${RD(m.monto)}${bloq}`) : null));
+  return [h('a', { class: 'btn-sec btn-peq', href: '#prescriptores', style: 'align-self:flex-start' }, '‹ Médicos prescriptores'),
+    h('header', { class: 'pm-hero' }, h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, ini),
+      h('div', { class: 'pm-id' }, h('h1', {}, p.medico?.nombre ?? p.nombre),
+        h('p', {}, [p.esp, p.medico?.provincia, p.matricula ? `Matrícula ${p.matricula}` : 'Sin matrícula en Close-Up'].filter(Boolean).join(' · ')),
+        h('div', { class: 'pm-chips' }, h('span', { class: 'chip cu-chip-tipo' }, p.tipo), h('span', { class: 'chip' }, p.medico ? 'Con ficha en FERSUAZ.NET' : 'Sin ficha en FERSUAZ.NET')))),
+    p.bloqueado && conMontos ? h('div', { class: 'cu-bloqueo', role: 'note' }, h('strong', {}, 'Aporte bloqueado'),
+      h('p', {}, 'Este médico receta nuestros medicamentos, pero no pertenece a ningún aporte. El monto es solo una referencia para la gestión: ', h('strong', {}, 'nunca se paga'), ' y el médico no lo ve.')) : null,
+    p.sinCategorias ? h('div', { class: 'aviso', role: 'note' }, 'Configura los montos de las categorías del aporte anual para ver la referencia.') : null,
+    h('div', { class: 'pm-grid cu-grid' },
+      h('section', { class: 'tarjeta' }, h('div', { class: 'cu-fila' }, h('h2', {}, 'Sus medicamentos este mes'), h('span', { class: 'hint' }, `Close-Up de ${nombreMesLargo(mes)}`)),
+        p.meds.length ? h('div', { class: 'tabla-scroll' }, h('table', { class: 'cu-tabla' },
+          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Medicamento'), h('th', { scope: 'col' }, 'Categoría'), h('th', { scope: 'col', class: 'num' }, '% de prescripción'), verMontos ? h('th', { scope: 'col', class: 'num' }, 'Monto de referencia') : null)),
+          h('tbody', {}, ...filas),
+          verMontos ? h('tfoot', {}, h('tr', {}, h('th', { scope: 'row', colspan: 3, class: 'num' }, 'Total de referencia del mes'), h('td', { class: 'num cu-bloq' }, h('strong', {}, `${RD(p.totalReferencia ?? 0)}${bloq}`)))) : null))
+          : h('p', { class: 'hint' }, 'En el último Close-Up no tiene categoría en nuestros medicamentos.'),
+        verMontos ? h('p', { class: 'hint' }, 'Calculado con la regla del aporte anual: categoría y % de cada medicamento.') : null,
+        !p.bloqueado ? h('p', { class: 'hint' }, `Este médico tiene ${p.tipo.toLowerCase()}: lo que gana se ve en su aporte, no aquí.`) : null),
+      h('aside', { class: 'pm-lado' }, h('section', { class: 'tarjeta' }, h('h2', {}, 'Dónde receta'),
+        p.lugares.length ? h('ul', { class: 'cu-lugares' }, ...p.lugares.map((l) => h('li', {},
+          l.institucion ? h('a', { href: `#institucion?id=${encodeURIComponent(l.institucion.id)}` }, h('strong', {}, l.institucion.nombre)) : h('strong', {}, l.domicilio || 'Consultorio'),
+          h('span', {}, [l.localidad, l.receta.map((x) => x.nombre).join(', ')].filter(Boolean).join(' · ')))))
+          : h('p', { class: 'hint' }, 'Close-Up no trae sus lugares.'))))];
+};
+
 /** El médico ve sus reportes de Close Up. */
 V.miCloseUp = async () => {
   const r = await api('GET', '/api/medico/closeup');

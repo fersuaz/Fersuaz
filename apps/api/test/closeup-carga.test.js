@@ -7,32 +7,9 @@ import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
 import { libroXlsx } from '../src/xlsx.js';
-import { leerArchivoCloseUp, emparejar, matriculaCloseUp } from '../src/closeup-carga.js';
+import { leerArchivoCloseUp, emparejar, matriculaCloseUp, juntarRegistros } from '../src/closeup-carga.js';
 
-// Archivo con la forma del reporte de Close-Up, partido en dos hojas (cada una repite el encabezado). Datos de Ejemplo.
-const CAB = [
-  ['Edicion: 11/2026'], ['Linea: Todas'], ['Mercados: M UNO - M DOS'], ['Periodos: TAM 11/26 - TAM10/26 - '], ['Geografia: R.DOMINICANA'], ['Especialidades: TOTAL'], ['Sin filtros avanzados'],
-  ['Medico', '', '', '', '', 'Mercado', 'TAM 11/26', '', 'TAM10/26', '', 'Medico Unico ', 'Domicilio'],
-  ['Nombre ', 'Matricula ', 'Esp1 ', 'Esp2 ', 'Representantes ', '', 'Categ', '%MS', 'Categ', '%MS', '', 'Domicilio', 'Cod.Postal', 'Localidad ', 'Region'],
-];
-const f = (nombre, mat, esp, merc, cat, pct, unico, dom, loc) => [nombre, mat, esp, '', '', merc, cat, pct, cat, pct, unico, dom, '', loc, 'NORTE'];
-function archivo() {
-  const h1 = [...CAB,
-    f('CL EJEMPLO COROMINAS', 70007, 'INS', 'M UNO', 1, 0.62, 1001, 'AV EJEMPLO 1', 'SANTIAGO'),
-    f('CL EJEMPLO COROMINAS', 70007, 'INS', 'M DOS', '-', '-', 1001, 'AV EJEMPLO 1', 'SANTIAGO'),
-    f('EJEMPLO PEREZ ANA', '0000000502-21', 'M.G', 'M UNO', 2, 0.30, 2001, 'AV EJEMPLO 1', 'SANTIAGO'),
-    f('EJEMPLO PEREZ ANA', '0000000502-21', 'M.G', 'M DOS', 4, 0.05, 2001, 'AV EJEMPLO 1', 'SANTIAGO')];
-  const h2 = [...CAB,
-    f('EJEMPLO PEREZ ANA', '0000000502-21', 'M.G', 'M UNO', 1, 0.20, 2002, 'CALLE EJEMPLO 9', 'SANTIAGO'),
-    f('EJEMPLO PEREZ ANA', '0000000502-21', 'M.G', 'M DOS', '-', '-', 2002, 'CALLE EJEMPLO 9', 'SANTIAGO'),
-    f('GOMEZ EJEMPLO LUIS', '0000000099-20', 'PED', 'M UNO', 3, 0.01, 3001, 'CALLE EJEMPLO 2', 'SANTO DOMINGO'),
-    f('SIN RECETAS EJEMPLO', '0000000777-11', 'PED', 'M UNO', '-', '-', 4001, '', 'SANTO DOMINGO'),
-    f('ROSA EJEMPLO MARTE', '0000000123-45', 'PED', 'M UNO', 5, 0.002, 5001, '', 'SANTO DOMINGO'),
-    f('MARIA EJEMPLO CRUZ', '0', 'ODO', 'M UNO', 2, 0.04, 6001, 'CALLE EJEMPLO 3', 'SANTO DOMINGO'),
-    f('MARIA EJEMPLO CRUZ', '0', 'ODO', 'M UNO', 3, 0.01, 6002, 'CALLE EJEMPLO 4', 'SANTO DOMINGO')];
-  const hoja = (n, filas) => ({ nombre: n, columnas: [{ titulo: 'Medicos Prescriptores por Mercado - Analisis por Productos' }], filas });
-  return libroXlsx([hoja('Hoja 1', h1), hoja('Hoja 2', h2)]);
-}
+import { archivo } from './ayuda/closeup-archivo.js';
 
 test('matrícula de Close-Up sin ceros adelante', () => {
   assert.equal(matriculaCloseUp('000060186'), '60186');
@@ -138,5 +115,21 @@ test('carga por la API: vista previa, permisos, aplicar pone matrículas sin pis
     assert.equal((await data.get('closeupCargas', id)).estado, 'reemplazada');
     const h = await call('GET', '/api/closeup/cargas', null, adm);
     assert.deepEqual(h.body.items.map((x) => x.estado).sort(), ['aplicada', 'reemplazada']);
+    // Otra región del mismo mes se suma: no reemplaza.
+    const v3 = await call('POST', '/api/closeup/cargas', { archivo: archivo('SANTIAGO').toString('base64') }, adm);
+    await call('POST', `/api/closeup/cargas/${v3.body.carga.id}/aplicar`, {}, adm);
+    assert.equal((await data.get('closeupCargas', v2.body.carga.id)).estado, 'aplicada', 'R.DOMINICANA sigue aplicada');
+    assert.equal((await data.get('closeupCargas', v3.body.carga.id)).estado, 'aplicada');
   } finally { server.close(); }
+});
+
+test('juntar regiones del mismo mes: un registro por médico, lugares unidos y % recalculado', () => {
+  const a = [{ id: 'x', tipo: 'medico', nombre: 'A', medicoId: 'm1', lugares: [{ u: '1', k: null, m: { 'M UNO': [2, 0.1] } }] }];
+  const b = [{ id: 'x', tipo: 'medico', nombre: 'A', lugares: [{ u: '1', k: 'calle|sd', m: { 'M UNO': [2, 0.1] } }, { u: '2', k: 'av|stgo', m: { 'M UNO': [1, 0.3] } }] },
+    { id: 'y', tipo: 'institucion', nombre: 'B', lugares: [] }];
+  const j = juntarRegistros([a, b]);
+  assert.equal(j.length, 2);
+  const x = j.find((r) => r.id === 'x');
+  assert.deepEqual(x.lugares.map((l) => [l.u, l.k]), [['1', 'calle|sd'], ['2', 'av|stgo']], 'gana el lugar con domicilio');
+  assert.deepEqual(x.mercados['M UNO'], [1, 0.4]); assert.equal(x.medicoId, 'm1');
 });

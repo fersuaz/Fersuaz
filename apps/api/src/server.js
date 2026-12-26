@@ -70,6 +70,7 @@ import { createCuentasPrueba } from './cuentas-prueba.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCloseUpCarga } from './closeup-carga.js';
+import { createCloseUpVistas } from './closeup-vistas.js';
 import { createCalendario } from './calendario.js';
 
 const MAX_BODY = 32 * 1024;
@@ -1121,6 +1122,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/closeup/cargas', async ({ me }) => closeUpCarga.historial(me));
   ruta('GET', /^\/api\/closeup\/cargas\/([\w-]+)$/, async ({ me, p }) => closeUpCarga.ver(me, p[1]));
   ruta('POST', /^\/api\/closeup\/cargas\/([\w-]+)\/aplicar$/, async ({ me, p, body }) => closeUpCarga.aplicar(me, p[1], body ?? {}));
+  // Instituciones y médicos prescriptores (última carga aplicada). Las instituciones y los prescriptores no reciben aporte.
+  const cuVistas = createCloseUpVistas({ data, vigente: () => closeUpCarga.vigente() });
+  ruta('GET', '/api/instituciones', async ({ me }) => cuVistas.instituciones(me));
+  ruta('GET', /^\/api\/instituciones\/([\w:%.-]+)$/, async ({ me, p }) => cuVistas.institucion(me, decodeURIComponent(p[1])));
+  ruta('GET', '/api/prescriptores', async ({ me }) => cuVistas.prescriptores(me));
+  ruta('GET', /^\/api\/prescriptores\/([\w:%.-]+)$/, async ({ me, p }) => cuVistas.prescriptor(me, decodeURIComponent(p[1])));
+  ruta('GET', '/api/closeup/mercados', async ({ me }) => cuVistas.mercados(me));
+  ruta('POST', '/api/closeup/mercados', async ({ me, body }) => cuVistas.guardarMercado(me, body ?? {}));
   // Servicio al cliente: tickets de todos los usuarios; la administración y la gerencia los atienden.
   const soporte = createSoporte({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), now: now ?? (() => new Date()) });
   ruta('GET', '/api/soporte', async ({ me, q }) => soporte.listar(me, { estado: q.get('estado') || undefined, rol: q.get('rol') || undefined, posicion: q.get('posicion') || undefined }));
