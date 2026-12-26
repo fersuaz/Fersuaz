@@ -84,6 +84,8 @@ test('carga por la API: vista previa, permisos, aplicar pone matrículas sin pis
     const luis = await data.insert('medicos', { nombre: 'Luis Ejemplo Gómez', estado: 'validado', matricula: '888-88' });
     const rosa = await data.insert('medicos', { nombre: 'Rosa Ejemplo Marte Díaz', estado: 'validado' });
     const maria = await data.insert('medicos', { nombre: 'María Ejemplo Cruz', estado: 'validado', matricula: '444-44' });
+    const pedro = await data.insert('medicos', { nombre: 'Pedro Ejemplo Nadie', estado: 'validado' });
+    for (const m of [ana, rosa, pedro]) await data.insert('aporteParticipaciones', { medicoId: m.id, tipo: 'anual', medicamentos: [] });
     const archivoB64 = archivo().toString('base64');
 
     assert.equal((await call('POST', '/api/closeup/cargas', { archivo: archivoB64 }, sup)).status, 403);
@@ -95,6 +97,10 @@ test('carga por la API: vista previa, permisos, aplicar pone matrículas sin pis
     assert.deepEqual(v.body.listas.porNombre.map((x) => x.medico.id), [ana.id, maria.id]);
     assert.deepEqual(v.body.listas.dudosos.map((x) => x.nombre), ['GOMEZ EJEMPLO LUIS', 'ROSA EJEMPLO MARTE']);
     assert.match(v.body.listas.dudosos[0].motivo, /otra matrícula/);
+    const A = v.body.listas.aportes;
+    assert.deepEqual([A.total, A.encontrados, A.porRevisar, A.sinEncontrar.map((x) => x.nombre)], [3, 1, 1, ['Pedro Ejemplo Nadie']], 'foco en médicos de aportes');
+    assert.equal(v.body.listas.porNombre.find((x) => x.medico.id === ana.id).deAporte, true);
+    assert.equal(v.body.listas.dudosos.find((x) => x.nombre === 'ROSA EJEMPLO MARTE').candidatos[0].aporte, 'Aporte anual');
     assert.equal((await data.get('medicos', ana.id)).matricula, undefined, 'la vista previa no cambia fichas');
 
     const id = v.body.carga.id;
@@ -107,6 +113,8 @@ test('carga por la API: vista previa, permisos, aplicar pone matrículas sin pis
     assert.equal((await data.get('medicos', maria.id)).matricula, '444-44', 'sin matrícula en Close-Up: se une por nombre y no se toca');
     assert.equal(a.body.carga.estado, 'aplicada'); assert.equal(a.body.carga.resumen.matriculasNuevas, 2);
     assert.equal((await call('POST', `/api/closeup/cargas/${id}/aplicar`, {}, adm)).status, 409, 'no se aplica dos veces');
+    const tras = (await call('GET', `/api/closeup/cargas/${id}`, null, adm)).body.listas.aportes;
+    assert.deepEqual([tras.encontrados, tras.porRevisar, tras.sinEncontrar.length], [2, 0, 1], 'ya aplicada: Ana y Rosa quedaron unidas');
 
     // Otra carga del mismo mes reemplaza a la anterior al aplicarse.
     const v2 = await call('POST', '/api/closeup/cargas', { archivo: archivoB64 }, adm);

@@ -168,18 +168,38 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     cache.clear(); cache.set(llave, v); return v;
   }
 
-  function listas(registros, enlaces, medicos) {
-    const nom = new Map(medicos.map((m) => [m.id, { id: m.id, nombre: m.nombre, matricula: m.matricula ?? null, provincia: m.provincia ?? null }]));
+  /**
+   * Listas de la vista previa. Cada médico lleva `deAporte` si su ficha (o una posible) está en un aporte abierto, y
+   * `aportes` resume a los médicos de aportes: encontrados, por revisar y los que Close-Up no trae (por nombre ni matrícula).
+   * Ya aplicada, «encontrados» son los que quedaron unidos.
+   */
+  function listas(registros, enlaces, medicos, parts = [], aplicada = false) {
+    const TXT = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte por rango' };
+    const vivos = new Set(medicos.filter((m) => m.estado !== 'inactivo' && !m.fusionadoCon).map((m) => m.id));
+    const tipos = new Map();
+    for (const p of parts) if (p.estadoManual !== 'cerrado' && p.estadoManual !== 'cancelado' && vivos.has(p.medicoId)) tipos.set(p.medicoId, [...new Set([...(tipos.get(p.medicoId) ?? []), TXT[p.tipo] ?? p.tipo])]);
+    const nom = new Map(medicos.map((m) => [m.id, { id: m.id, nombre: m.nombre, matricula: m.matricula ?? null, provincia: m.provincia ?? null, aporte: tipos.get(m.id)?.join(', ') ?? null }]));
     const fila = (r) => ({ id: r.id ?? r.matricula, matricula: r.matricula, matriculaCloseUp: r.matriculaCloseUp, nombre: r.nombre, esp: r.esp1, lugar: r.lugares.find((l) => l.l)?.l ?? null, prescribe: r.prescribe });
     const L = { porMatricula: [], porNombre: [], dudosos: [], noEncontrados: [] };
+    const encontrados = new Set(); const posibles = new Set();
     for (const r of registros) {
       const e = enlaces[r.id ?? r.matricula]; if (!e) continue;
-      if (e.como === 'matricula') L.porMatricula.push({ ...fila(r), medico: nom.get(e.medicoId) });
-      else if (e.como === 'nombre') L.porNombre.push({ ...fila(r), medico: nom.get(e.medicoId) });
-      else if (e.como === 'dudoso') L.dudosos.push({ ...fila(r), motivo: e.motivo, candidatos: (e.candidatos ?? []).map((id) => nom.get(id)).filter(Boolean) });
-      else L.noEncontrados.push(fila(r));
+      if (e.como === 'matricula' || e.como === 'nombre') {
+        const medico = nom.get(e.medicoId);
+        L[e.como === 'matricula' ? 'porMatricula' : 'porNombre'].push({ ...fila(r), medico, deAporte: tipos.has(e.medicoId) });
+        if (!aplicada) encontrados.add(e.medicoId);
+      } else if (e.como === 'dudoso') {
+        const candidatos = (e.candidatos ?? []).map((id) => nom.get(id)).filter(Boolean);
+        L.dudosos.push({ ...fila(r), motivo: e.motivo, candidatos, deAporte: candidatos.some((c) => tipos.has(c.id)) });
+        for (const c of candidatos) posibles.add(c.id);
+      } else L.noEncontrados.push(fila(r));
+      if (aplicada && r.medicoId) encontrados.add(r.medicoId);
     }
     for (const k of Object.keys(L)) L[k].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    const deAporte = [...tipos.keys()];
+    const sinEncontrar = deAporte.filter((id) => !encontrados.has(id) && (aplicada || !posibles.has(id))).map((id) => nom.get(id)).filter(Boolean).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    L.aportes = { total: deAporte.length, encontrados: deAporte.filter((id) => encontrados.has(id)).length,
+      porRevisar: aplicada ? 0 : deAporte.filter((id) => !encontrados.has(id) && posibles.has(id)).length, sinEncontrar };
     return L;
   }
 
@@ -207,14 +227,15 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     const carga = await data.insert('closeupCargas', { mes: leido.mes, geografia: leido.geografia, periodo: leido.periodo, archivo: String(nombre ?? '').slice(0, 160) || null, estado: 'vista_previa', resumen, cargadoPor: actor.id });
     await data.insert('closeupDatos', { cargaId: carga.id, datos: { registros: leido.registros, enlaces } });
     await audit({ actorId: actor.id, action: 'closeup_archivo_cargado', entity: 'closeup', entityId: carga.id, after: { mes: leido.mes, matriculas: resumen.matriculas } });
-    return { carga, listas: listas(leido.registros, enlaces, medicos) };
+    return { carga, listas: listas(leido.registros, enlaces, medicos, await data.list('aporteParticipaciones')) };
   }
 
   async function ver(actor, id) {
     permitir(activo(actor) && EDITAN.includes(actor.role), 'No tienes permiso para ver esta carga.');
     const carga = await data.get('closeupCargas', String(id)); if (!carga) throw new HttpError(404, 'La carga no existe.');
     const d = await datosDe(carga.id); if (!d) throw new HttpError(410, 'Los datos de esta carga ya no están.');
-    return { carga, listas: listas(d.registros, d.enlaces, await data.list('medicos')) };
+    const [medicos, parts] = await Promise.all([data.list('medicos'), data.list('aporteParticipaciones')]);
+    return { carga, listas: listas(d.registros, d.enlaces, medicos, parts, carga.estado === 'aplicada' || carga.estado === 'reemplazada') };
   }
 
   async function historial(actor) {
