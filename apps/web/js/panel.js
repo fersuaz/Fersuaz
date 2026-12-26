@@ -11086,7 +11086,8 @@ V.closeUpCarga = async () => {
   const seg = segmentos('Grupo de médicos', grupos, ver, (v) => ir(v));
   const medicoTxt = (m) => (m ? [m.nombre, m.matricula ? ` · mat. ${m.matricula}` : '', m.aporte ? ` · ${m.aporte}` : ''].join('') : '—');
   const base = [
-    { t: 'En Close-Up', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.matriculaCloseUp ? `Matrícula ${x.matriculaCloseUp}` : 'Sin matrícula en Close-Up', x.esp, x.lugar].filter(Boolean).join(' · '))] },
+    // Ya aplicada, el nombre abre el perfil de Close-Up (sus medicamentos, categorías y %).
+    { t: 'En Close-Up', v: (x) => [carga.estado === 'aplicada' ? h('a', { href: `#prescriptor?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)) : h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.matriculaCloseUp ? `Matrícula ${x.matriculaCloseUp}` : 'Sin matrícula en Close-Up', x.esp, x.lugar].filter(Boolean).join(' · '))] },
   ];
   const cols = {
     dudosos: [...base, { t: '¿Cuál ficha es?', v: (x) => (pendiente
