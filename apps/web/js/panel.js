@@ -2852,6 +2852,7 @@ V.miApoyo = async () => {
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Medicamentos que nos apoyas'),
       r.medicamentos.length ? [tabla([{ t: 'Medicamento', v: (x) => x.nombre }, { t: 'Recetas aprobadas', num: true, v: (x) => fmtN.format(x.recetas) }], r.medicamentos, ['', '']), h('p', { class: 'hint' }, `${nombreMesLargo(r.medicamentosMes)}.`)]
         : h('p', { class: 'hint' }, 'Cuando tengas recetas aprobadas, aquí verás los medicamentos con los que nos apoyas.')),
+    await tarjetaPrescripciones(),
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#misRecetas' }, 'Ver mis recetas')));
 };
 
@@ -4397,6 +4398,38 @@ V.revisarRecetas = async (previas) => {
 };
 
 /** Perfil del médico: especialidad y lugares de trabajo. */
+/** Medicamentos del médico con su categoría y su % de prescripción (sin montos). Close Up manda; si falta, el último mes cerrado. */
+async function tarjetaPrescripciones() {
+  const sec = h('section', { class: 'tarjeta mp-tarjeta presc' }, h('h2', {}, 'Mis medicamentos y prescripciones'), h('p', { class: 'hint', role: 'status' }, 'Cargando tus medicamentos…'));
+  let r;
+  try { r = await api('GET', '/api/medico/prescripciones'); } catch (e) {
+    sec.replaceChildren(h('h2', {}, 'Mis medicamentos y prescripciones'), h('p', { class: 'hint' }, 'No pudimos cargar tus medicamentos ahora. Recarga la página para intentarlo otra vez.'));
+    return sec;
+  }
+  if (!r.items.length) {
+    sec.replaceChildren(h('h2', {}, 'Mis medicamentos y prescripciones'), h('p', { class: 'hint' }, 'Cuando tengas un aporte activo o un reporte de Close Up, aquí verás tus medicamentos, su categoría y tu porcentaje de prescripción.'));
+    return sec;
+  }
+  const pctTxt = (n) => `${Number(n).toLocaleString('es-DO', { maximumFractionDigits: 2 })} %`;
+  const porCat = new Map();
+  for (const x of r.items) { const k = x.categoria ?? 'Sin categoría'; if (!porCat.has(k)) porCat.set(k, []); porCat.get(k).push(x); }
+  const conCierre = r.items.filter((x) => x.fuente === 'cierre');
+  sec.replaceChildren(
+    h('h2', {}, 'Mis medicamentos y prescripciones'),
+    h('p', { class: 'hint' }, r.mesCloseUp ? `Según Close Up de ${nombreMesLargo(r.mesCloseUp)}. Se actualiza cuando llega el reporte del mes.` : 'Todavía no tienes un reporte de Close Up. Los porcentajes salen de tus recetas aprobadas.'),
+    ...[...porCat].map(([cat, xs]) => {
+      const etq = xs[0].categoriaEtiqueta;
+      return h('div', { class: 'presc-cat' },
+        h('h3', {}, etq ? `${cat}, ${etq}` : cat),
+        h('ul', { class: 'presc-lista' }, ...xs.map((x) => h('li', {},
+          h('div', { class: 'presc-fila' }, h('span', { class: 'presc-med' }, x.medicamento, x.fuente === 'cierre' ? h('span', { class: 'presc-marca', title: 'Según tus recetas aprobadas' }, ' *') : null),
+            h('strong', { class: 'presc-pct' }, x.pct == null ? 'Sin dato aún' : pctTxt(x.pct))),
+          x.pct == null ? null : h('span', { class: 'presc-barra', role: 'img', 'aria-label': `${x.medicamento}: ${pctTxt(x.pct)} de tus prescripciones`, style: `--p:${Math.max(0, Math.min(100, x.pct))}%` })))));
+    }),
+    conCierre.length ? h('p', { class: 'hint presc-nota' }, `* Según tus recetas aprobadas de ${nombreMesLargo(conCierre[0].mes)}, porque no salió en Close Up.`) : null);
+  return sec;
+}
+
 V.miPerfilMedico = async () => {
   const p = await api('GET', '/api/medico/perfil');
   const m = p.item;
@@ -4437,8 +4470,9 @@ V.miPerfilMedico = async () => {
     h('h2', {}, 'Mis datos'),
     h('div', { class: 'mp-trat' }, h('p', { class: 'hint', style: 'margin:0 0 .4rem' }, 'Cómo te saludamos en los correos'), segmentos('Saludo en los correos', [['Dr.', 'Dr.'], ['Dra.', 'Dra.']], m.tratamiento ?? (p.tratamientoSugerido ?? 'Dr.'), async (t) => { try { await api('POST', '/api/medico/perfil', { tratamiento: t }); aviso('Listo. Así te saludaremos en los correos.'); router(); } catch (e) { aviso(e.message, 'error'); } })),
     h('dl', { class: 'mp-datos' }, dato('Nombre', m.nombre), dato('Especialidad', real(m.especialidad)), dato('Tipo de aporte', tipoAporte ? APORTE_TIPO_TXT[tipoAporte] : null), dato('Correo de tu cuenta', yo.email), dato('Teléfono', m.telefono || yo.phone || null), dato('Centro', real(m.centro))));
+  const presc = await tarjetaPrescripciones();
   return [hero, h('div', { class: 'pm-grid mp-grid' },
-    h('div', { class: 'mp-principal' }, misAportes, trabajo),
+    h('div', { class: 'mp-principal' }, misAportes, presc, trabajo),
     h('aside', { class: 'pm-lado' }, tarjetaBanco({ medicoId: m.id, medico: m.nombre }, cuenta, { editable: true }), datos))];
 };
 const APORTE_TIPO_TXT = { anual: 'aporte anual', mensual: 'aporte mensual', rango: 'aporte por rango' };
