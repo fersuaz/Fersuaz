@@ -3213,3 +3213,9 @@ html, body { max-width: 100%; overflow-x: clip; }
 .cu-lugares li { display: grid; gap: .15rem; padding: .7rem .85rem; border-radius: 10px; background: #F5F8FB; min-width: 0; overflow-wrap: anywhere; }
 .cu-lugares span { color: #52677A; font-size: .9rem; }
 .cu-chip-tipo { background: #003463; color: #fff; }
+.cu-aportes h2 { margin: 0 0 .3rem; font-size: 1.1rem; }
+.cu-aportes-num { margin: 0 0 .4rem; font-size: 1.05rem; }
+.cu-aportes-num strong { font-family: 'Poppins', sans-serif; font-size: 1.6rem; color: #003463; }
+.cu-aportes-lista { margin: 0 0 .6rem; padding-left: 1.1rem; display: grid; gap: .2rem; }
+.cu-filtro { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+.cu-filtro input { width: 20px; height: 20px; }

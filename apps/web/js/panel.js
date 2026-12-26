@@ -11072,10 +11072,19 @@ V.closeUpCarga = async () => {
   const R = carga.resumen ?? {};
   const pendiente = carga.estado === 'vista_previa';
   const decisiones = {};
-  const ver = ['dudosos', 'porNombre', 'noEncontrados', 'porMatricula'].includes(param('ver')) ? param('ver') : (['dudosos', 'porNombre', 'porMatricula', 'noEncontrados'].find((k) => listas[k].length) ?? 'dudosos');
-  const seg = segmentos('Grupo de médicos', [['dudosos', `Por revisar (${fmtN.format(listas.dudosos.length)})`], ['porNombre', `Por nombre (${fmtN.format(listas.porNombre.length)})`], ['porMatricula', `Por matrícula (${fmtN.format(listas.porMatricula.length)})`], ['noEncontrados', `No están en FERSUAZ.NET (${fmtN.format(listas.noEncontrados.length)})`]], ver,
-    (v) => { location.hash = `#closeUpCarga?id=${carga.id}&ver=${v}`; });
-  const medicoTxt = (m) => (m ? [m.nombre, m.matricula ? ` · mat. ${m.matricula}` : ''].join('') : '—');
+  // Foco en los médicos de aportes (pedido el 26 dic. 2026): el filtro viene encendido.
+  const A = listas.aportes ?? { total: 0, encontrados: 0, porRevisar: 0, sinEncontrar: [] };
+  const soloAportes = param('aportes') !== '0';
+  const L = soloAportes ? Object.fromEntries(['porMatricula', 'porNombre', 'dudosos'].map((k) => [k, listas[k].filter((x) => x.deAporte)])) : listas;
+  const grupos = soloAportes
+    ? [['dudosos', `Por revisar (${fmtN.format(L.dudosos.length)})`], ['porNombre', `Por nombre (${fmtN.format(L.porNombre.length)})`], ['porMatricula', `Por matrícula (${fmtN.format(L.porMatricula.length)})`], ['sinEncontrar', `No salen en Close-Up (${fmtN.format(A.sinEncontrar.length)})`]]
+    : [['dudosos', `Por revisar (${fmtN.format(L.dudosos.length)})`], ['porNombre', `Por nombre (${fmtN.format(L.porNombre.length)})`], ['porMatricula', `Por matrícula (${fmtN.format(L.porMatricula.length)})`], ['noEncontrados', `No están en FERSUAZ.NET (${fmtN.format(listas.noEncontrados.length)})`]];
+  const claves = grupos.map(([k]) => k);
+  const filas = (k) => (k === 'sinEncontrar' ? A.sinEncontrar : L[k] ?? []);
+  const ver = claves.includes(param('ver')) ? param('ver') : (claves.find((k) => filas(k).length) ?? 'dudosos');
+  const ir = (v, aportes = soloAportes) => { location.hash = `#closeUpCarga?id=${carga.id}&ver=${v}&aportes=${aportes ? 1 : 0}`; };
+  const seg = segmentos('Grupo de médicos', grupos, ver, (v) => ir(v));
+  const medicoTxt = (m) => (m ? [m.nombre, m.matricula ? ` · mat. ${m.matricula}` : '', m.aporte ? ` · ${m.aporte}` : ''].join('') : '—');
   const base = [
     { t: 'En Close-Up', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.matriculaCloseUp ? `Matrícula ${x.matriculaCloseUp}` : 'Sin matrícula en Close-Up', x.esp, x.lugar].filter(Boolean).join(' · '))] },
   ];
@@ -11087,6 +11096,8 @@ V.closeUpCarga = async () => {
     porNombre: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
     porMatricula: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
     noEncontrados: [...base, { t: 'Receta FERSUAZ', v: (x) => (x.prescribe ? 'Sí' : 'No') }],
+    sinEncontrar: [{ t: 'Médico de aportes', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.aporte, x.matricula ? `Matrícula ${x.matricula}` : 'Sin matrícula', x.provincia].filter(Boolean).join(' · '))] },
+      { t: 'Qué hacer', v: () => h('span', { class: 'hint' }, 'Búscalo en «No están en FERSUAZ.NET» (quita el filtro) por apellido; o pon su matrícula en su ficha.') }],
   };
   const aplicar = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const elegidos = Object.values(decisiones).filter(Boolean).length;
@@ -11098,7 +11109,15 @@ V.closeUpCarga = async () => {
       router();
     } catch (e) { aviso(e.message, 'error'); aplicar.disabled = false; }
   } }, 'Guardar matrículas');
-  const xs = listas[ver];
+  const xs = filas(ver);
+  const aplicadaYa = carga.estado !== 'vista_previa';
+  const cajaAportes = h('section', { class: 'tarjeta cu-aportes' },
+    h('h2', {}, 'Médicos de aportes'),
+    h('p', { class: 'cu-aportes-num' }, h('strong', {}, `${fmtN.format(A.encontrados)} de ${fmtN.format(A.total)}`), aplicadaYa ? ' quedaron unidos a Close-Up.' : ' ya se encontraron en Close-Up.'),
+    h('ul', { class: 'cu-aportes-lista' },
+      !aplicadaYa ? h('li', {}, h('button', { class: 'btn-enlace', type: 'button', onclick: () => ir('dudosos', true) }, `${fmtN.format(A.porRevisar)} por revisar`), ': elige su ficha en la lista.') : null,
+      h('li', {}, h('button', { class: 'btn-enlace', type: 'button', onclick: () => ir('sinEncontrar', true) }, `${fmtN.format(A.sinEncontrar.length)} no salen en Close-Up`), ' con el mismo nombre.')),
+    h('label', { class: 'cu-filtro' }, h('input', { type: 'checkbox', checked: soloAportes, onchange: (e) => ir(e.target.checked ? 'dudosos' : 'dudosos', e.target.checked) }), ' Ver solo médicos de aportes'));
   return vista(`Close-Up de ${nombreMesLargo(carga.mes)}`, `${carga.geografia ?? ''}${carga.periodo ? ` · ${carga.periodo}` : ''}${carga.archivo ? ` · ${carga.archivo}` : ''}`,
     h('div', { class: 'acciones', style: 'margin-top:0' }, h('a', { class: 'btn-sec btn-peq', href: '#closeUp' }, 'Volver a Close Up'), h('span', { class: `chip ${CU_CARGA_TXT[carga.estado]?.[0] ?? ''}` }, CU_CARGA_TXT[carga.estado]?.[1] ?? carga.estado)),
     h('dl', { class: 'rejilla kpis' },
@@ -11108,9 +11127,10 @@ V.closeUpCarga = async () => {
       kpi('No están', fmtN.format(R.noEncontrados ?? 0), 'Sin ficha en FERSUAZ.NET')),
     carga.estado === 'aplicada' ? h('div', { class: 'aviso', role: 'note' }, `Aplicada: ${fmtN.format(R.unidos ?? 0)} médicos unidos, ${fmtN.format(R.matriculasNuevas ?? 0)} matrículas nuevas.`) : null,
     pendiente ? h('div', { class: 'aviso', role: 'note' }, 'Todavía no se ha guardado nada. Revisa «Por revisar», elige la ficha correcta de cada uno (o déjalo sin unir) y luego presiona «Guardar matrículas».') : null,
+    cajaAportes,
     h('div', { class: 'rc-seg' }, seg),
     xs.length ? tabla(cols[ver], xs, ['', ''], { porPagina: 25, buscar: 'Buscar médico…' })
-      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), ver === 'dudosos' ? 'No hay médicos por revisar.' : 'Prueba otro grupo.'),
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), ver === 'dudosos' ? 'No hay médicos por revisar.' : ver === 'sinEncontrar' ? 'Todos los médicos de aportes se encontraron.' : 'Prueba otro grupo.'),
     pendiente ? h('div', { class: 'acciones' }, aplicar) : null);
 };
 /** Instituciones y médicos prescriptores (prototipo aprobado el 26 dic. 2026). Datos del último Close-Up aplicado. */
