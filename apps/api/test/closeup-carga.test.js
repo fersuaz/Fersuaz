@@ -7,7 +7,9 @@ import { MemoryData } from '../src/data.js';
 import { MemoryFiles } from '../src/files.js';
 import { hashPassword } from '../src/security.js';
 import { libroXlsx } from '../src/xlsx.js';
-import { leerArchivoCloseUp, emparejar, matriculaCloseUp, juntarRegistros } from '../src/closeup-carga.js';
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { leerArchivoCloseUp, emparejar, matriculaCloseUp, juntarRegistros, mismaEspecialidad, mismoLugar } from '../src/closeup-carga.js';
 
 import { archivo } from './ayuda/closeup-archivo.js';
 
@@ -140,4 +142,51 @@ test('juntar regiones del mismo mes: un registro por médico, lugares unidos y %
   const x = j.find((r) => r.id === 'x');
   assert.deepEqual(x.lugares.map((l) => [l.u, l.k]), [['1', 'calle|sd'], ['2', 'av|stgo']], 'gana el lugar con domicilio');
   assert.deepEqual(x.mercados['M UNO'], [1, 0.4]); assert.equal(x.medicoId, 'm1');
+});
+
+test('el .xls que exporta Close-Up se lee directo (varias hojas, texto con tildes, números y matrícula 0)', () => {
+  const r = leerArchivoCloseUp(readFileSync(new URL('./ayuda/closeup-ejemplo.xls', import.meta.url)));
+  assert.equal(r.mes, '2026-11'); assert.equal(r.geografia, 'SANTO DOMINGO'); assert.equal(r.filas, 5);
+  assert.deepEqual(r.registros.map((x) => [x.nombre, x.matricula, x.tipo]), [['CL EJEMPLO CENTRO', '70007', 'institucion'], ['EJEMPLO PEREZ ANA', '502-21', 'medico'], ['MARTE EJEMPLO ROSA', '123-45', 'medico'], ['CRUZ ÑAÑEZ JOSÉ', null, 'medico']]);
+  assert.deepEqual(r.registros[1].mercados, { 'M UNO': [2, 0.3] });
+  assert.equal(r.registros[0].lugares[0].k, r.registros[1].lugares[0].k, 'mismo domicilio');
+});
+
+test('parecido seguro: misma especialidad y mismo lugar se une solo; si falta uno, queda por revisar', () => {
+  assert.equal(mismaEspecialidad('PED', 'Pediatría'), true);
+  assert.equal(mismaEspecialidad('G.O', 'Ginecólogo obstetra'), true);
+  assert.equal(mismaEspecialidad('PED', 'Cardiología'), false);
+  assert.equal(mismaEspecialidad('OTR', 'Otra'), false, 'código sin equivalencia: no se une solo');
+  assert.equal(mismoLugar({ lugares: [{ l: 'SANTO DOMINGO' }] }, { provincia: 'Distrito Nacional' }), true);
+  assert.equal(mismoLugar({ lugares: [{ l: 'CONCEPCION DE LA VEGA' }] }, { provincia: 'La Vega', municipio: 'Concepción de La Vega' }), true);
+  assert.equal(mismoLugar({ lugares: [{ l: 'SANTIAGO' }] }, { provincia: 'La Vega' }), false);
+  const regs = [
+    { id: '123-45', matricula: '123-45', nombre: 'MARTE EJEMPLO ROSA', tipo: 'medico', esp1: 'PED', lugares: [{ l: 'SANTO DOMINGO' }] },
+    { id: '124-45', matricula: '124-45', nombre: 'SOTO EJEMPLO LUZ', tipo: 'medico', esp1: 'PED', lugares: [{ l: 'SANTIAGO' }] },
+  ];
+  const medicos = [{ id: 'r', nombre: 'Rosa Ejemplo Marte Díaz', especialidad: 'Pediatría', provincia: 'Santo Domingo' }, { id: 'l', nombre: 'Luz Ejemplo Soto Pérez', especialidad: 'Pediatría', provincia: 'La Vega' }];
+  const e = emparejar(regs, medicos);
+  assert.deepEqual(e.get('123-45'), { medicoId: 'r', como: 'parecido' });
+  assert.equal(e.get('124-45').como, 'dudoso', 'otra provincia: por revisar');
+});
+
+test('carga por la API con el .xls comprimido (como lo manda el navegador) y «No es él» en un parecido', async () => {
+  const store = new MemoryStore(); const data = new MemoryData(); const files = new MemoryFiles();
+  const server = createServer(createApp({ store, data, files, sessionSecret: 'x'.repeat(40) })).listen(0);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  try {
+    await store.createUser({ fullName: 'adm Ejemplo', email: 'adm@x.do', status: 'activo', passwordHash: await hashPassword('clave123456'), role: 'administrador' });
+    const adm = (await call('POST', '/api/auth/login', { email: 'adm@x.do', password: 'clave123456' })).body.token;
+    const rosa = await data.insert('medicos', { nombre: 'Rosa Ejemplo Marte Díaz', estado: 'validado', especialidad: 'Pediatría', provincia: 'Distrito Nacional' });
+    const xls = readFileSync(new URL('./ayuda/closeup-ejemplo.xls', import.meta.url));
+    const v = await call('POST', '/api/closeup/cargas', { archivo: gzipSync(xls).toString('base64'), nombre: 'NO_CRUZADO.xls', comprimido: 'gzip' }, adm);
+    assert.equal(v.status, 200);
+    assert.equal(v.body.carga.resumen.parecidos, 1);
+    const p = v.body.listas.porNombre.find((x) => x.parecido);
+    assert.equal(p.medico.id, rosa.id);
+    await call('POST', `/api/closeup/cargas/${v.body.carga.id}/aplicar`, { decisiones: { [p.id]: 'ninguno' } }, adm);
+    assert.equal((await data.get('medicos', rosa.id)).matricula, undefined, '«No es él»: no se une');
+    assert.equal((await call('POST', '/api/closeup/cargas', { archivo: Buffer.from('basura').toString('base64'), comprimido: 'gzip' }, adm)).status, 422);
+  } finally { server.close(); }
 });

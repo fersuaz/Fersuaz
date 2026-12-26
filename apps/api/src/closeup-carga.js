@@ -8,12 +8,14 @@
  */
 import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
+import { gunzipSync } from 'node:zlib';
 import { recorrerLibro, clave } from './hojas.js';
+import { recorrerXls } from './xls-libro.js';
 import { normalizarMatricula } from './medicos.js';
 import { buscadorMedicos } from './aportes-importar.js';
 
 const EDITAN = ['administrador', 'gerencia'];
-const MAX_ARCHIVO = 30 * 1024 * 1024;
+const MAX_ARCHIVO = 60 * 1024 * 1024;
 const r4 = (n) => Math.round(n * 10000) / 10000;
 const numero = (v) => { const s = String(v ?? '').trim().replace(',', '.'); if (!s || s === '-') return null; const n = Number(s); return Number.isFinite(n) ? n : null; };
 /** Matrícula de Close-Up a la forma de FERSUAZ.NET: sin ceros adelante («000060186» → «60186», «0000000502-21» → «502-21»). */
@@ -89,8 +91,28 @@ export function crearLector() {
 /** Lee el Excel completo (todas las hojas). */
 export function leerArchivoCloseUp(buf) {
   const lector = crearLector();
-  try { recorrerLibro(buf, (c) => lector.fila(c)); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(422, e.message || 'No pude leer el Excel.'); }
+  // .xls (el que exporta Close-Up) o .xlsx.
+  const esXls = buf.length > 8 && buf.readUInt32LE(0) === 0xe011cfd0;
+  try { (esXls ? recorrerXls : recorrerLibro)(buf, (c) => lector.fila(c)); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(422, e.message || 'No pude leer el Excel.'); }
   return lector.fin();
+}
+
+/** Códigos de especialidad de Close-Up → palabras que aparecen en la especialidad de la ficha. Los que no están aquí no se unen solos. */
+const ESP_CU = { ALE: ['alerg'], ANE: ['anest'], 'C.P': ['plast'], CIR: ['ciru'], CRD: ['cardio'], DER: ['dermat'], DIA: ['diabet'], EMR: ['emergen'],
+  END: ['endocr'], 'G.O': ['gineco', 'obstet'], GER: ['geriat'], GET: ['gastro'], HEM: ['hemat'], INF: ['infect'], 'M.F': ['familiar'], 'M.G': ['general'],
+  MEF: ['fisiatr', 'fisica', 'rehabil'], MEI: ['interna', 'internista'], 'N-T': ['neumo'], NCI: ['neurocir'], NEF: ['nefro'], NEU: ['neurol'], NEO: ['neonat'],
+  NUT: ['nutri'], ODO: ['odont'], OFT: ['oftalm'], ONC: ['oncol'], ORL: ['otorrino'], PED: ['pediat'], PRO: ['procto', 'coloproct'], PSQ: ['psiquiat'],
+  RAD: ['radiol'], REU: ['reumat'], 'T.I': ['intensiv'], 'T.O': ['trauma', 'ortop'], URO: ['urol'], MAX: ['maxilo'] };
+export function mismaEspecialidad(codigo, especialidad) {
+  const pal = ESP_CU[String(codigo ?? '').toUpperCase()]; const e = clave(especialidad);
+  return Boolean(pal && e && pal.some((x) => e.includes(x)));
+}
+const lugarClave = (s) => clave(s).replace(/^distrito nacional$/, 'santo domingo').replace(/^santo domingo de guzman$/, 'santo domingo');
+/** El médico de Close-Up atiende en la provincia o el municipio de la ficha (o al revés). */
+export function mismoLugar(r, m) {
+  const fichas = [m.provincia, m.municipio].map(lugarClave).filter((x) => x && x !== 'por confirmar');
+  const locs = (r.lugares ?? []).map((l) => lugarClave(l.l)).filter(Boolean);
+  return fichas.some((f) => locs.some((l) => l.includes(f) || f.includes(l)));
 }
 
 /**
@@ -111,12 +133,14 @@ export function emparejar(registros, medicos) {
     const b = buscar(r.nombre);
     // Sin matrícula en Close-Up, una ficha con matrícula puede ser la misma persona: solo por nombre exacto.
     if (b.x && b.como === 'exacto' && (!b.x.matricula || !r.matricula)) out.set(k, { medicoId: b.x.id, como: 'nombre' });
+    // Nombre parecido con una sola ficha posible, misma especialidad y mismo lugar: se une solo (aprobado 26 dic. 2026).
+    else if (b.x && b.como === 'parecido' && (!b.x.matricula || !r.matricula) && mismaEspecialidad(r.esp1, b.x.especialidad) && mismoLugar(r, b.x)) out.set(k, { medicoId: b.x.id, como: 'parecido' });
     else if (b.x) out.set(k, { medicoId: null, como: 'dudoso', candidatos: [b.x.id], motivo: b.x.matricula && r.matricula ? 'La ficha ya tiene otra matrícula.' : 'El nombre se parece, pero no es igual.' });
     else if (b.dudosos) out.set(k, { medicoId: null, como: 'dudoso', candidatos: b.dudosos.slice(0, 5).map((x) => x.id), motivo: 'Hay varias fichas con ese nombre.' });
     else out.set(k, { medicoId: null, como: 'no_encontrado' });
   }
   const usos = new Map();
-  for (const [mat, e] of out) if (e.como === 'nombre') usos.set(e.medicoId, [...(usos.get(e.medicoId) ?? []), mat]);
+  for (const [mat, e] of out) if (e.como === 'nombre' || e.como === 'parecido') usos.set(e.medicoId, [...(usos.get(e.medicoId) ?? []), mat]);
   for (const [id, mats] of usos) if (mats.length > 1) for (const mat of mats) out.set(mat, { medicoId: null, como: 'dudoso', candidatos: [id], motivo: 'Dos matrículas de Close-Up apuntan a la misma ficha.' });
   return out;
 }
@@ -178,15 +202,15 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     const vivos = new Set(medicos.filter((m) => m.estado !== 'inactivo' && !m.fusionadoCon).map((m) => m.id));
     const tipos = new Map();
     for (const p of parts) if (p.estadoManual !== 'cerrado' && p.estadoManual !== 'cancelado' && vivos.has(p.medicoId)) tipos.set(p.medicoId, [...new Set([...(tipos.get(p.medicoId) ?? []), TXT[p.tipo] ?? p.tipo])]);
-    const nom = new Map(medicos.map((m) => [m.id, { id: m.id, nombre: m.nombre, matricula: m.matricula ?? null, provincia: m.provincia ?? null, aporte: tipos.get(m.id)?.join(', ') ?? null }]));
+    const nom = new Map(medicos.map((m) => [m.id, { id: m.id, nombre: m.nombre, matricula: m.matricula ?? null, provincia: m.provincia ?? null, especialidad: m.especialidad ?? null, aporte: tipos.get(m.id)?.join(', ') ?? null }]));
     const fila = (r) => ({ id: r.id ?? r.matricula, matricula: r.matricula, matriculaCloseUp: r.matriculaCloseUp, nombre: r.nombre, esp: r.esp1, lugar: r.lugares.find((l) => l.l)?.l ?? null, prescribe: r.prescribe });
     const L = { porMatricula: [], porNombre: [], dudosos: [], noEncontrados: [] };
     const encontrados = new Set(); const posibles = new Set();
     for (const r of registros) {
       const e = enlaces[r.id ?? r.matricula]; if (!e) continue;
-      if (e.como === 'matricula' || e.como === 'nombre') {
+      if (e.como === 'matricula' || e.como === 'nombre' || e.como === 'parecido') {
         const medico = nom.get(e.medicoId);
-        L[e.como === 'matricula' ? 'porMatricula' : 'porNombre'].push({ ...fila(r), medico, deAporte: tipos.has(e.medicoId) });
+        L[e.como === 'matricula' ? 'porMatricula' : 'porNombre'].push({ ...fila(r), medico, deAporte: tipos.has(e.medicoId), parecido: e.como === 'parecido' });
         if (!aplicada) encontrados.add(e.medicoId);
       } else if (e.como === 'dudoso') {
         const candidatos = (e.candidatos ?? []).map((id) => nom.get(id)).filter(Boolean);
@@ -204,12 +228,14 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
   }
 
   /** Lee el archivo, empareja y guarda una vista previa (no cambia ninguna ficha todavía). */
-  async function cargar(actor, { archivo, nombre } = {}) {
+  async function cargar(actor, { archivo, nombre, comprimido } = {}) {
     permitir(activo(actor) && EDITAN.includes(actor.role), 'Solo la administración o la gerencia cargan Close-Up.');
     const b64 = String(archivo ?? '').replace(/^data:[^,]*,/, '');
-    if (!b64) throw new HttpError(422, 'Elige el archivo de Close-Up.', { archivo: 'Elige el archivo (.xlsx).' });
-    const buf = Buffer.from(b64, 'base64');
-    if (buf.length > MAX_ARCHIVO) throw new HttpError(422, 'El archivo pesa más de 30 MB.');
+    if (!b64) throw new HttpError(422, 'Elige el archivo de Close-Up.', { archivo: 'Elige el archivo (.xls o .xlsx).' });
+    // El navegador lo manda comprimido (gzip): un .xls de 35 MB viaja en unos 7 MB.
+    let buf = Buffer.from(b64, 'base64');
+    if (comprimido === 'gzip') { try { buf = gunzipSync(buf, { maxOutputLength: MAX_ARCHIVO + 1 }); } catch { throw new HttpError(422, 'El archivo pesa más de 60 MB o llegó dañado.'); } }
+    if (buf.length > MAX_ARCHIVO) throw new HttpError(422, 'El archivo pesa más de 60 MB.');
     const leido = leerArchivoCloseUp(buf);
     if (!leido.registros.length) throw new HttpError(422, 'El archivo no trae médicos.');
     const medicos = await data.list('medicos');
@@ -218,7 +244,7 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     const resumen = { filas: leido.filas, sinMatricula: leido.sinMatricula, matriculas: leido.registros.length,
       medicos: leido.registros.filter((r) => r.tipo === 'medico').length, instituciones: leido.registros.filter((r) => r.tipo === 'institucion').length,
       prescriben: leido.registros.filter((r) => r.tipo === 'medico' && r.prescribe).length, medicosSinMatricula: leido.registros.filter((r) => r.tipo === 'medico' && !r.matricula).length,
-      porMatricula: cuenta('matricula'), porNombre: cuenta('nombre'), dudosos: cuenta('dudoso'), noEncontrados: cuenta('no_encontrado'), mercados: leido.mercados };
+      porMatricula: cuenta('matricula'), porNombre: cuenta('nombre') + cuenta('parecido'), parecidos: cuenta('parecido'), dudosos: cuenta('dudoso'), noEncontrados: cuenta('no_encontrado'), mercados: leido.mercados };
     // Una vista previa anterior del mismo mes y región se reemplaza (nunca se toca una carga aplicada).
     for (const v of (await data.list('closeupCargas', { mes: leido.mes, estado: 'vista_previa' })).filter((x) => (x.geografia ?? '') === (leido.geografia ?? ''))) {
       for (const d of await data.list('closeupDatos', { cargaId: v.id })) await data.remove('closeupDatos', d.id);
@@ -260,7 +286,7 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     for (const r of registros) {
       if (r.tipo !== 'medico') continue;
       const k = r.id ?? r.matricula; const e = enlaces[k] ?? {};
-      let medicoId = e.como === 'matricula' || e.como === 'nombre' ? e.medicoId : null;
+      let medicoId = e.como === 'matricula' || e.como === 'nombre' || e.como === 'parecido' ? e.medicoId : null;
       if (e.como === 'dudoso' && decisiones[k]) {
         const elegido = String(decisiones[k]);
         if ((e.candidatos ?? []).includes(elegido)) medicoId = elegido;
