@@ -36,6 +36,47 @@ export function textoReporte({ mes, items, categorias = [], nota = null }) {
   };
 }
 
+/**
+ * Medicamentos del médico con su categoría y su % de prescripción, sin montos.
+ * Fuente del %: el último Close Up enviado al médico; si un medicamento no sale ahí, el último mes cerrado de su aporte.
+ * Incluye los medicamentos de sus aportes abiertos (anual, mensual y por rango) y los que muestre Close Up.
+ */
+export function prescripcionesMedico({ participaciones = [], periodos = [], reportes = [], nombres = new Map(), categorias = [] }) {
+  const etq = new Map(categorias.map((c) => [c.id, c.etiqueta && c.etiqueta !== c.id ? c.etiqueta : null]));
+  const abiertas = participaciones.filter((p) => p.estadoManual !== 'cerrado' && p.estadoManual !== 'cancelado');
+  const items = new Map();
+  const item = (id) => {
+    if (!items.has(id)) items.set(id, { medicamentoId: id, medicamento: nombres.get(id) ?? 'Medicamento', categoria: null, pct: null, fuente: null, mes: null, tipos: [] });
+    return items.get(id);
+  };
+  for (const p of abiertas) for (const m of p.medicamentos ?? []) {
+    const x = item(m.medicamentoId);
+    if (!x.tipos.includes(p.tipo)) x.tipos.push(p.tipo);
+    x.categoria ??= m.categoria ?? null;
+  }
+  // Respaldo: el último mes cerrado de cada aporte abierto (solo % válidos de 0 a 100).
+  const ids = new Set(abiertas.map((p) => p.id));
+  for (const per of [...periodos].filter((x) => ids.has(x.participacionId)).sort((a, b) => a.mes.localeCompare(b.mes))) {
+    for (const m of per.resultado?.meds ?? []) {
+      const pct = Number(m.pct);
+      if (m.pct == null || !Number.isFinite(pct) || pct < 0 || pct > 100 || !items.has(m.medicamentoId)) continue;
+      const x = items.get(m.medicamentoId);
+      if (x.fuente === 'cierre' && x.mes > per.mes) continue;
+      Object.assign(x, { pct: Math.round(pct * 100) / 100, fuente: 'cierre', mes: per.mes, categoria: x.categoria ?? m.categoria ?? null });
+    }
+  }
+  // Close Up manda: el último reporte enviado.
+  const ultimo = reportes.filter((r) => r.enviadoAt).sort((a, b) => b.mes.localeCompare(a.mes))[0] ?? null;
+  for (const i of ultimo?.items ?? []) {
+    const x = item(i.medicamentoId);
+    if (i.medicamento && x.medicamento === 'Medicamento') x.medicamento = i.medicamento;
+    Object.assign(x, { categoria: i.categoria ?? x.categoria, pct: Number(i.pct) || 0, fuente: 'closeup', mes: ultimo.mes });
+  }
+  const lista = [...items.values()].map((x) => ({ ...x, categoriaEtiqueta: x.categoria ? etq.get(x.categoria) ?? null : null }))
+    .sort((a, b) => String(a.categoria ?? 'Z').localeCompare(String(b.categoria ?? 'Z'), 'es', { numeric: true }) || (b.pct ?? -1) - (a.pct ?? -1) || a.medicamento.localeCompare(b.medicamento, 'es'));
+  return { mesCloseUp: ultimo?.mes ?? null, items: lista };
+}
+
 export function createCloseUp({ data, users, notificar = async () => {}, audit = async () => {}, configAnual = async () => null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   const permitir = (ok, m) => { if (!ok) throw new HttpError(403, m); };
@@ -127,5 +168,16 @@ export function createCloseUp({ data, users, notificar = async () => {}, audit =
     return { items: xs.map((r) => ({ mes: r.mes, items: r.items ?? [], nota: r.nota, enviadoAt: r.enviadoAt })), categorias: await categorias(), saludo: saludoMedico(m) };
   }
 
-  return { listar, guardar, enviarReporte, mios };
+  /** El médico ve sus medicamentos, la categoría de cada uno y su % de prescripción (sin montos). */
+  async function prescripciones(actor) {
+    permitir(activo(actor) && actor.role === 'medico', 'Solo para médicos.');
+    const m = (await data.list('medicos')).find((x) => x.usuarioId === actor.id);
+    if (!m) return { mesCloseUp: null, items: [], categorias: [] };
+    const [participaciones, reportes, meds, cats] = await Promise.all([data.list('aporteParticipaciones', { medicoId: m.id }), data.list('closeupReportes', { medicoId: m.id }), data.list('medicamentos'), categorias()]);
+    const periodos = (await Promise.all(participaciones.map((p) => data.list('aportePeriodos', { participacionId: p.id })))).flat();
+    const r = prescripcionesMedico({ participaciones, periodos, reportes, nombres: new Map(meds.map((x) => [x.id, x.nombre])), categorias: cats });
+    return { ...r, categorias: cats.map((c) => ({ id: c.id, etiqueta: c.etiqueta ?? null })) };
+  }
+
+  return { listar, guardar, enviarReporte, mios, prescripciones };
 }

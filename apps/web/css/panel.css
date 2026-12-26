@@ -3156,3 +3156,16 @@ html, body { max-width: 100%; overflow-x: clip; }
 .seguridad h3 { font-size: 1.05rem; margin: 0 0 .35rem; color: var(--marino); }
 .seg-llaves { list-style: none; padding: 0; margin: .75rem 0; display: grid; gap: .5rem; }
 .seg-llaves li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; background: var(--panel); border-radius: 12px; padding: .7rem .9rem; }
+
+/* Mis medicamentos y prescripciones (médico): categoría, % y barra; sin montos. */
+.presc > h2 { padding-right: 2.6rem; }
+.presc-cat { margin-top: 1rem; }
+.presc-cat h3 { margin: 0 0 .45rem; font-family: 'Poppins', sans-serif; font-weight: 500; font-size: .95rem; color: #003463; }
+.presc-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+.presc-fila { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; min-width: 0; }
+.presc-med { min-width: 0; overflow-wrap: anywhere; color: #0F2A44; }
+.presc-marca { color: #52677A; }
+.presc-pct { flex-shrink: 0; color: #0F2A44; font-variant-numeric: tabular-nums; }
+.presc-barra { display: block; height: 6px; margin-top: .3rem; border-radius: 3px; background: linear-gradient(90deg, #3085AC var(--p), #E9F0F6 var(--p)); }
+.presc-nota { margin: 1rem 0 0; }
+@media (forced-colors: active) { .presc-barra { forced-color-adjust: none; border: 1px solid CanvasText; } }

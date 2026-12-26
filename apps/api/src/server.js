@@ -1113,6 +1113,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/closeup', async ({ me, body }) => closeUp.guardar(me, body ?? {}));
   ruta('POST', /^\/api\/closeup\/([\w-]+)\/enviar$/, async ({ me, p }) => closeUp.enviarReporte(me, p[1]));
   ruta('GET', '/api/medico/closeup', async ({ me }) => closeUp.mios(me));
+  ruta('GET', '/api/medico/prescripciones', async ({ me }) => closeUp.prescripciones(me));
   // Servicio al cliente: tickets de todos los usuarios; la administración y la gerencia los atienden.
   const soporte = createSoporte({ data, users: store, files, audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m), notificarRoles: (r, m) => n.notificarRoles(r, m), now: now ?? (() => new Date()) });
   ruta('GET', '/api/soporte', async ({ me, q }) => soporte.listar(me, { estado: q.get('estado') || undefined, rol: q.get('rol') || undefined, posicion: q.get('posicion') || undefined }));
