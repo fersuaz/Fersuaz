@@ -10557,7 +10557,7 @@ function menuCompleto(u) {
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
@@ -10647,7 +10647,7 @@ function pestanasCentro(id) {
   return nav;
 }
 function pintarMenu(secciones, actual) {
-  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes' }[actual] ?? actual;
+  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes', closeUpCarga: 'closeUp' }[actual] ?? actual;
   const enCentro = (id) => { const c = CENTRO_DE.get(padre); return c ? c.tabs[0][0] === id : id === padre; };
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': enCentro(id) ? 'page' : null, 'data-tip': label }, icono(ICONO_DE.get(id) ?? id), h('span', { class: 'etq' }, label));
   // Grupos plegables: cada título abre o cierra su lista. El grupo de la página actual siempre se ve.
@@ -11021,8 +11021,84 @@ V.closeUp = async () => {
     filtroMes(mes, 'closeUp'),
     sinCats ? h('div', { class: 'aviso', role: 'note' }, 'Primero configura las categorías del aporte anual (C1 a C7) en Aportes a médicos.') : null,
     h('dl', { class: 'rejilla kpis' }, kpi('Médicos', fmtN.format(r.conteos.total), 'Del programa de aportes'), kpi('Sin registrar', fmtN.format(r.conteos.sin_cargar), 'Este mes'), kpi('Sin enviar', fmtN.format(r.conteos.guardado), 'Guardados'), kpi('Enviados', fmtN.format(r.conteos.enviado), 'Con su reporte', { destacada: true })),
+    r.puedeEditar ? await cajaArchivoCloseUp() : null,
     h('div', { class: 'rc-seg' }, seg),
     xs.length ? tabla(cols, xs, ['', ''], { porPagina: 20, buscar: 'Buscar médico…' }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, r.items.length ? 'Ningún médico en este grupo' : 'Todavía no hay médicos en el programa de aportes'), r.items.length ? 'Elige otra opción.' : 'Aparecen aquí cuando participan en un aporte.'));
+};
+/** Archivo completo de Close-Up (Médicos Prescriptores por Mercado): subirlo, ver la vista previa y las cargas anteriores. */
+const CU_CARGA_TXT = { vista_previa: ['cu-chip-guardado', 'Sin aplicar'], aplicada: ['cu-chip-enviado', 'Aplicada'], reemplazada: ['', 'Reemplazada'] };
+async function cajaArchivoCloseUp() {
+  let hist = [];
+  try { hist = (await api('GET', '/api/closeup/cargas')).items; } catch { hist = []; }
+  const input = h('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', id: 'cu-archivo' });
+  const estado = h('p', { class: 'hint', role: 'status', style: 'margin:0' });
+  const boton = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const f = input.files?.[0];
+    if (!f) { aviso('Elige el archivo de Close-Up (.xlsx).', 'error'); return; }
+    if (!/\.xlsx$/i.test(f.name)) { aviso('El archivo debe ser .xlsx. Ábrelo en Excel y usa «Guardar como» Libro de Excel (.xlsx).', 'error'); return; }
+    if (f.size > 30 * 1024 * 1024) { aviso('El archivo pesa más de 30 MB.', 'error'); return; }
+    boton.disabled = true; estado.textContent = 'Leyendo el archivo… puede tardar hasta un minuto.';
+    try { const r = await api('POST', '/api/closeup/cargas', { archivo: await archivoB64(f), nombre: f.name }); location.hash = `#closeUpCarga?id=${r.carga.id}`; }
+    catch (e) { estado.textContent = ''; aviso(e.message, 'error'); } finally { boton.disabled = false; }
+  } }, 'Leer archivo');
+  return h('section', { class: 'tarjeta cu-archivo' },
+    h('h2', {}, 'Archivo completo de Close-Up'),
+    h('p', { class: 'hint' }, 'En Close-Up, exporta «Médicos Prescriptores por Mercado» con «Todo el reporte con Drill Actual» y guárdalo como .xlsx. Aquí ves primero qué médicos se encontraron; las matrículas se guardan solo cuando confirmas.'),
+    h('div', { class: 'acciones', style: 'align-items:center' }, h('label', { class: 'sr-only', for: 'cu-archivo' }, 'Archivo de Close-Up'), input, boton),
+    estado,
+    hist.length ? h('div', {}, h('h3', { style: 'font-size:1rem;margin:1rem 0 .4rem' }, 'Cargas anteriores'),
+      h('ul', { class: 'cu-hist' }, ...hist.slice(0, 6).map((c) => h('li', {},
+        h('a', { href: `#closeUpCarga?id=${c.id}` }, `${nombreMesLargo(c.mes)} · ${c.geografia ?? 'Close-Up'}`),
+        h('span', { class: `chip ${CU_CARGA_TXT[c.estado]?.[0] ?? ''}` }, CU_CARGA_TXT[c.estado]?.[1] ?? c.estado),
+        h('small', {}, `${fmtN.format(c.resumen?.medicos ?? 0)} médicos · ${fmtN.format(c.resumen?.instituciones ?? 0)} instituciones`)))))
+      : null);
+}
+V.closeUpCarga = async () => {
+  if (!['administrador', 'gerencia'].includes(yo.role)) { location.hash = '#inicio'; return []; }
+  const { carga, listas } = await api('GET', `/api/closeup/cargas/${encodeURIComponent(param('id') ?? '')}`);
+  const R = carga.resumen ?? {};
+  const pendiente = carga.estado === 'vista_previa';
+  const decisiones = {};
+  const ver = ['dudosos', 'porNombre', 'noEncontrados', 'porMatricula'].includes(param('ver')) ? param('ver') : (['dudosos', 'porNombre', 'porMatricula', 'noEncontrados'].find((k) => listas[k].length) ?? 'dudosos');
+  const seg = segmentos('Grupo de médicos', [['dudosos', `Por revisar (${fmtN.format(listas.dudosos.length)})`], ['porNombre', `Por nombre (${fmtN.format(listas.porNombre.length)})`], ['porMatricula', `Por matrícula (${fmtN.format(listas.porMatricula.length)})`], ['noEncontrados', `No están en FERSUAZ.NET (${fmtN.format(listas.noEncontrados.length)})`]], ver,
+    (v) => { location.hash = `#closeUpCarga?id=${carga.id}&ver=${v}`; });
+  const medicoTxt = (m) => (m ? [m.nombre, m.matricula ? ` · mat. ${m.matricula}` : ''].join('') : '—');
+  const base = [
+    { t: 'En Close-Up', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.matriculaCloseUp ? `Matrícula ${x.matriculaCloseUp}` : 'Sin matrícula en Close-Up', x.esp, x.lugar].filter(Boolean).join(' · '))] },
+  ];
+  const cols = {
+    dudosos: [...base, { t: '¿Cuál ficha es?', v: (x) => (pendiente
+      ? h('select', { 'aria-label': `Ficha para ${x.nombre}`, onchange: (e) => { decisiones[x.id] = e.target.value || undefined; } },
+        h('option', { value: '' }, 'Dejar sin unir'), ...x.candidatos.map((m) => h('option', { value: m.id }, medicoTxt(m))))
+      : x.candidatos.map(medicoTxt).join(' / ')) }, { t: 'Por qué', v: (x) => h('span', { class: 'hint' }, x.motivo) }],
+    porNombre: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
+    porMatricula: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
+    noEncontrados: [...base, { t: 'Receta FERSUAZ', v: (x) => (x.prescribe ? 'Sí' : 'No') }],
+  };
+  const aplicar = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const elegidos = Object.values(decisiones).filter(Boolean).length;
+    if (!(await confirmar('Guardar matrículas', `Se unirán ${fmtN.format(listas.porMatricula.length + listas.porNombre.length + elegidos)} médicos de Close-Up con sus fichas y se pondrá la matrícula a las que no la tienen. Ninguna matrícula que ya existe se cambia.`, { okTexto: 'Guardar matrículas' }))) return;
+    aplicar.disabled = true;
+    try {
+      const r = await api('POST', `/api/closeup/cargas/${carga.id}/aplicar`, { decisiones });
+      aviso(`Listo: ${fmtN.format(r.carga.resumen.unidos)} médicos unidos y ${fmtN.format(r.carga.resumen.matriculasNuevas)} matrículas nuevas.${r.omitidas.length ? ` ${fmtN.format(r.omitidas.length)} no se cambiaron porque la ficha ya tenía otra matrícula.` : ''}`);
+      router();
+    } catch (e) { aviso(e.message, 'error'); aplicar.disabled = false; }
+  } }, 'Guardar matrículas');
+  const xs = listas[ver];
+  return vista(`Close-Up de ${nombreMesLargo(carga.mes)}`, `${carga.geografia ?? ''}${carga.periodo ? ` · ${carga.periodo}` : ''}${carga.archivo ? ` · ${carga.archivo}` : ''}`,
+    h('div', { class: 'acciones', style: 'margin-top:0' }, h('a', { class: 'btn-sec btn-peq', href: '#closeUp' }, 'Volver a Close Up'), h('span', { class: `chip ${CU_CARGA_TXT[carga.estado]?.[0] ?? ''}` }, CU_CARGA_TXT[carga.estado]?.[1] ?? carga.estado)),
+    h('dl', { class: 'rejilla kpis' },
+      kpi('Médicos', fmtN.format(R.medicos ?? 0), `${fmtN.format(R.prescriben ?? 0)} recetan FERSUAZ`),
+      kpi('Instituciones', fmtN.format(R.instituciones ?? 0), 'Hospitales y clínicas'),
+      kpi('Ya en FERSUAZ.NET', fmtN.format((R.porMatricula ?? 0) + (R.porNombre ?? 0)), `${fmtN.format(R.dudosos ?? 0)} por revisar`),
+      kpi('No están', fmtN.format(R.noEncontrados ?? 0), 'Sin ficha en FERSUAZ.NET')),
+    carga.estado === 'aplicada' ? h('div', { class: 'aviso', role: 'note' }, `Aplicada: ${fmtN.format(R.unidos ?? 0)} médicos unidos, ${fmtN.format(R.matriculasNuevas ?? 0)} matrículas nuevas.`) : null,
+    pendiente ? h('div', { class: 'aviso', role: 'note' }, 'Todavía no se ha guardado nada. Revisa «Por revisar», elige la ficha correcta de cada uno (o déjalo sin unir) y luego presiona «Guardar matrículas».') : null,
+    h('div', { class: 'rc-seg' }, seg),
+    xs.length ? tabla(cols[ver], xs, ['', ''], { porPagina: 25, buscar: 'Buscar médico…' })
+      : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), ver === 'dudosos' ? 'No hay médicos por revisar.' : 'Prueba otro grupo.'),
+    pendiente ? h('div', { class: 'acciones' }, aplicar) : null);
 };
 /** El médico ve sus reportes de Close Up. */
 V.miCloseUp = async () => {

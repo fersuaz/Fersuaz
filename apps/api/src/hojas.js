@@ -78,6 +78,42 @@ function leerXlsx(buf) {
   return filas;
 }
 
+/**
+ * Recorre TODAS las hojas de un .xlsx, fila por fila, sin límite de filas ni guardarlas en memoria.
+ * alFila(celdas, { hoja, num }) recibe las celdas de cada fila (texto, sin espacios a los lados).
+ * Para reportes grandes que Excel parte en varias hojas (como Close-Up, con más de 190 mil filas).
+ */
+export function recorrerLibro(buf, alFila) {
+  if (!(buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50)) throw new Error('El archivo debe ser Excel (.xlsx). Ábrelo en Excel y usa «Guardar como» .xlsx.');
+  const leerCrudo = leerZip(buf);
+  const leer = (ruta) => sinPrefijo(leerCrudo(ruta));
+  const compartidos = [];
+  const ss = leer('xl/sharedStrings.xml');
+  if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) compartidos.push(unirT(m[1]));
+  const libro = leer('xl/workbook.xml') ?? ''; const rels = leer('xl/_rels/workbook.xml.rels') ?? '';
+  const destinos = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map((r) => [r[0].match(/\bId="([^"]+)"/)?.[1], r[0].match(/\bTarget="([^"]+)"/)?.[1]]));
+  const rutas = [...libro.matchAll(/<sheet\b[^>]*\br:id="([^"]+)"/g)].map((m) => destinos.get(m[1])).filter(Boolean)
+    .map((d) => (d.startsWith('/') ? d.slice(1) : `xl/${d.replace(/^\.\//, '')}`));
+  if (!rutas.length) rutas.push('xl/worksheets/sheet1.xml');
+  let hojas = 0;
+  rutas.forEach((ruta, h) => {
+    const hoja = leer(ruta); if (!hoja) return; hojas++;
+    for (const f of hoja.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+      const celdas = []; let i = 0;
+      for (const c of f[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const at = c[1]; const ref = at.match(/\br="([A-Z]+\d+)"/)?.[1];
+        const idx = ref ? colIdx(ref) : i; i = idx + 1;
+        const t = at.match(/\bt="(\w+)"/)?.[1]; const cuerpo = c[2] ?? '';
+        const v = cuerpo.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+        const val = t === 's' ? compartidos[Number(v)] ?? '' : t === 'inlineStr' ? unirT(cuerpo) : v != null ? texto(v) : '';
+        celdas[idx] = String(val).trim();
+      }
+      alFila(Array.from(celdas, (x) => x ?? ''), { hoja: h + 1, num: Number(f[1].match(/\br="(\d+)"/)?.[1] ?? 0) });
+    }
+  });
+  if (!hojas) throw new Error('El Excel no tiene hojas con datos.');
+}
+
 function leerCsv(texto) {
   const t = texto.replace(/^﻿/, '');
   const sep = (t.split('\n')[0].match(/;/g)?.length ?? 0) > (t.split('\n')[0].match(/,/g)?.length ?? 0) ? ';' : ',';
