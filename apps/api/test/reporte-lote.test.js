@@ -47,7 +47,7 @@ test('lote de pagos: completos y pendientes de cuenta, PDF y Excel, correos de d
     assert.match(xl.tipo, /spreadsheetml/);
     const filas = leerFilas(xl.body, 'lote.xlsx').map((f) => f.celdas);
     assert.deepEqual(filas[0], ['Concepto', 'Cantidad', 'Neto']);
-    assert.deepEqual(filas.slice(1).map((f) => f.slice(0, 2)), [['Listos para pagar', '2'], ['Con cuenta completa', '1'], ['Pendientes de cuenta', '1']]);
+    assert.deepEqual(filas.slice(1).map((f) => f.slice(0, 2)), [['Listos para pagar', '2'], ['Con cuenta completa', '1'], ['Pendientes de cuenta', '1'], ['Banco Popular', '1']], 'y una fila por banco');
     assert.ok(xl.body.length > 0);
 
     // 3) Correos de directivos: validación, guardado y prueba.
@@ -86,4 +86,18 @@ test('qué le falta a la cuenta', () => {
   assert.equal(faltaCuenta({ conCuenta: false }), 'No tiene cuenta de banco');
   assert.equal(faltaCuenta({ conCuenta: true, numero: '1', banco: 'BHD', titular: null }), 'Falta el titular de la cuenta');
   assert.equal(faltaCuenta({ conCuenta: true, numero: '1', banco: 'BHD', titular: 'Ejemplo' }), null);
+});
+
+test('lote: una hoja por banco con su total y nombres de hoja válidos', async () => {
+  const { hojasPorBanco } = await import('../src/reporte-lote.js');
+  const hs = hojasPorBanco([
+    { beneficiario: 'Ana Ejemplo', banco: 'Banco Popular', numero: 123456789, tipoCuenta: 'Ahorro', titular: 'Ana Ejemplo', identificacion: '00100000001', neto: 1500.5, periodo: 'Comisión' },
+    { beneficiario: 'Luis Ejemplo', banco: 'BHD', numero: '555555', tipoCuenta: 'Corriente', neto: 300, periodo: 'Aporte' },
+    { beneficiario: 'Rosa Ejemplo', banco: 'Banco Popular', numero: '777777', tipoCuenta: 'Ahorro', neto: 200, periodo: 'Comisión' },
+    { beneficiario: 'Marta Ejemplo', banco: 'Asociación La Nacional de Ahorros y Préstamos', numero: '888888', neto: 10, periodo: 'x' },
+  ]);
+  assert.deepEqual(hs.map((h) => [h.banco, h.filas.length - 1, h.total]), [['Banco Popular', 2, 1700.5], ['Asociación La Nacional de Ahorros y Préstamos', 1, 10], ['BHD', 1, 300]]);
+  assert.ok(hs.every((h) => h.hoja.length <= 31 && !/[\\/?*:[\]]/.test(h.hoja)));
+  assert.deepEqual(hs[0].filas[0].slice(0, 3), ['Ana Ejemplo', '00100000001', '123456789'], 'número de cuenta como texto (no se pierden ceros)');
+  assert.deepEqual(hs[0].filas.at(-1).slice(0, 1).concat(hs[0].filas.at(-1)[5]), ['Total', 1700.5]);
 });
