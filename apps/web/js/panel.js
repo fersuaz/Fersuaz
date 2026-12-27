@@ -545,8 +545,9 @@ function cargaMasiva(cfg) {
   const lista = h('div', { class: 'cm-lista', 'aria-live': 'polite' });
   const input = h('input', { type: 'file', id: 'cm-fotos', multiple: true, accept: 'image/*,application/pdf', class: 'sr-only' });
   const zona = h('label', { class: 'cm-zona', for: 'cm-fotos', tabindex: 0 },
-    h('strong', {}, `Arrastra aquí las fotos de ${cfg.nombre === 'receta' ? 'las recetas' : 'los vouchers'}`),
-    h('span', {}, 'o haz clic para elegirlas. Puedes subir todas las que quieras; cada foto será una fila.'), input);
+    // En el celular: tomar o elegir; en la computadora también se pueden arrastrar.
+    h('span', { class: 'cm-zona-ico', 'aria-hidden': 'true' }), h('strong', {}, 'Tomar o elegir fotos'),
+    h('span', {}, `Puedes elegir varias a la vez. En la computadora también puedes arrastrar aquí las fotos de ${cfg.nombre === 'receta' ? 'las recetas' : 'los vouchers'}.`), input);
   zona.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
   ['dragenter', 'dragover'].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add('activa'); }));
   ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, () => zona.classList.remove('activa')));
@@ -556,7 +557,8 @@ function cargaMasiva(cfg) {
   // Si uno es de otro día, se cambia en ese voucher y ya no lo toca la fecha común.
   let pasoFecha = null; let fechaComun = null;
   if (cfg.fechaComun) {
-    fechaComun = h('input', { type: 'date', id: 'cm-fecha-comun', max: hoy(), min: (typeof cfg.fechaMin === 'function' ? cfg.fechaMin() : cfg.fechaMin) ?? null, required: true });
+    // Viene puesta en hoy (lo más común) y se puede cambiar: así la zona de fotos ya está abierta al entrar.
+    fechaComun = h('input', { type: 'date', id: 'cm-fecha-comun', max: hoy(), min: (typeof cfg.fechaMin === 'function' ? cfg.fechaMin() : cfg.fechaMin) ?? null, required: true, value: hoy() });
     const nota = h('p', { class: 'hint', id: 'cm-fecha-nota' }, 'Se pone a todos los vouchers. Si alguno es de otro día, cámbialo en ese voucher.');
     fechaComun.setAttribute('aria-describedby', 'cm-fecha-nota');
     const listo = () => !!fechaComun.value && fechaComun.value <= hoy();
@@ -568,7 +570,7 @@ function cargaMasiva(cfg) {
     pasoFecha = h('div', { class: 'cm-paso-fecha' },
       h('label', { for: 'cm-fecha-comun' }, h('span', { class: 'cm-paso-num', 'aria-hidden': 'true' }, '1'), `¿De qué fecha son los vouchers que vas a cargar?`),
       fechaComun, nota);
-    zona.hidden = true;
+    aplicar();
   }
   const avisoDup = h('p', { class: 'hint', 'aria-live': 'polite' });
   const totalEl = h('strong', {}); const comEl = h('strong', {}); const cuenta = h('span', {});
@@ -1186,7 +1188,8 @@ V.voucher = async () => {
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras }) => api('POST', '/api/vouchers', { ...(selDep ? { dependienteId: selDep.querySelector('select').value } : {}), fecha: f, items, foto, fotoHuella: huella, fotoDhash: dhash, // La dependiente no elige médico ni lugar: su farmacia va por defecto en el servidor.
       ...(extras?.medico ? { medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined } : {}) }),
   });
-  return vista('Cargar vouchers', `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, segCarga, cm.el);
+  const rcV = yo.role === 'dependiente' ? resumenCargas('voucher', (await api('GET', '/api/vouchers').catch(() => ({ items: [] }))).items ?? []) : null;
+  return vista('Cargar vouchers', yo.role === 'dependiente' ? 'Toma las fotos y envíalas. La fecha ya viene en hoy; si son de otro día, cámbiala. Quedan en revisión hasta que se aprueben.' : `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, segCarga, ...(rcV ? [rcV.cuentas] : []), cm.el, ...(rcV?.ultimas ? [rcV.ultimas] : []));
 };
 // Filtros de una lista ya cargada: se aplican en el momento y la tabla vuelve a la página 1.
 // campos: [{ id, etiqueta, tipo: 'buscar' | 'opciones' | 'desde' | 'hasta' | 'minimo', opciones, valor(fila) }]
@@ -3365,14 +3368,46 @@ V.receta = async () => {
  * Cargar recetas del médico: el médico de cada receta es él (nombre, apellido y especialidad, sin buscarlo).
  * Solo si la prescribió otro médico lo cambia. El paciente es opcional. Todas van a revisión.
  */
+/**
+ * Arriba de «Cargar recetas» (médico) y «Cargar vouchers» (dependiente): lo que lleva este mes (cargadas, aprobadas,
+ * declinadas y en revisión) y abajo sus últimas cargas por día con su estado (prototipo aprobado el 27 dic. 2026).
+ */
+function resumenCargas(tipo, items) {
+  const R = tipo === 'receta' ? { si: 'aprobada', no: 'rechazada', uno: 'receta', varios: 'recetas', siTxt: 'Aprobadas', noTxt: 'Declinadas', noUno: 'Declinada', siUno: 'Aprobada', ultimas: 'Mis últimas recetas', todas: 'Ver todas mis recetas' }
+    : { si: 'aprobado', no: 'rechazado', uno: 'voucher', varios: 'vouchers', siTxt: 'Aprobados', noTxt: 'Rechazados', noUno: 'Rechazado', siUno: 'Aprobado', ultimas: 'Mis últimos vouchers', todas: 'Ver todos mis vouchers' };
+  const mes = hoy().slice(0, 7);
+  const vivos = items.filter((x) => !['anulada', 'anulado', 'eliminado', 'eliminada'].includes(x.estado));
+  // Se cuenta por el día en que se cargó (igual que la lista de abajo), no por la fecha escrita en el papel.
+  const delMes = vivos.filter((x) => String(x.createdAt ?? x.fecha ?? '').slice(0, 7) === mes);
+  const n = (e) => delMes.filter((x) => (x.estado ?? R.si) === e).length;
+  const caja = (t, v, rojo) => h('div', { class: 'rc-cifra' }, h('span', {}, t), h('strong', { class: rojo && v ? 'rc-rojo' : '' }, fmtN.format(v)));
+  const cuentas = h('section', { class: 'rc-resumen', 'aria-label': `Tus ${R.varios} de este mes` },
+    h('div', { class: 'rc-cifras' }, caja('Este mes', delMes.length), caja(R.siTxt, n(R.si)), caja(R.noTxt, n(R.no), true)),
+    h('p', { class: 'hint', style: 'margin:.4rem 0 0' }, `${fmtN.format(n('pendiente'))} en revisión`));
+  // Últimas: agrupadas por día de carga y estado.
+  const grupos = new Map();
+  for (const x of [...vivos].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
+    const dia = String(x.createdAt ?? x.fecha ?? '').slice(0, 10); const e = x.estado ?? R.si; const k = `${dia}|${e}`;
+    if (!grupos.has(k)) { if (grupos.size >= 4) continue; grupos.set(k, { dia, e, n: 0, motivo: null }); }
+    const g = grupos.get(k); g.n++; g.motivo = g.motivo ?? x.motivo ?? null;
+  }
+  const chip = (g) => (g.e === R.si ? h('span', { class: 'chip cu-chip-enviado' }, g.n === 1 ? R.siUno : R.siTxt)
+    : g.e === R.no ? h('span', { class: 'chip rechazado' }, `${g.n === 1 ? R.noUno : R.noTxt}${g.motivo ? `: ${String(g.motivo).slice(0, 60)}` : ''}`)
+      : h('span', { class: 'chip' }, 'En revisión'));
+  const ultimas = grupos.size ? h('section', { class: 'rc-ultimas' }, h('h2', {}, R.ultimas),
+    h('ul', {}, ...[...grupos.values()].map((g) => h('li', {}, h('span', {}, `${g.dia ? fecha(g.dia) : ''} · ${fmtN.format(g.n)} ${g.n === 1 ? R.uno : R.varios}`), chip(g)))),
+    h('a', { href: tipo === 'receta' ? '#misRecetas' : '#misVouchers' }, R.todas)) : null;
+  return { cuentas, ultimas };
+}
+
 async function recetaMedico() {
-  const [perfil, cat, meds] = await Promise.all([api('GET', '/api/medico/perfil'), api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] })), medicamentos()]);
+  const [perfil, cat, meds, mias] = await Promise.all([api('GET', '/api/medico/perfil'), api('GET', '/api/catalogo/medicos').catch(() => ({ items: [], especialidades: [] })), medicamentos(), api('GET', '/api/recetas').catch(() => ({ items: [] }))]);
   const yoMed = perfil.item;
   if (!yoMed) return vista('Cargar recetas', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Estamos preparando tu ficha'), 'Recarga la página en unos segundos para seguir trabajando.'));
   const lugares = yoMed.lugares ?? [];
   const catMed = { items: cat.items.filter((m) => m.estado !== 'inactivo' && m.estado !== 'rechazado' && m.id !== yoMed.id), especialidades: cat.especialidades ?? perfil.especialidades ?? [] };
   const yoTxt = `${yoMed.tratamiento ? `${yoMed.tratamiento} ` : ''}${yoMed.nombre}, ${yoMed.especialidad}`;
-  const selLugar = campo('lugarMed', 'Lugar donde recetaste', { options: lugares.map((l) => ({ value: l.establecimientoId, label: `${l.nombre}, ${l.municipio}` })), value: lugares[0]?.establecimientoId });
+  const selLugar = campo('lugarMed', 'Centro', { options: lugares.map((l) => ({ value: l.establecimientoId, label: `${l.nombre}, ${l.municipio}` })), value: lugares[0]?.establecimientoId });
   const lugarElegido = () => lugares.find((l) => l.establecimientoId === selLugar.querySelector('select').value) ?? lugares[0] ?? {};
   const extras = () => {
     // El médico es él; solo se despliega para elegir a otro si la receta no fue suya.
@@ -3383,7 +3418,8 @@ async function recetaMedico() {
     const tel = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'off', placeholder: '809-000-0000', 'aria-label': 'Teléfono del paciente' });
     const nom = h('input', { autocomplete: 'off', placeholder: 'Nombre del paciente', 'aria-label': 'Nombre del paciente' });
     const nota = h('small', { class: 'hint pac-nota' }, 'Paciente: opcional.');
-    const nodos = h('div', { class: 'cm-extras' }, otro, h('label', {}, h('span', {}, 'Teléfono del paciente (opcional)'), tel), h('label', {}, h('span', {}, 'Nombre del paciente (opcional)'), nom), nota);
+    // Lo opcional (el paciente) va plegado: a la vista solo el centro, el médico y las fotos.
+    const nodos = h('div', { class: 'cm-extras' }, otro, h('details', { class: 'med-otro' }, h('summary', {}, 'Paciente (opcional)'), h('label', {}, h('span', {}, 'Teléfono del paciente (opcional)'), tel), h('label', {}, h('span', {}, 'Nombre del paciente (opcional)'), nom), nota));
     const pac = buscadorPaciente(tel, nom, nota);
     const conPac = () => pac.valor().id || String(tel.value).replace(/\D/g, '') || nom.value.trim();
     return {
@@ -3395,11 +3431,15 @@ async function recetaMedico() {
   const cm = cargaMasiva({
     nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
     fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
-    notaOpcional: 'Solo sube la foto. FERSUAZ revisa cada receta y registra los medicamentos.',
-    arriba: h('div', {}, lugares.length ? h('div', { class: 'form-fila' }, selLugar) : h('p', { class: 'hint' }, 'Todavía no tienes lugares de trabajo en tu ficha. Puedes cargar tus recetas igual; agrégalos cuando quieras en ', h('a', { href: '#miPerfilMedico' }, 'Mi perfil'), '.'), h('p', { class: 'hint' }, `Cada receta lleva tu nombre (${yoTxt}). Solo se cargan recetas de este mes: cuando el mes cierra, ya no se reciben. Las fotos repetidas se rechazan. Todas pasan a revisión antes de contar para tu aporte.`)),
+    notaOpcional: false,
+    // Centro (su primer lugar, se puede cambiar) y médico (él) ya puestos; las reglas, plegadas.
+    arriba: h('div', { class: 'rc-datos' },
+      lugares.length ? h('div', { class: 'form-fila' }, selLugar) : h('p', { class: 'hint' }, 'Todavía no tienes un centro en tu ficha. Puedes cargar igual; agrégalo cuando quieras en ', h('a', { href: '#miPerfilMedico' }, 'Mi perfil'), '.'),
+      h('details', { class: 'med-otro' }, h('summary', {}, 'Cómo funciona'), h('p', { class: 'hint' }, `Cada receta lleva tu nombre (${yoTxt}). Solo se cargan recetas de este mes: cuando el mes cierra, ya no se reciben. Las fotos repetidas se rechazan. Todas pasan a revisión antes de contar para tu aporte.`))),
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId || undefined, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
-  return vista('Cargar recetas', 'Sube todas las fotos de tus prescripciones de una vez. FERSUAZ verifica los medicamentos de cada una.', cm.el);
+  const rc = resumenCargas('receta', mias.items ?? []);
+  return vista('Cargar recetas', 'Toma la foto y envíala. El centro y el médico ya están puestos; FERSUAZ revisa los medicamentos.', rc.cuentas, cm.el, rc.ultimas);
 }
 const ESTADO_RECETA = { pendiente: 'En revisión', aprobada: 'Aprobada', rechazada: 'Declinada' };
 
@@ -12284,6 +12324,14 @@ $('#salir').addEventListener('click', salir);
   if (yo.role === 'medico') { try { const r = await api('GET', '/api/aportes/mios'); yo.aportes = r.items; yo.aporteElegido = r.elegido ?? null; yo.aporteSolicitud = r.solicitud ?? null; } catch { yo.aportes = []; } }
   secciones = menuPara(yo);
   if (['representante', 'medico', 'dependiente', 'supervisor', 'gerencia', 'finanzas'].includes(yo.role)) await cargarVacaciones();
+  // Al entrar sin pedir una pantalla (aprobado el 27 dic. 2026): dependientes y médicos de aporte mensual o por rango
+  // van directo a cargar; los de aporte anual, a su perfil de aporte anual. El menú sigue igual.
+  if (!location.hash.slice(1).split('?')[0]) {
+    const tiposAporte = (yo.aportes ?? []).map((a) => a.tipo);
+    if (yo.role === 'dependiente') history.replaceState(null, '', '#voucher');
+    else if (yo.role === 'medico' && tiposAporte.some((t) => t === 'mensual' || t === 'rango')) history.replaceState(null, '', '#receta');
+    else if (yo.role === 'medico' && tiposAporte.includes('anual')) history.replaceState(null, '', '#miAnual'); // aporte anual: directo a su perfil
+  }
   addEventListener('hashchange', router);
   router();
   campana();

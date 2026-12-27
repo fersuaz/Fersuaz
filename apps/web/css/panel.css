@@ -3255,3 +3255,17 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   #vista .segmentos:not(.con-lista) { display: flex; flex-wrap: wrap; overflow: visible; }
   #vista .segmentos:not(.con-lista) button { flex: 1 1 auto; white-space: normal; text-align: center; }
 }
+
+/* Resumen arriba de cargar recetas / vouchers */
+.rc-resumen { margin-bottom: 1rem; }
+.rc-cifras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.rc-cifra { display: grid; gap: .15rem; padding: .7rem .85rem; background: #fff; border: 1px solid var(--linea); border-radius: 12px; min-width: 0; }
+.rc-cifra span { font-size: .8rem; color: var(--texto-2); }
+.rc-cifra strong { font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 1.5rem; color: var(--marino); }
+.rc-cifra strong.rc-rojo { color: var(--alerta); }
+.rc-ultimas { margin-top: 1.5rem; }
+.rc-ultimas h2 { margin: 0 0 .6rem; font-family: 'Poppins', sans-serif; font-weight: 500; font-size: 1.05rem; color: var(--marino); }
+.rc-ultimas ul { list-style: none; margin: 0 0 .6rem; padding: 0; display: grid; gap: .5rem; }
+.rc-ultimas li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .4rem; padding: .65rem .85rem; background: #fff; border: 1px solid var(--linea); border-radius: 12px; }
+.cm-zona-ico { display: block; width: 40px; height: 40px; margin: 0 auto .3rem; background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233085AC' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h3l2-3h6l2 3h3v11H4z'/%3E%3Ccircle cx='12' cy='13' r='3.5'/%3E%3C/svg%3E"); }
+.rc-datos { display: grid; gap: .5rem; margin-bottom: .5rem; }
