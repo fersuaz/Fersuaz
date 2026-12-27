@@ -79,7 +79,7 @@ let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
 /** Llamada que guarda sin el aviso genérico: la pantalla muestra su propio aviso. */
 async function sinAviso(fn) { avisosEnPausa = true; try { return await fn(); } finally { avisosEnPausa = false; accionPendiente = null; } }
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo)(\?|$)|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo|revisar)(\?|$)|\/closeup\/cargas$|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -9403,7 +9403,7 @@ async function cajaLotePagos() {
       { t: 'Qué falta', v: (x) => [h('span', { class: 'chip pendiente' }, x.falta), h('small', { class: 'hint', style: 'display:block' }, `Lo agrega: ${x.quien}`)] },
       { t: 'Esperando', v: (x) => (x.dias != null ? `${fmtN.format(x.dias)} días` : '—') }, { t: 'Monto', num: true, v: (x) => RD(x.neto) },
       { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; try { const r = await api('POST', '/api/finanzas/lote/recordar', { clave: x.beneficiarioClave }); aviso(r.avisados ? `Listo: se le recordó a ${x.beneficiario} por campana y correo.` : `${x.beneficiario} no tiene usuario en FERSUAZ.NET: llámale o agrega la cuenta desde su perfil.`, r.avisados ? 'ok' : 'error'); } catch (er) { aviso(er.message, 'error'); } } }, 'Recordarle') }],
-    l.pendientes, ['', ''])) : null;
+    l.pendientes, ['', '']), h('div', { class: 'acciones' }, h('a', { class: 'btn-sec btn-peq', href: '#cuentasImportar' }, 'Cargar cuentas desde Excel'))) : null;
   // Correos de directivos
   let correos = [...env.correos]; let cuando = env.cuando;
   const chips = h('div', { class: 'lote-correos', 'aria-live': 'polite' });
@@ -10543,7 +10543,7 @@ function menuCompleto(u) {
     return [[null, [['inicio', 'Inicio'], ['miApoyo', 'Mi apoyo'], ...tipos.map((t) => [MENU_APORTE[t], null]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
-  if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
+  if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['cuentasImportar', null], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
   // Encargado de farmacia: solo el reporte de ventas (Excel o PDF), su historial y la cuenta de la farmacia.
   if (u.role === 'dependiente' && u.position === 'Encargado') return [[null, [['inicio', 'Inicio'], ['reporte', 'Cargar reporte'], ['misReportes', 'Mis reportes'], ['bancoFarmacia', 'Cuenta de la farmacia']]]];
   if (u.role === 'dependiente') return [[null, [['inicio', 'Inicio'], ['voucher', 'Cargar vouchers'], ['misVouchers', 'Mis vouchers'], ['misMeses', 'Mis meses'], ['banco', 'Mi cuenta de banco']]]];
@@ -10569,7 +10569,7 @@ function menuCompleto(u) {
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos']] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos'], ['cuentasImportar', null]] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
@@ -10659,7 +10659,7 @@ function pestanasCentro(id) {
   return nav;
 }
 function pintarMenu(secciones, actual) {
-  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes', closeUpCarga: 'closeUp', prescriptor: 'prescriptores', institucion: 'instituciones' }[actual] ?? actual;
+  const padre = { planRep: 'planRuta', viatico: 'viaticos', configurar: 'representantes', aporte: 'aportes', miAporte: 'misAportes', closeUpCarga: 'closeUp', prescriptor: 'prescriptores', institucion: 'instituciones', cuentasImportar: 'finReporte' }[actual] ?? actual;
   const enCentro = (id) => { const c = CENTRO_DE.get(padre); return c ? c.tabs[0][0] === id : id === padre; };
   const enlace = ([id, label]) => h('a', { href: `#${id}`, 'aria-current': enCentro(id) ? 'page' : null, 'data-tip': label }, icono(ICONO_DE.get(id) ?? id), h('span', { class: 'etq' }, label));
   // Grupos plegables: cada título abre o cierra su lista. El grupo de la página actual siempre se ve.
@@ -11123,7 +11123,7 @@ V.closeUpCarga = async () => {
     if (!(await confirmar('Guardar matrículas', `Se unirán ${fmtN.format(listas.porMatricula.length + listas.porNombre.length + elegidos)} médicos de Close-Up con sus fichas y se pondrá la matrícula a las que no la tienen. Ninguna matrícula que ya existe se cambia.`, { okTexto: 'Guardar matrículas' }))) return;
     aplicar.disabled = true;
     try {
-      const r = await api('POST', `/api/closeup/cargas/${carga.id}/aplicar`, { decisiones });
+      const r = await sinAviso(() => api('POST', `/api/closeup/cargas/${carga.id}/aplicar`, { decisiones }));
       aviso(`Listo: ${fmtN.format(r.carga.resumen.unidos)} médicos unidos y ${fmtN.format(r.carga.resumen.matriculasNuevas)} matrículas nuevas.${r.omitidas.length ? ` ${fmtN.format(r.omitidas.length)} no se cambiaron porque la ficha ya tenía otra matrícula.` : ''}`);
       router();
     } catch (e) { aviso(e.message, 'error'); aplicar.disabled = false; }
@@ -11240,6 +11240,59 @@ V.prescriptor = async () => {
           l.institucion ? h('a', { href: `#institucion?id=${encodeURIComponent(l.institucion.id)}` }, h('strong', {}, l.institucion.nombre)) : h('strong', {}, l.domicilio || 'Consultorio'),
           h('span', {}, [l.localidad, l.receta.map((x) => x.nombre).join(', ')].filter(Boolean).join(' · ')))))
           : h('p', { class: 'hint' }, 'Close-Up no trae sus lugares.'))))];
+};
+
+/** Carga masiva de cuentas de banco desde Excel (dependientes o médicos): revisar y luego guardar. */
+V.cuentasImportar = async () => {
+  if (!['administrador', 'gerencia', 'finanzas'].includes(yo.role)) { location.hash = '#inicio'; return []; }
+  let para = param('para') === 'dependientes' ? 'dependientes' : 'medicos';
+  let archivo = null; let nombre = ''; let revision = null; const reemplazar = new Set();
+  const salida = h('div', { 'aria-live': 'polite' });
+  const input = h('input', { type: 'file', id: 'ci-archivo', accept: '.xlsx,.xls,.csv' });
+  const segPara = segmentos('Las cuentas son de', [['medicos', 'Médicos'], ['dependientes', 'Dependientes de farmacia']], para, (v) => { location.hash = `#cuentasImportar?para=${v}`; });
+  const plantilla = h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => {
+    try { const res = await fetch(`${API}/api/banco/importar/plantilla?para=${para}`, { headers: { authorization: `Bearer ${token()}` } }); if (!res.ok) throw new Error('No se pudo descargar la plantilla.');
+      const url = URL.createObjectURL(await res.blob()); const a = h('a', { href: url, download: `Plantilla-cuentas-${para}.xlsx` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { aviso(e.message, 'error'); } } }, 'Descargar plantilla');
+  const ESTADO = { nueva: ['cu-chip-enviado', 'Nueva'], igual: ['', 'Ya está igual'], cambia: ['pendiente', 'Ya tiene otra cuenta'], error: ['rechazado', 'Revisar'], sin_persona: ['rechazado', 'No encontrado'], varias: ['pendiente', 'Nombre parecido: revisa'] };
+  const pintar = () => {
+    if (!revision) { salida.replaceChildren(); return; }
+    const R = revision.resumen;
+    const guardar = h('button', { class: 'btn', type: 'button', disabled: !(R.nuevas + reemplazar.size), onclick: async () => {
+      if (!(await confirmar('Guardar cuentas', `Se guardarán ${fmtN.format(R.nuevas)} cuentas nuevas${reemplazar.size ? ` y se reemplazarán ${fmtN.format(reemplazar.size)}` : ''}. Las demás filas no se tocan.`, { okTexto: 'Guardar cuentas' }))) return;
+      guardar.disabled = true;
+      try {
+        const r = await sinAviso(() => api('POST', '/api/banco/importar/aplicar', { archivo, nombre, para, reemplazar: [...reemplazar] }));
+        aviso(`Listo: ${fmtN.format(r.guardadas)} cuentas nuevas${r.reemplazadas ? ` y ${fmtN.format(r.reemplazadas)} reemplazadas` : ''}.${r.errores.length ? ` ${fmtN.format(r.errores.length)} no se pudieron guardar.` : ''}`, r.errores.length ? 'error' : 'ok');
+        revision = await api('POST', '/api/banco/importar/revisar', { archivo, nombre, para }); reemplazar.clear(); pintar();
+      } catch (e) { aviso(e.message, 'error'); guardar.disabled = false; }
+    } }, `Guardar ${fmtN.format(R.nuevas + reemplazar.size)} cuentas`);
+    const banco = (x) => [x.bancoTexto || '—', x.tipo ? ` · ${x.tipo === 'ahorro' ? 'Ahorro' : 'Corriente'}` : ''].join('');
+    salida.replaceChildren(
+      h('dl', { class: 'rejilla kpis' }, kpi('Nuevas', fmtN.format(R.nuevas), 'Se guardan'), kpi('Ya tienen otra', fmtN.format(R.cambian), 'Solo si las marcas'), kpi('Por revisar', fmtN.format(R.errores + R.sinPersona), 'Datos o persona'), kpi('Iguales', fmtN.format(R.iguales), 'No cambian')),
+      tabla([
+        { t: 'Fila', num: true, v: (x) => String(x.fila) },
+        { t: 'Persona', v: (x) => [h('strong', {}, x.persona?.nombre ?? x.nombre ?? '—'), h('small', { style: 'display:block;color:var(--texto-2)' }, x.persona ? `Encontrado por ${x.como === 'matricula' ? 'matrícula' : x.como}` : 'No está en FERSUAZ.NET')] },
+        { t: 'Cuenta', v: (x) => [h('span', {}, banco(x)), h('small', { style: 'display:block' }, x.numero || '—'), x.antes ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Hoy: ${x.antes.numero}`) : null] },
+        { t: 'Estado', v: (x) => [h('span', { class: `chip ${ESTADO[x.estado]?.[0] ?? ''}` }, ESTADO[x.estado]?.[1] ?? x.estado), x.errores.length ? h('small', { style: 'display:block;color:#C0462C' }, x.errores.join(' ')) : null,
+          x.estado === 'cambia' ? h('label', { class: 'cu-filtro', style: 'font-weight:500' }, h('input', { type: 'checkbox', checked: reemplazar.has(x.fila), onchange: (e) => { if (e.target.checked) reemplazar.add(x.fila); else reemplazar.delete(x.fila); pintar(); } }), ' Reemplazar') : null] },
+      ], revision.filas, ['', ''], { porPagina: 25, buscar: 'Buscar persona…' }),
+      h('div', { class: 'acciones' }, guardar));
+  };
+  const revisar = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const f = input.files?.[0]; if (!f) { aviso('Elige el archivo (.xlsx, .xls o .csv).', 'error'); return; }
+    revisar.disabled = true;
+    try { archivo = await archivoB64(f); nombre = f.name; revision = await api('POST', '/api/banco/importar/revisar', { archivo, nombre, para }); reemplazar.clear(); pintar(); }
+    catch (e) { aviso(e.message, 'error'); } finally { revisar.disabled = false; }
+  } }, 'Revisar archivo');
+  return vista('Cargar cuentas de banco', 'Sube un Excel con las cuentas y revisa antes de guardar. Una cuenta que ya existe con otro número solo se cambia si la marcas. Cada cambio queda en la auditoría.',
+    h('a', { class: 'btn-sec btn-peq', href: '#finReporte', style: 'align-self:flex-start' }, '‹ Reporte de pagos'),
+    h('section', { class: 'tarjeta' },
+      h('h2', { style: 'margin:0 0 .5rem;font-size:1.1rem' }, '1. ¿De quién son las cuentas?'), segPara,
+      h('h2', { style: 'margin:0 0 .5rem;font-size:1.1rem' }, '2. Sube el archivo'),
+      h('p', { class: 'hint' }, para === 'medicos' ? 'Columnas: Matrícula o Nombre, Banco, Tipo de cuenta, Número de cuenta; opcionales Titular, Cédula del titular y Correo.' : 'Columnas: Correo o Nombre, Banco (BHD, Banco Popular o Banreservas), Tipo de cuenta, Número de cuenta; opcionales Titular y Cédula del titular.'),
+      h('div', { class: 'acciones', style: 'align-items:center' }, h('label', { class: 'sr-only', for: 'ci-archivo' }, 'Archivo de cuentas'), input, revisar, plantilla)),
+    salida);
 };
 
 /** El médico ve sus reportes de Close Up. */

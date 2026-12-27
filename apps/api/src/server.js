@@ -71,6 +71,7 @@ import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCloseUpCarga } from './closeup-carga.js';
 import { createCloseUpVistas } from './closeup-vistas.js';
+import { createBancoImportar } from './banco-importar.js';
 import { createCalendario } from './calendario.js';
 
 const MAX_BODY = 32 * 1024;
@@ -412,6 +413,11 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/banco/mia', async ({ me }) => banco.ver(me, me.id));
   ruta('POST', '/api/banco/mia', async ({ me, body }) => ({ item: await banco.guardar(me, me.id, body ?? {}) }));
   ruta('GET', '/api/banco/cuentas', async ({ me }) => ({ items: await banco.listar(me) }));
+  // Carga masiva de cuentas de banco (dependientes o médicos): revisar, guardar y plantilla.
+  const bancoImp = createBancoImportar({ data, users: store, banco });
+  ruta('POST', '/api/banco/importar/revisar', async ({ me, body }) => bancoImp.revisar(me, body ?? {}), { limite: 15 * 1024 * 1024 });
+  ruta('POST', '/api/banco/importar/aplicar', async ({ me, body }) => bancoImp.aplicar(me, body ?? {}), { limite: 15 * 1024 * 1024 });
+  ruta('GET', '/api/banco/importar/plantilla', async ({ me, q }) => ({ raw: { tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buf: bancoImp.plantilla(me, q.get('para')), cache: 'no-store' } }));
   ruta('GET', /^\/api\/banco\/([\w-]+)$/, async ({ me, p }) => banco.ver(me, p[1]));
   ruta('POST', /^\/api\/banco\/([\w-]+)$/, async ({ me, p, body }) => ({ item: await banco.guardar(me, p[1], body ?? {}) }));
   // Mi cuenta: cada persona corrige su teléfono y su correo.
