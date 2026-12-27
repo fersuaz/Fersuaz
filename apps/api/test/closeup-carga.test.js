@@ -9,7 +9,7 @@ import { hashPassword } from '../src/security.js';
 import { libroXlsx } from '../src/xlsx.js';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { leerArchivoCloseUp, emparejar, matriculaCloseUp, juntarRegistros, mismaEspecialidad, mismoLugar } from '../src/closeup-carga.js';
+import { leerArchivoCloseUp, emparejar, matriculaCloseUp, juntarRegistros, mismaEspecialidad, mismoLugar, decidirUnion } from '../src/closeup-carga.js';
 
 import { archivo } from './ayuda/closeup-archivo.js';
 
@@ -189,4 +189,18 @@ test('carga por la API con el .xls comprimido (como lo manda el navegador) y «N
     assert.equal((await data.get('medicos', rosa.id)).matricula, undefined, '«No es él»: no se une');
     assert.equal((await call('POST', '/api/closeup/cargas', { archivo: Buffer.from('basura').toString('base64'), comprimido: 'gzip' }, adm)).status, 422);
   } finally { server.close(); }
+});
+
+test('regla de unión (27 dic.): especialidad y lugar distintos no se une ni se pregunta; uno distinto se revisa', () => {
+  const r = (esp, loc) => ({ esp1: esp, lugares: [{ l: loc }] });
+  const m = { especialidad: 'Pediatría', provincia: 'Santiago' };
+  assert.deepEqual(decidirUnion(r('PED', 'SANTIAGO'), m, { exacto: true }), { decision: 'unir' });
+  assert.deepEqual(decidirUnion(r('G.O', 'LA ROMANA'), m, { exacto: true }), { decision: 'distinto' }, 'todo distinto: no se une, sin preguntar');
+  assert.equal(decidirUnion(r('G.O', 'SANTIAGO'), m, { exacto: true }).decision, 'revisar');
+  assert.match(decidirUnion(r('G.O', 'SANTIAGO'), m, { exacto: true }).motivo, /otra especialidad, mismo lugar/);
+  assert.deepEqual(decidirUnion(r('PED', 'SANTIAGO'), { nombre: 'x' }, { exacto: true }), { decision: 'unir' }, 'nombre igual y sin datos para comparar: se une');
+  assert.equal(decidirUnion(r('PED', 'SANTIAGO'), { especialidad: 'Pediatría' }, { exacto: false }).decision, 'revisar', 'parecido necesita las dos cosas');
+  const regs = [{ id: '9-9', matricula: '9-9', nombre: 'TORRES EJEMPLO JUAN', tipo: 'medico', esp1: 'G.O', lugares: [{ l: 'LA ROMANA' }] }];
+  const e = emparejar(regs, [{ id: 't', nombre: 'Juan Ejemplo Torres', especialidad: 'Pediatría', provincia: 'Santiago' }]);
+  assert.deepEqual(e.get('9-9'), { medicoId: null, como: 'distinto' });
 });

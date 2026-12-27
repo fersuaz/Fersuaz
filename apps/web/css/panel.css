@@ -3219,3 +3219,39 @@ html, body { max-width: 100%; overflow-x: clip; }
 .cu-aportes-lista { margin: 0 0 .6rem; padding-left: 1.1rem; display: grid; gap: .2rem; }
 .cu-filtro { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; font-weight: 600; cursor: pointer; }
 .cu-filtro input { width: 20px; height: 20px; }
+
+/* Celular, revisión 27/12/2026 (capturas de iPhone): arreglos para Safari.
+   - Safari da un ancho mínimo propio a los campos de mes, fecha y hora: sin «appearance» se salen de la tarjeta.
+   - Sin «text-size-adjust», Safari agranda el texto por su cuenta y empuja el contenido fuera.
+   - Las tablas en modo tarjeta y los gráficos de filas se ajustan al ancho (el valor baja a otra línea si no cabe). */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+#vista input[type="month"], #vista input[type="date"], #vista input[type="time"], #vista input[type="week"], #vista input[type="datetime-local"] {
+  -webkit-appearance: none; appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%; }
+#vista input::-webkit-date-and-time-value { text-align: left; }
+#vista input[type="month"]::-webkit-calendar-picker-indicator, #vista input[type="date"]::-webkit-calendar-picker-indicator { margin-left: auto; }
+@media (max-width: 900px) {
+  #vista .tarjeta, #vista section, #vista .tabla-larga, #vista .tabla-envoltura, #vista [class^='dc-'], #vista .vista-sub { max-width: 100%; box-sizing: border-box; }
+  .tabla td { flex-wrap: wrap; align-items: baseline; }
+  .tabla td::before { flex: 0 0 auto; max-width: 100%; }
+  .tabla td > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .tabla .num { white-space: normal; }
+  .dc-dv > * { min-width: 0; overflow-wrap: anywhere; }
+  #vista select { width: 100%; text-overflow: ellipsis; }
+}
+/* Pestañas y controles segmentados que se deslizan: se detienen en una pestaña entera y avisan con un borde suave
+   que hay más a los lados. */
+@media (max-width: 767px) {
+  .pestanas-centro, .segmentos { scroll-snap-type: x proximity; scroll-padding-inline: 1rem; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .pestanas-centro a, .segmentos button { scroll-snap-align: start; }
+}
+.seg-lista { display: none; }
+@media (max-width: 640px) {
+  .segmentos.con-lista { display: none; }
+  .seg-lista { display: block; width: 100%; min-height: 48px; margin: 0 0 1.25rem; padding: .7rem 2.4rem .7rem 1rem; border: 1.5px solid var(--linea); border-radius: 12px; background: #fff; color: var(--marino); font: 600 1rem var(--sans); }
+  .seg-lista:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
+}
+@media (max-width: 640px) {
+  /* Hasta 5 opciones: se acomodan en dos renglones, sin deslizar. */
+  #vista .segmentos:not(.con-lista) { display: flex; flex-wrap: wrap; overflow: visible; }
+  #vista .segmentos:not(.con-lista) button { flex: 1 1 auto; white-space: normal; text-align: center; }
+}
