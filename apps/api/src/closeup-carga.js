@@ -103,16 +103,38 @@ const ESP_CU = { ALE: ['alerg'], ANE: ['anest'], 'C.P': ['plast'], CIR: ['ciru']
   MEF: ['fisiatr', 'fisica', 'rehabil'], MEI: ['interna', 'internista'], 'N-T': ['neumo'], NCI: ['neurocir'], NEF: ['nefro'], NEU: ['neurol'], NEO: ['neonat'],
   NUT: ['nutri'], ODO: ['odont'], OFT: ['oftalm'], ONC: ['oncol'], ORL: ['otorrino'], PED: ['pediat'], PRO: ['procto', 'coloproct'], PSQ: ['psiquiat'],
   RAD: ['radiol'], REU: ['reumat'], 'T.I': ['intensiv'], 'T.O': ['trauma', 'ortop'], URO: ['urol'], MAX: ['maxilo'] };
-export function mismaEspecialidad(codigo, especialidad) {
-  const pal = ESP_CU[String(codigo ?? '').toUpperCase()]; const e = clave(especialidad);
-  return Boolean(pal && e && pal.some((x) => e.includes(x)));
+const sinDato = (v) => { const c = clave(v); return !c || c === 'por confirmar'; };
+/** Especialidad: 'igual', 'distinta' o null si falta el dato o el código de Close-Up no tiene equivalencia. */
+export function compararEspecialidad(codigo, especialidad) {
+  const pal = ESP_CU[String(codigo ?? '').toUpperCase()];
+  if (!pal || sinDato(especialidad)) return null;
+  return pal.some((x) => clave(especialidad).includes(x)) ? 'igual' : 'distinta';
 }
+export const mismaEspecialidad = (codigo, especialidad) => compararEspecialidad(codigo, especialidad) === 'igual';
 const lugarClave = (s) => clave(s).replace(/^distrito nacional$/, 'santo domingo').replace(/^santo domingo de guzman$/, 'santo domingo');
 /** El médico de Close-Up atiende en la provincia o el municipio de la ficha (o al revés). */
-export function mismoLugar(r, m) {
+export function compararLugar(r, m) {
   const fichas = [m.provincia, m.municipio].map(lugarClave).filter((x) => x && x !== 'por confirmar');
   const locs = (r.lugares ?? []).map((l) => lugarClave(l.l)).filter(Boolean);
-  return fichas.some((f) => locs.some((l) => l.includes(f) || f.includes(l)));
+  if (!fichas.length || !locs.length) return null;
+  return fichas.some((f) => locs.some((l) => l.includes(f) || f.includes(l))) ? 'igual' : 'distinto';
+}
+export const mismoLugar = (r, m) => compararLugar(r, m) === 'igual';
+/**
+ * Regla para unir por nombre (aprobada 27 dic. 2026): especialidad y lugar (provincia o municipio) distintos → no se une
+ * y no se pregunta; nombre igual sin nada distinto → se une; nombre parecido → se une solo si ambos coinciden;
+ * lo demás (una cosa coincide y otra no, o falta el dato) → por revisar.
+ */
+export function decidirUnion(r, m, { exacto }) {
+  const e = compararEspecialidad(r.esp1, m.especialidad); const l = compararLugar(r, m);
+  const distintos = [e === 'distinta', l === 'distinto'].filter(Boolean).length;
+  const iguales = [e === 'igual', l === 'igual'].filter(Boolean).length;
+  if (distintos === 2) return { decision: 'distinto' };
+  if (exacto && distintos === 0) return { decision: 'unir' };
+  if (!exacto && iguales === 2) return { decision: 'unir' };
+  const txt = [e === 'igual' ? 'misma especialidad' : e === 'distinta' ? 'otra especialidad' : 'sin especialidad para comparar',
+    l === 'igual' ? 'mismo lugar' : l === 'distinto' ? 'otro lugar' : 'sin lugar para comparar'].join(', ');
+  return { decision: 'revisar', motivo: `${exacto ? 'Mismo nombre' : 'Nombre parecido'}: ${txt}.` };
 }
 
 /**
@@ -131,13 +153,19 @@ export function emparejar(registros, medicos) {
     const m = r.matricula ? porMat.get(r.matricula) : null;
     if (m) { out.set(k, { medicoId: m.id, como: 'matricula' }); continue; }
     const b = buscar(r.nombre);
-    // Sin matrícula en Close-Up, una ficha con matrícula puede ser la misma persona: solo por nombre exacto.
-    if (b.x && b.como === 'exacto' && (!b.x.matricula || !r.matricula)) out.set(k, { medicoId: b.x.id, como: 'nombre' });
-    // Nombre parecido con una sola ficha posible, misma especialidad y mismo lugar: se une solo (aprobado 26 dic. 2026).
-    else if (b.x && b.como === 'parecido' && (!b.x.matricula || !r.matricula) && mismaEspecialidad(r.esp1, b.x.especialidad) && mismoLugar(r, b.x)) out.set(k, { medicoId: b.x.id, como: 'parecido' });
-    else if (b.x) out.set(k, { medicoId: null, como: 'dudoso', candidatos: [b.x.id], motivo: b.x.matricula && r.matricula ? 'La ficha ya tiene otra matrícula.' : 'El nombre se parece, pero no es igual.' });
-    else if (b.dudosos) out.set(k, { medicoId: null, como: 'dudoso', candidatos: b.dudosos.slice(0, 5).map((x) => x.id), motivo: 'Hay varias fichas con ese nombre.' });
-    else out.set(k, { medicoId: null, como: 'no_encontrado' });
+    const conflicto = (x) => x.matricula && r.matricula && String(x.matricula) !== r.matricula;
+    if (b.x) {
+      const d = decidirUnion(r, b.x, { exacto: b.como === 'exacto' });
+      if (d.decision === 'distinto') out.set(k, { medicoId: null, como: 'distinto' });
+      else if (conflicto(b.x)) out.set(k, { medicoId: null, como: 'dudoso', candidatos: [b.x.id], motivo: 'La ficha ya tiene otra matrícula.' });
+      else if (d.decision === 'unir') out.set(k, { medicoId: b.x.id, como: b.como === 'exacto' ? 'nombre' : 'parecido' });
+      else out.set(k, { medicoId: null, como: 'dudoso', candidatos: [b.x.id], motivo: d.motivo });
+    } else if (b.dudosos) {
+      // Varias fichas posibles: se descartan las que son de otra especialidad y otro lugar.
+      const quedan = b.dudosos.filter((x) => decidirUnion(r, x, { exacto: false }).decision !== 'distinto');
+      if (!quedan.length) out.set(k, { medicoId: null, como: 'distinto' });
+      else out.set(k, { medicoId: null, como: 'dudoso', candidatos: quedan.slice(0, 5).map((x) => x.id), motivo: quedan.length > 1 ? 'Hay varias fichas con ese nombre.' : decidirUnion(r, quedan[0], { exacto: false }).motivo });
+    } else out.set(k, { medicoId: null, como: 'no_encontrado' });
   }
   const usos = new Map();
   for (const [mat, e] of out) if (e.como === 'nombre' || e.como === 'parecido') usos.set(e.medicoId, [...(usos.get(e.medicoId) ?? []), mat]);
@@ -216,7 +244,7 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
         const candidatos = (e.candidatos ?? []).map((id) => nom.get(id)).filter(Boolean);
         L.dudosos.push({ ...fila(r), motivo: e.motivo, candidatos, deAporte: candidatos.some((c) => tipos.has(c.id)) });
         for (const c of candidatos) posibles.add(c.id);
-      } else L.noEncontrados.push(fila(r));
+      } else L.noEncontrados.push({ ...fila(r), ...(e.como === 'distinto' ? { distinto: true } : {}) });
       if (aplicada && r.medicoId) encontrados.add(r.medicoId);
     }
     for (const k of Object.keys(L)) L[k].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -244,7 +272,7 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     const resumen = { filas: leido.filas, sinMatricula: leido.sinMatricula, matriculas: leido.registros.length,
       medicos: leido.registros.filter((r) => r.tipo === 'medico').length, instituciones: leido.registros.filter((r) => r.tipo === 'institucion').length,
       prescriben: leido.registros.filter((r) => r.tipo === 'medico' && r.prescribe).length, medicosSinMatricula: leido.registros.filter((r) => r.tipo === 'medico' && !r.matricula).length,
-      porMatricula: cuenta('matricula'), porNombre: cuenta('nombre') + cuenta('parecido'), parecidos: cuenta('parecido'), dudosos: cuenta('dudoso'), noEncontrados: cuenta('no_encontrado'), mercados: leido.mercados };
+      porMatricula: cuenta('matricula'), porNombre: cuenta('nombre') + cuenta('parecido'), parecidos: cuenta('parecido'), dudosos: cuenta('dudoso'), noEncontrados: cuenta('no_encontrado') + cuenta('distinto'), distintos: cuenta('distinto'), mercados: leido.mercados };
     // Una vista previa anterior del mismo mes y región se reemplaza (nunca se toca una carga aplicada).
     for (const v of (await data.list('closeupCargas', { mes: leido.mes, estado: 'vista_previa' })).filter((x) => (x.geografia ?? '') === (leido.geografia ?? ''))) {
       for (const d of await data.list('closeupDatos', { cargaId: v.id })) await data.remove('closeupDatos', d.id);

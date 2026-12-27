@@ -5923,6 +5923,18 @@ function segmentos(etiqueta, opciones, actual, alCambiar) {
     if (j >= 0) { e.preventDefault(); botones[j].focus(); botones[j].click(); }
   });
   cont.append(...botones);
+  // En el celular, si no caben, la opción elegida queda a la vista (centrada) al abrir la pantalla.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const sel = botones.find((x) => x.getAttribute('aria-selected') === 'true');
+    if (sel && cont.isConnected && cont.scrollWidth > cont.clientWidth + 2) cont.scrollLeft += sel.getBoundingClientRect().left - cont.getBoundingClientRect().left - (cont.clientWidth - sel.offsetWidth) / 2;
+  }));
+  // Con más de 5 opciones, en el celular se muestra una lista desplegable en vez de una barra larga para deslizar.
+  if (opciones.length > 5) {
+    const lista = h('select', { class: 'seg-lista', 'aria-label': etiqueta, onchange: (e) => alCambiar(e.target.value) },
+      ...opciones.map(([id, label]) => h('option', { value: id, selected: id === actual }, label instanceof Node ? label.textContent : String(label))));
+    cont.classList.add('con-lista');
+    return h('div', { class: 'seg-caja' }, cont, lista);
+  }
   return cont;
 }
 const irA = (ruta, params) => { location.hash = `#${ruta}?${new URLSearchParams(params)}`; };
@@ -11102,7 +11114,7 @@ V.closeUpCarga = async () => {
     porNombre: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => [medicoTxt(x.medico), x.parecido ? h('small', { style: 'display:block;color:var(--texto-2)' }, 'Nombre parecido, misma especialidad y lugar') : null] },
       ...(pendiente ? [{ t: '', v: (x) => h('label', { class: 'cu-filtro', style: 'font-weight:500' }, h('input', { type: 'checkbox', onchange: (e) => { decisiones[x.id] = e.target.checked ? 'ninguno' : undefined; } }), ' No es él') }] : [])],
     porMatricula: [...base, { t: 'Ficha en FERSUAZ.NET', v: (x) => medicoTxt(x.medico) }],
-    noEncontrados: [...base, { t: 'Receta FERSUAZ', v: (x) => (x.prescribe ? 'Sí' : 'No') }],
+    noEncontrados: [...base, { t: 'Receta FERSUAZ', v: (x) => [x.prescribe ? 'Sí' : 'No', x.distinto ? h('small', { style: 'display:block;color:var(--texto-2)' }, 'Hay una ficha con ese nombre, pero de otra especialidad y otro lugar: no se unió.') : null] }],
     sinEncontrar: [{ t: 'Médico de aportes', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.aporte, x.matricula ? `Matrícula ${x.matricula}` : 'Sin matrícula', x.provincia].filter(Boolean).join(' · '))] },
       { t: 'Qué hacer', v: () => h('span', { class: 'hint' }, 'Búscalo en «No están en FERSUAZ.NET» (quita el filtro) por apellido; o pon su matrícula en su ficha.') }],
   };
