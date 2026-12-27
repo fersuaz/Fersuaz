@@ -8,17 +8,19 @@ jobs:
   api:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/api } }
-    services:
-      postgres:
-        # Copia oficial de Docker en Amazon ECR: no depende del límite de descargas de Docker Hub.
-        image: public.ecr.aws/docker/library/postgres:18
-        env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: fersuaz }
-        ports: ['5432:5432']
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    # PostgreSQL que ya trae el equipo de GitHub (sin descargar imágenes): el registro de imágenes cortaba las
+    # pruebas con «Data limit exceeded» (22 al 27 dic. 2026).
     env:
       DATABASE_URL: postgresql://postgres:ci@localhost:5432/fersuaz?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+      - name: Encender PostgreSQL del equipo
+        working-directory: .
+        run: |
+          sudo systemctl start postgresql.service
+          for i in $(seq 1 20); do pg_isready -h localhost -p 5432 && break; sleep 1; done
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'ci';"
+          sudo -u postgres createdb fersuaz
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
