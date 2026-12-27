@@ -3373,7 +3373,8 @@ V.receta = async () => {
  * declinadas y en revisión) y abajo sus últimas cargas por día con su estado (prototipo aprobado el 27 dic. 2026).
  */
 function resumenCargas(tipo, items) {
-  const R = tipo === 'receta' ? { si: 'aprobada', no: 'rechazada', uno: 'receta', varios: 'recetas', siTxt: 'Aprobadas', noTxt: 'Declinadas', noUno: 'Declinada', siUno: 'Aprobada', ultimas: 'Mis últimas recetas', todas: 'Ver todas mis recetas' }
+  const R = tipo === 'reporte' ? { si: 'aprobado', no: 'rechazado', uno: 'reporte', varios: 'reportes', siTxt: 'Aprobados', noTxt: 'Rechazados', noUno: 'Rechazado', siUno: 'Aprobado', ultimas: 'Mis últimos reportes', todas: 'Ver todos mis reportes' }
+    : tipo === 'receta' ? { si: 'aprobada', no: 'rechazada', uno: 'receta', varios: 'recetas', siTxt: 'Aprobadas', noTxt: 'Declinadas', noUno: 'Declinada', siUno: 'Aprobada', ultimas: 'Mis últimas recetas', todas: 'Ver todas mis recetas' }
     : { si: 'aprobado', no: 'rechazado', uno: 'voucher', varios: 'vouchers', siTxt: 'Aprobados', noTxt: 'Rechazados', noUno: 'Rechazado', siUno: 'Aprobado', ultimas: 'Mis últimos vouchers', todas: 'Ver todos mis vouchers' };
   const mes = hoy().slice(0, 7);
   const vivos = items.filter((x) => !['anulada', 'anulado', 'eliminado', 'eliminada'].includes(x.estado));
@@ -3396,7 +3397,7 @@ function resumenCargas(tipo, items) {
       : h('span', { class: 'chip' }, 'En revisión'));
   const ultimas = grupos.size ? h('section', { class: 'rc-ultimas' }, h('h2', {}, R.ultimas),
     h('ul', {}, ...[...grupos.values()].map((g) => h('li', {}, h('span', {}, `${g.dia ? fecha(g.dia) : ''} · ${fmtN.format(g.n)} ${g.n === 1 ? R.uno : R.varios}`), chip(g)))),
-    h('a', { href: tipo === 'receta' ? '#misRecetas' : '#misVouchers' }, R.todas)) : null;
+    h('a', { href: { receta: '#misRecetas', reporte: '#misReportes' }[tipo] ?? '#misVouchers' }, R.todas)) : null;
   return { cuentas, ultimas };
 }
 
@@ -11793,6 +11794,8 @@ const leerBase64 = (file) => new Promise((res, rej) => { const fr = new FileRead
 V.reporte = async () => {
   try { await api('GET', '/api/farmacia/banco'); }
   catch (e) { return vista('Cargar reporte', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no puedes cargar reportes'), e.message)); }
+  const mios = await api('GET', '/api/reportes-farmacia').then((r) => r.items).catch(() => []);
+  const rc = resumenCargas('reporte', mios);
   const ini = `${hoy().slice(0, 8)}01`;
   const desde = h('input', { type: 'date', id: 're-desde', value: ini, max: hoy(), required: true });
   const hasta = h('input', { type: 'date', id: 're-hasta', value: hoy(), max: hoy(), required: true });
@@ -11837,11 +11840,13 @@ V.reporte = async () => {
     } catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
   });
   const f = (id, etq, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq), el, ayuda ? h('p', { class: 'hint' }, ayuda) : null);
-  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia en Excel o PDF. El sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
+  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia en Excel o PDF y envíalo. El período ya viene puesto en este mes; el sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
+    rc.cuentas,
     h('section', { class: 'tarjeta' }, h('h2', {}, '1. Período del reporte'), h('div', { class: 'rf-fechas' }, f('re-desde', 'Desde', desde), f('re-hasta', 'Hasta', hasta))),
     h('section', { class: 'tarjeta' }, h('h2', {}, '2. El archivo'), f('re-archivo', 'Reporte en Excel (.xlsx, .xls), CSV o PDF', input, 'Un solo archivo, hasta 10 MB. Un archivo ya cargado antes se rechaza.'), lectura),
     h('section', { class: 'tarjeta' }, h('h2', {}, '3. Revisa y envía'), f('re-monto', 'Monto total RD$', monto, 'Sale de lo leído. Cámbialo solo si el reporte dice otro total de medicamentos FERSUAZ.'),
-      f('re-nota', 'Nota para quien revisa (opcional)', nota), err, enviarB));
+      f('re-nota', 'Nota para quien revisa (opcional)', nota), err, enviarB),
+    rc.ultimas);
 };
 
 async function inicioEncargado() {
@@ -12325,10 +12330,10 @@ $('#salir').addEventListener('click', salir);
   secciones = menuPara(yo);
   if (['representante', 'medico', 'dependiente', 'supervisor', 'gerencia', 'finanzas'].includes(yo.role)) await cargarVacaciones();
   // Al entrar sin pedir una pantalla (aprobado el 27 dic. 2026): dependientes y médicos de aporte mensual o por rango
-  // van directo a cargar; los de aporte anual, a su perfil de aporte anual. El menú sigue igual.
+  // van directo a cargar (el encargado, a cargar su reporte); los de aporte anual, a su perfil de aporte anual. El menú sigue igual.
   if (!location.hash.slice(1).split('?')[0]) {
     const tiposAporte = (yo.aportes ?? []).map((a) => a.tipo);
-    if (yo.role === 'dependiente') history.replaceState(null, '', '#voucher');
+    if (yo.role === 'dependiente') history.replaceState(null, '', yo.position === 'Encargado' ? '#reporte' : '#voucher');
     else if (yo.role === 'medico' && tiposAporte.some((t) => t === 'mensual' || t === 'rango')) history.replaceState(null, '', '#receta');
     else if (yo.role === 'medico' && tiposAporte.includes('anual')) history.replaceState(null, '', '#miAnual'); // aporte anual: directo a su perfil
   }
