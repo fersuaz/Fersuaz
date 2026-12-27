@@ -5584,7 +5584,8 @@ async function campana() {
   if (!btn) return;
   const pintar = async () => {
     let r; try { r = await api('GET', '/api/notificaciones?limite=30'); } catch { return; }
-    cuenta.hidden = !r.sinLeer; cuenta.textContent = r.sinLeer > 99 ? '99+' : String(r.sinLeer);
+    // Número exacto (antes se cortaba en «99+» y no se veía cuando bajaba o subía).
+    cuenta.hidden = !r.sinLeer; cuenta.textContent = fmtN.format(r.sinLeer);
     btn.setAttribute('aria-label', r.sinLeer ? `Notificaciones, ${r.sinLeer} sin leer` : 'Notificaciones');
     const relativo = (iso) => {
       const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -5599,7 +5600,8 @@ async function campana() {
       const marcar = () => { if (!n.leida) api('POST', `/api/notificaciones/${n.id}/leer`).then(pintar).catch(() => {}); };
       return h('li', { class: n.leida ? '' : 'nueva' }, n.enlace ? h('a', { href: n.enlace, onclick: () => { marcar(); cerrar(); } }, cuerpo) : h('div', { onclick: marcar }, cuerpo));
     }) : [h('li', { class: 'campana-vacia' }, h('strong', {}, 'Estás al día'), 'Aquí verás aprobaciones, cronogramas y avisos del sistema.')]));
-    $('#campana-todas').hidden = !r.sinLeer;
+    const todas = $('#campana-todas'); todas.hidden = !r.sinLeer;
+    if (r.sinLeer) todas.textContent = r.sinLeer === 1 ? 'Marcar como leída' : `Marcar las ${fmtN.format(r.sinLeer)} como leídas`;
   };
   const cerrar = () => { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
   btn.addEventListener('click', () => { const abrir = panel.hidden; panel.hidden = !abrir; btn.setAttribute('aria-expanded', String(abrir)); if (abrir) pintar(); });
