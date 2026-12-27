@@ -24,6 +24,19 @@ export function faltaCuenta(x) {
 /** Quién la agrega, para que finanzas sepa a quién recordarle. */
 const quienAgrega = (x) => (x.tipo === 'dependiente' ? 'La dependiente, en «Mi cuenta de banco»' : x.tipo === 'farmacia' ? 'El encargado de la farmacia o finanzas' : 'El médico o finanzas');
 
+/** Agrupa los pagos listos por banco: una hoja por banco con su total al final (nombres de hoja válidos para Excel). */
+export function hojasPorBanco(listos) {
+  const grupos = new Map();
+  for (const f of listos) { const k = f.banco || 'Sin banco'; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(f); }
+  const usados = new Set();
+  return [...grupos].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'es')).map(([banco, fs]) => {
+    let hoja = `Pagar en ${banco}`.replace(/[\\/?*:[\]]/g, ' ').slice(0, 31).trim(); let n = 2;
+    while (usados.has(hoja)) hoja = `${hoja.slice(0, 28)} ${n++}`; usados.add(hoja);
+    const total = Math.round(fs.reduce((t, f) => t + (Number(f.neto) || 0), 0) * 100) / 100;
+    return { banco, hoja, total, filas: [...fs.map((f) => [f.beneficiario, f.identificacion ?? '', f.numero ? String(f.numero) : '', f.tipoCuenta ?? '', f.titular ?? '', f.neto, f.periodo]), ['Total', '', '', '', '', total, `${fs.length} pago${fs.length === 1 ? '' : 's'}`]] };
+  });
+}
+
 export function createReporteLote({ data, users, finanzas, correo, notificar, audit, ahora = () => new Date() }) {
   const sistema = { id: null, role: 'finanzas', status: 'activo', fullName: 'FERSUAZ (automático)' };
   const permitir = (actor) => { if (!actor || actor.status !== 'activo' || !EDITAN.includes(actor.role)) throw new HttpError(403, 'Solo la administración, la gerencia o finanzas.'); };
@@ -56,13 +69,17 @@ export function createReporteLote({ data, users, finanzas, correo, notificar, au
   async function archivos(l = null) {
     const x = l ?? await lote();
     const pdf = pdfLotePagos(x, { generado: ahora() });
+    // Una hoja por banco del beneficiario (27 dic. 2026): finanzas sube cada hoja al portal de su banco.
+    const porBanco = hojasPorBanco(x.listos);
     const xlsx = libroXlsx([
       { nombre: 'Resumen', columnas: [{ titulo: 'Concepto', ancho: 32 }, { titulo: 'Cantidad', ancho: 12 }, { titulo: 'Neto', ancho: 18, moneda: true }],
-        filas: [['Listos para pagar', x.totales.listos, x.totales.netoListos], ['Con cuenta completa', x.totales.completos, x.totales.netoCompletos], ['Pendientes de cuenta', x.totales.pendientes, x.totales.netoPendientes]] },
+        filas: [['Listos para pagar', x.totales.listos, x.totales.netoListos], ['Con cuenta completa', x.totales.completos, x.totales.netoCompletos], ['Pendientes de cuenta', x.totales.pendientes, x.totales.netoPendientes],
+          ...porBanco.map((b) => [`  ${b.banco}`, b.filas.length - 1, b.total])] },
       { nombre: 'Con cuenta completa', columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Tipo', ancho: 24 }, { titulo: 'Concepto', ancho: 42 }, { titulo: 'Banco', ancho: 18 }, { titulo: 'Tipo de cuenta', ancho: 16 }, { titulo: 'Número de cuenta', ancho: 20 }, { titulo: 'Titular', ancho: 30 }, { titulo: 'Cédula o RNC', ancho: 16 }, { titulo: 'Neto', ancho: 16, moneda: true }],
         filas: x.listos.map((f) => [f.beneficiario, f.tipoNombre, f.periodo, f.banco, f.tipoCuenta, f.numero ? String(f.numero) : '', f.titular ?? '', f.identificacion ?? '', f.neto]) },
       { nombre: 'Pendientes de cuenta', columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Tipo', ancho: 24 }, { titulo: 'Concepto', ancho: 42 }, { titulo: 'Qué falta', ancho: 34 }, { titulo: 'Lo agrega', ancho: 36 }, { titulo: 'Días esperando', ancho: 15 }, { titulo: 'Monto', ancho: 16, moneda: true }],
         filas: x.pendientes.map((f) => [f.beneficiario, f.tipoNombre, f.periodo, f.falta, f.quien, f.dias ?? '', f.neto]) },
+      ...porBanco.map((b) => ({ nombre: b.hoja, columnas: [{ titulo: 'Beneficiario', ancho: 34 }, { titulo: 'Cédula o RNC', ancho: 16 }, { titulo: 'Número de cuenta', ancho: 20 }, { titulo: 'Tipo de cuenta', ancho: 16 }, { titulo: 'Titular', ancho: 30 }, { titulo: 'Monto', ancho: 16, moneda: true }, { titulo: 'Concepto', ancho: 42 }], filas: b.filas })),
     ]);
     const base = `Reporte-pagos-${x.fecha.slice(0, 7)}`;
     return { lote: x, pdf: { nombre: `${base}.pdf`, tipo: 'application/pdf', buf: pdf }, xlsx: { nombre: `${base}.xlsx`, tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buf: xlsx } };
