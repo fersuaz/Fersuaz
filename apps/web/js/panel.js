@@ -5129,12 +5129,12 @@ V.solicitudes = async () => {
   const acceso = h('div', {});
   {
     const fh = (x) => (x ? new Date(x).toLocaleString('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' }) : 'Nunca registrado');
-    const inp = h('input', { id: 'acc-login', name: 'login', type: 'search', autocomplete: 'off', spellcheck: 'false', placeholder: 'nombre@gmail.com o jperez', 'aria-describedby': 'acc-login-e' });
+    const inp = h('input', { id: 'acc-login', name: 'login', type: 'search', autocomplete: 'off', spellcheck: 'false', placeholder: 'nombre@gmail.com, jperez, Liliana Delgado o 829-000-0000', 'aria-describedby': 'acc-login-e' });
     const b = h('button', { class: 'btn', type: 'submit' }, 'Revisar');
     const res = h('div', { 'aria-live': 'polite' });
     const f = h('form', { class: 'tarjeta acc-form', novalidate: true }, h('h2', {}, 'Revisar acceso de una persona'),
-      h('p', { class: 'hint' }, 'Escribe el correo o el usuario con el que intenta entrar. Verás si la cuenta existe, su estado, sus últimos intentos y por qué falló cada uno. Nunca se guarda ni se muestra la contraseña.'),
-      h('div', { class: 'acc-buscar' }, h('div', { class: 'field' }, h('label', { for: 'acc-login' }, 'Correo o usuario'), inp, h('p', { class: 'error', id: 'acc-login-e', dataset: { for: 'login' } })), b));
+      h('p', { class: 'hint' }, 'Escribe el correo o el usuario con el que intenta entrar, o su nombre y apellido, o su teléfono. Verás si la cuenta existe, su estado, sus últimos intentos y por qué falló cada uno. Nunca se guarda ni se muestra la contraseña.'),
+      h('div', { class: 'acc-buscar' }, h('div', { class: 'field' }, h('label', { for: 'acc-login' }, 'Correo, usuario, nombre o teléfono'), inp, h('p', { class: 'error', id: 'acc-login-e', dataset: { for: 'login' } })), b));
     const tablaIntentos = (xs) => xs.length ? tabla([{ t: 'Fecha', v: (i) => fh(i.fecha) }, { t: 'Resultado', v: (i) => h('span', { class: `chip ${i.ok ? 'ok' : 'pendiente'}` }, i.motivo) }, { t: 'Lo que escribió', v: (i) => i.escrito ?? '' }], xs, ['', ''], { porPagina: 5 })
       : h('p', { class: 'hint' }, 'Sin intentos registrados. Los intentos se registran desde el 3 de diciembre de 2026.');
     const restablecer = async (c) => {
@@ -5152,7 +5152,15 @@ V.solicitudes = async () => {
       inp.value = login; res.replaceChildren(h('p', { class: 'cargando' }, 'Revisando…')); b.disabled = true;
       try {
         const r = await api('GET', `/api/usuarios/acceso?login=${encodeURIComponent(login.trim())}`);
-        if (r.cuentas.length) res.replaceChildren(...r.cuentas.map((c) => tarjeta(c, r.puedeRestablecer)));
+        // Médicos que están en el catálogo pero nunca crearon su cuenta: por eso no pueden entrar.
+        const fichas = r.fichasSinCuenta?.length ? h('article', { class: 'tarjeta acc-cuenta' },
+          h('header', { class: 'acc-cab' }, h('div', {}, h('h3', {}, r.fichasSinCuenta.length === 1 ? 'Médico del catálogo sin cuenta' : `${fmtN.format(r.fichasSinCuenta.length)} médicos del catálogo sin cuenta`)), h('span', { class: 'chip alerta' }, 'Sin cuenta')),
+          h('ul', { class: 'acc-parecidos' }, r.fichasSinCuenta.map((m) => h('li', {}, h('span', {}, h('strong', {}, m.nombre), ` ${[m.especialidad, m.centro, m.provincia].filter(Boolean).join(', ')}.`, m.telefono ? ` Tel. ${m.telefono}` : '')))),
+          h('div', { class: 'aviso acc-diag', role: 'note' }, h('strong', {}, 'Qué encontramos'), h('ul', {},
+            h('li', {}, 'Está en el catálogo de médicos (la lista de visitas), pero nunca creó su cuenta en FERSUAZ.NET. Por eso no puede entrar: no tiene usuario ni contraseña.'),
+            h('li', {}, 'Pídele que entre a fersuaz.net/registro, elija "Médico" y cree su cuenta con su correo. Luego apruébala en Pendientes y únela a esta ficha para que vea sus aportes y recetas.')))) : null;
+        if (r.cuentas.length) res.replaceChildren(...(r.porNombre ? [h('p', { class: 'hint' }, `Cuentas con ese ${/\d{7}/.test(login.replace(/\D/g, '')) ? 'teléfono' : 'nombre'}:`)] : []), ...r.cuentas.map((c) => tarjeta(c, r.puedeRestablecer)), fichas ?? '');
+        else if (fichas) res.replaceChildren(fichas);
         else res.replaceChildren(h('div', { class: 'tarjeta acc-cuenta' }, h('h3', {}, 'No hay ninguna cuenta con ese correo o usuario'),
           h('p', {}, 'Por eso sale "Correo, usuario o contraseña incorrectos". Revisa que esté bien escrito, o que la persona haya creado su cuenta.'),
           r.parecidos.length ? [h('h4', {}, '¿Quizás es una de estas?'), h('ul', { class: 'acc-parecidos' }, r.parecidos.map((x) => h('li', {}, h('span', {}, h('strong', {}, x.nombre), ` ${x.rol}, ${x.estado.toLowerCase()}. `, x.correo ?? x.usuario), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => revisar(x.correo ?? x.usuario) }, 'Revisar esta'))))] : null,
@@ -6404,6 +6412,10 @@ async function seccionesMedicos() {
       { t: 'Especialidad', v: (m) => (m.especialidad === 'Por confirmar' ? h('span', { class: 'chip pendiente' }, 'Por confirmar') : m.especialidad) },
       { t: 'Establecimiento', v: (m) => m.centro ?? '' }, { t: 'Zona', v: (m) => `${m.municipio}, ${m.provincia}` },
       { t: 'Redes', v: (m) => redesCelda(m.redes) }, { t: 'Estado', v: (m) => chip(m.estado) },
+      ...(vis.some((m) => m.acceso) ? [{ t: 'Acceso', v: (m) => {
+        const [c, txt] = { sin_cuenta: ['alerta', 'Sin cuenta'], activo: ['ok', 'Puede entrar'], pendiente_aprobacion: ['pendiente', 'Esperando aprobación'], rechazado: ['alerta', 'Rechazada'], inactivo: ['alerta', 'Inactiva'] }[m.acceso] ?? ['', m.acceso];
+        return [h('span', { class: `chip ${c}` }, txt), h('a', { href: `#solicitudes?sec=acceso&login=${encodeURIComponent(m.accesoLogin ?? m.nombre)}`, style: 'display:block;font-size:.85rem;margin-top:.25rem' }, 'Revisar acceso')];
+      } }] : []),
       { t: '', v: (m) => (ES_GER() ? h('div', { class: 'acciones-fila' }, m.estado === 'pendiente' ? h('button', { class: 'btn-sec btn-peq', onclick: () => validarMed(m) }, 'Validar') : null, h('button', { class: 'btn-sec btn-peq btn-suave', onclick: () => editar(m) }, 'Editar')) : '') }],
     vis, ['Aún no hay médicos con estos filtros', 'Agrégalos a mano, carga un documento o usa el registro automático desde Google Maps.'], { exportar: { nombre: 'medicos-fersuaz', titulo: 'Médicos' } })));
   if (ES_GER()) out.push(await seccionMedicosRepetidos());

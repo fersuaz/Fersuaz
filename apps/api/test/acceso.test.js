@@ -51,5 +51,22 @@ test('revisar acceso: correo con mayúsculas, intentos registrados, parecidos y 
     assert.equal(e.status, 200); assert.equal(e.body.user.debeCambiarClave, true);
     const dep2 = await login('ejemplo.dep@gmail.com', 'clave123456'); assert.equal(dep2.status, 401, 'la anterior deja de servir');
     assert.equal((await call('GET', '/api/usuarios/acceso?login=adm@x.do', null, e.body.token)).status, 403, 'la dependiente no revisa accesos');
+
+    // Por nombre o teléfono: médico con cuenta esperando aprobación y ficha del catálogo sin cuenta.
+    const medPend = await store.createUser({ fullName: 'José Luis Santiago Ejemplo', email: 'jls@x.do', phone: '809-555-0199', status: 'pendiente_aprobacion', passwordHash: await hashPassword('clave123456'), role: 'medico' });
+    await data.insert('medicos', { nombre: 'Liliana Delgado Concepción', especialidad: 'Emergenciología', centro: 'Hospital Ejemplo', provincia: 'Santo Domingo', municipio: 'Por confirmar', estado: 'validado', telefono: '829-555-0175', usuarioId: null });
+    await data.insert('medicos', { nombre: 'Jose Luis Santiago Ejemplo', estado: 'validado', usuarioId: medPend.id, provincia: 'Santiago', municipio: 'Santiago' });
+    const jl = (await call('GET', '/api/usuarios/acceso?login=jose luis santiago', null, sup)).body;
+    assert.equal(jl.porNombre, true); assert.equal(jl.cuentas.length, 1); assert.equal(jl.cuentas[0].estado, 'Esperando aprobación');
+    assert.match(jl.cuentas[0].diagnostico[0], /Cuentas externas › Pendientes/);
+    assert.equal(jl.fichasSinCuenta.length, 0, 'la ficha unida a su cuenta no sale como sin cuenta');
+    const li = (await call('GET', '/api/usuarios/acceso?login=Liliana Delgado', null, sup)).body;
+    assert.equal(li.cuentas.length, 0); assert.equal(li.fichasSinCuenta[0].nombre, 'Liliana Delgado Concepción');
+    assert.equal((await call('GET', '/api/usuarios/acceso?login=829-555-0175', null, sup)).body.fichasSinCuenta.length, 1, 'por teléfono');
+    assert.equal((await call('GET', '/api/usuarios/acceso?login=8095550199', null, sup)).body.cuentas[0].correo, 'jls@x.do');
+    // Catálogo: columna de acceso solo para quien revisa accesos
+    const cat = (await call('GET', '/api/catalogo/medicos', null, sup)).body.items;
+    assert.deepEqual(cat.map((m) => m.acceso).sort(), ['pendiente_aprobacion', 'sin_cuenta']);
+    assert.equal((await call('GET', '/api/catalogo/medicos', null, e.body.token)).body.items?.[0]?.acceso, undefined);
   } finally { server.close(); }
 });
