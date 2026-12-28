@@ -17,6 +17,9 @@ test('médico sin tipo de aporte lo elige él mismo una vez; con tipo, no lo cam
     await store.createUser({ fullName: 'Dep Ejemplo', email: 'dep@ejemplo.do', status: 'activo', passwordHash: await hashPassword('ClaveEjemplo2026'), role: 'dependiente' });
     const t = (await call('POST', '/api/auth/login', { email: 'med@ejemplo.do', password: 'ClaveEjemplo2026' })).b.token;
     const td = (await call('POST', '/api/auth/login', { email: 'dep@ejemplo.do', password: 'ClaveEjemplo2026' })).b.token;
+    // Sesión: 25 horas para médicos (fotos de recetas durante el día), 8 para los demás.
+    const horas = (tk) => Math.round((JSON.parse(Buffer.from(tk.split('.')[0], 'base64url').toString()).exp - Date.now() / 1000) / 3600);
+    assert.equal(horas(t), 25); assert.equal(horas(td), 8);
     assert.equal((await call('POST', '/api/medico/aporte-tipo', { tipo: 'mensual' }, td)).s, 403);
     assert.equal((await call('POST', '/api/medico/aporte-tipo', { tipo: 'otro' }, t)).s, 422);
     assert.equal((await call('POST', '/api/medico/aporte-tipo', { tipo: 'mensual' }, t)).b.tipo, 'mensual', 'sin ficha: la crea y guarda el tipo');

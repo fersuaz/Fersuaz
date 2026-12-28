@@ -318,7 +318,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Seguridad de acceso (20/12/2026): código al correo (opcional) y entrada con Face ID o huella.
   const dosF = createDosFactores({ store, data, correo, secreto: sessionSecret, ahora: now ?? (() => new Date()) });
   const llaves = createLlaves({ data, store, secreto: sessionSecret, origenes: allowedOrigins, rpId: rpDe(allowedOrigins, webauthnRpId), ahora: now ?? (() => new Date()) });
-  const sesion = async (u) => ({ user: { ...publico(u), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(u) }, token: signSession({ sub: u.id, role: u.role }, sessionSecret) });
+  // Médicos (28/12/2026): la sesión dura 25 horas para tomar fotos de recetas durante el día sin volver a entrar.
+  // Los demás, 8 horas. Cualquiera puede cerrar la sesión cuando quiera.
+  const HORAS_SESION = (role) => (role === 'medico' ? 25 : 8);
+  const sesion = async (u) => ({ user: { ...publico(u), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(u) }, token: signSession({ sub: u.id, role: u.role }, sessionSecret, HORAS_SESION(u.role) * 3600) });
   // [método, patrón, manejador(ctx), { auth, limite }]
   const R = [];
   const ruta = (m, p, h, o = {}) => R.push([m, typeof p === 'string' ? new RegExp(`^${p}$`) : p, h, { auth: true, ...o }]);
