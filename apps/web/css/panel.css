@@ -3296,3 +3296,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .acc-buscar input:focus-visible { outline: 3px solid var(--celeste, #3085AC); outline-offset: 1px; }
 .acc-buscar .btn { min-height: 48px; }
 .acc-cuenta td, .acc-cuenta td * { white-space: normal; overflow-wrap: anywhere; }
+
+/* Reporte de pagos simplificado (28/12/2026): tarjetas, reporte y lo demás plegado abajo. */
+.fr-mes { display: grid; gap: .3rem; max-width: 14rem; margin: .25rem 0 1rem; }
+.fr-mes span { font-weight: 500; font-size: .9rem; }
+.fr-mas { display: grid; gap: .75rem; margin-top: 1.25rem; }
+.fr-plegable { padding: 0; }
+.fr-plegable > summary { cursor: pointer; padding: 1rem 1.25rem; font-weight: 600; color: var(--marino); list-style-position: inside; }
+.fr-plegable[open] > summary { border-bottom: 1px solid var(--linea); }
+.fr-plegable > :not(summary) { margin-left: 1.25rem; margin-right: 1.25rem; }
+.fr-plegable > :last-child { margin-bottom: 1.25rem; }
+.fr-plegable > summary { display: list-item; }
+.kpi-cifras + .fr-tabla { margin-top: 1.25rem; }
+.lote-pagos.fr-plegable { display: block; }

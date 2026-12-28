@@ -9551,9 +9551,9 @@ async function cajaLotePagos() {
     h('div', { class: 'lote-cuando', role: 'radiogroup', 'aria-label': 'Cuándo se envía' }, opcion('lote', 'Con el lote', 'El primer día laboral de cada mes, cuando el lote queda armado.'), opcion('lote_y_pago', 'Con el lote y al pagar', 'También cuando finanzas registra pagos en lote, con lo que quedó pendiente.')),
     h('div', { class: 'acciones' }, h('span', { class: 'hint' }, ultimo),
       h('button', { class: 'btn-sec', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const r = await api('POST', '/api/finanzas/lote/envio/prueba'); aviso(r.enviados ? `Prueba enviada a ${fmtN.format(r.enviados)} correo(s).` : r.motivo === 'sin_correos' ? 'Agrega al menos un correo.' : 'El envío de correos no está activo.', r.enviados ? 'ok' : 'error'); } catch (er) { aviso(er.message, 'error'); } b.disabled = false; } }, 'Enviar una prueba ahora')));
-  return h('section', { class: 'tarjeta lote-pagos', 'aria-labelledby': 'lote-t' },
-    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'lote-t' }, l.titulo),
-      h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('pdf') }, 'Descargar PDF'), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('xlsx') }, 'Descargar Excel'))),
+  // Plegado (28/12/2026): las cifras ya están en las tarjetas de arriba; aquí quedan las descargas para el banco.
+  return h('details', { class: 'tarjeta lote-pagos fr-plegable' }, h('summary', {}, `${l.titulo}: descargar para el banco`),
+    h('div', { class: 'acciones', style: 'margin:.75rem 0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('pdf') }, 'Descargar PDF'), h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => bajar('xlsx') }, 'Descargar Excel (una hoja por banco)')),
     t.listos ? [
       h('dl', { class: 'fr-com-cifras' }, cifra('Listos para pagar', t.listos, RD(t.netoListos)), cifra('Con cuenta completa', t.completos, `${RD(t.netoCompletos)} · se pueden pagar`), cifra('Pendientes de cuenta', t.pendientes, `${RD(t.netoPendientes)} · esperan su cuenta`, t.pendientes > 0)),
       h('div', { class: 'fr-avance', role: 'img', 'aria-label': `${pct} % con la cuenta completa` }, h('span', { style: `width:${pct}%` })),
@@ -9569,22 +9569,18 @@ V.finReporte = async () => {
   const mes = estado === 'pagado' ? (param('mes') || mesActual()) : (param('mes') || null);
   const r = await api('GET', `/api/finanzas/reporte?${new URLSearchParams({ estado, tipo, ...(mes ? { mes } : {}) })}`);
   const ir = (cambios) => irA('finReporte', { estado, tipo, ...(mes ? { mes } : {}), ...cambios });
-  const selTipo = h('select', { id: 'fr-tipo', 'aria-label': 'Tipo de pago' }, ...TIPOS.map(([v, l]) => h('option', { value: v }, l))); selTipo.value = tipo;
-  selTipo.addEventListener('change', () => ir({ tipo: selTipo.value }));
   const selMes = h('input', { type: 'month', id: 'fr-mes', value: mes ?? '', max: mesActual(), 'aria-label': estado === 'pagado' ? 'Mes de pago' : 'Mes (opcional)' });
   selMes.addEventListener('change', () => ir({ mes: selMes.value || undefined }));
-  const filtros = h('div', { class: 'fr-filtros' },
-    h('label', { class: 'fr-campo' }, h('span', {}, 'Tipo'), selTipo),
-    h('label', { class: 'fr-campo' }, h('span', {}, estado === 'pagado' ? 'Mes de pago' : 'Mes (vacío = todo)'), selMes));
+  // El tipo se filtra en la tabla (Tipo: cualquiera); aquí solo el mes, que pide datos al servidor.
+  const filtros = h('label', { class: 'fr-campo fr-mes' }, h('span', {}, estado === 'pagado' ? 'Mes de pago' : 'Mes (vacío = todos)'), selMes);
 
   // 1. Comisiones: lo vendido (volumen aprobado) no es lo que se paga. Se paga la comisión.
   const s = r.resumen ?? { porTipo: [], volumen: 0, comisiones: 0, pagado: 0, pendiente: 0, recetas: 0 };
   const lineas = s.porTipo.filter((x) => x.tipo !== 'Aportes a médicos');
   const avance = s.comisiones > 0 ? Math.min(100, Math.round((s.pagado / s.comisiones) * 100)) : 0;
   const pctNota = (() => { const ps = [...new Set(r.items.filter((x) => x.pct != null).map((x) => x.pct))]; return ps.length === 1 ? `${fmtN.format(ps[0])} % de lo aprobado` : 'Según el % de cada farmacia o dependiente'; })();
-  const comisiones = h('section', { class: 'tarjeta fr-com', 'aria-labelledby': 'fr-com-t' },
-    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-com-t' }, 'Comisiones de farmacias y dependientes'),
-      h('p', { class: 'hint' }, mes ? `Mes: ${nombreMesLargo(mes)}` : 'Todos los meses')),
+  const comisiones = h('details', { class: 'tarjeta fr-com fr-plegable' },
+    h('summary', {}, `Resumen de comisiones de farmacias y dependientes (${mes ? nombreMesLargo(mes) : 'todos los meses'})`),
     lineas.length ? [
       h('dl', { class: 'fr-com-cifras' },
         h('div', { class: 'fr-cifra' }, h('dt', {}, 'Volumen aprobado'), h('dd', {}, RD(s.volumen)), h('p', {}, `${fmtN.format(s.recetas)} reporte(s) y voucher(s) aprobados`)),
@@ -9599,11 +9595,13 @@ V.finReporte = async () => {
 
   // 2. Transferencias: a quién, a qué cuenta y cuánto.
   const t = r.totales;
+  // Solo las tarjetas necesarias (28/12/2026): cuánto se debe, cuánto se puede pagar ya, quién no tiene cuenta y cuánto se pagó.
   const cifras = h('dl', { class: 'rejilla kpi-cifras' },
     kpi({ pagado: 'Transferido', por_pagar: 'A transferir ahora', por_venir: 'Por venir', todo: 'Total que se debe' }[estado], RD(t.neto), `${fmtN.format(t.cantidad)} pago(s)`, { destacada: true }),
-    estado === 'todo' ? kpi('Listo para transferir', RD(r.items.filter((x) => x.estado === 'por_pagar').reduce((a, x) => a + x.neto, 0)), `${fmtN.format(r.items.filter((x) => x.estado === 'por_pagar').length)} pago(s)`) : null,
-    kpi('ISR retenido', RD(t.isr), 'Solo aportes a médicos'),
-    kpi('Sin cuenta de banco', fmtN.format(t.sinCuenta), t.sinCuenta ? 'No se les puede transferir todavía' : 'Todos tienen cuenta'));
+    estado === 'todo' ? kpi('Listo para transferir', RD(r.items.filter((x) => x.estado === 'por_pagar' && x.conCuenta).reduce((a, x) => a + x.neto, 0)), `${fmtN.format(r.items.filter((x) => x.estado === 'por_pagar' && x.conCuenta).length)} pago(s) con cuenta`) : null,
+    t.sinCuenta ? kpi('Sin cuenta de banco', fmtN.format(t.sinCuenta), 'No se les puede transferir todavía') : null,
+    t.isr ? kpi('ISR retenido', RD(t.isr), 'Solo aportes a médicos') : null,
+    estado !== 'pagado' && s.comisiones > 0 ? kpi('Comisiones pagadas', RD(s.pagado), `${avance} % del total`) : null);
   const porBanco = r.items.length ? h('details', { class: 'fr-banco' }, h('summary', {}, 'Ver totales por banco'),
     tabla([{ t: 'Banco', v: (x) => x.banco }, { t: 'Pagos', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Neto', num: true, v: (x) => h('strong', {}, RD(x.neto)) }], r.porBanco, ['', ''])) : null;
   const sub = (x) => (x ? h('small', { style: 'display:block;color:var(--texto-2)' }, x) : null);
@@ -9694,9 +9692,9 @@ V.finReporte = async () => {
   const nombreArch = `pagos-${estado === 'pagado' ? `pagados-${mes}` : estado.replace('_', '-')}${tipo === 'todos' ? '' : `-${tipo}`}`;
   const tituloArch = `${estado === 'pagado' ? `Pagos de ${nombreMesLargo(mes)}` : { todo: 'Todo lo que se debe', por_pagar: 'Pagos listos para transferir', por_venir: 'Pagos por venir' }[estado]}${tipo === 'todos' ? '' : `: ${TIPOS.find(([v]) => v === tipo)[1]}`}`;
   const transferir = h('section', { class: 'tarjeta fr-tabla', 'aria-labelledby': 'fr-tr-t' },
-    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Transferencias'),
+    h('div', { class: 'fr-com-cab' }, h('h2', { id: 'fr-tr-t' }, 'Reporte de transferencias'),
       segmentos('Qué pagos', [['todo', 'Todo lo que se debe'], ['por_pagar', 'Listos para pagar'], ['por_venir', 'Por venir'], ['pagado', 'Pagados']], estado, (id) => irA('finReporte', { estado: id, tipo, ...(id === 'pagado' ? { mes: mes || mesActual() } : {}) }))),
-    cifras, porBanco,
+    filtros,
     puedeExcluir && r.items.length ? h('div', { class: 'acciones fr-sel' },
       h('label', { class: 'check', for: 'fr-todo' }, marcarTodo, h('span', {}, `Marcar todo (${fmtN.format(todos.length)})`)),
       puedePagar ? btnPagar : null, btnExcluir,
@@ -9704,8 +9702,8 @@ V.finReporte = async () => {
     tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch , resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para pagar uno por uno, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   const lote = estado !== 'pagado' ? await cajaLotePagos() : null;
-  return vista('Reporte de pagos', 'Todo a quien FERSUAZ le debe: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado, no el monto vendido). Arriba, el resumen de comisiones; abajo, a quién transferir y a qué cuenta. Abrir este reporte queda registrado.',
-    filtros, lote, comisiones, transferir, excluidosCaja);
+  return vista('Reporte de pagos', 'A quién le debe FERSUAZ, a qué cuenta y cuánto: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado). Abrir este reporte queda registrado.',
+    cifras, transferir, h('div', { class: 'fr-mas' }, lote, porBanco ? h('details', { class: 'tarjeta fr-plegable' }, h('summary', {}, 'Totales por banco'), porBanco.lastChild) : null, comisiones, excluidosCaja));
 };
 V.finPendientes = async () => {
   const d = await api('GET', '/api/finanzas/panel');
