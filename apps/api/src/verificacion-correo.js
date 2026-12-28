@@ -6,6 +6,7 @@ import { AuthError } from './auth.js';
 import { hashPassword } from './security.js';
 import { errorClave } from './validation.js';
 import { explicarSes } from './correo.js';
+import { codigoQueCoincide } from './codigos.js';
 import { marco as marcoBase, boton, esc, MARCA_EXTRA_TEXTO } from './correo-marco.js';
 
 export const VENCE_MIN = 15;
@@ -122,7 +123,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     }
     if (previos.length >= MAX_POR_HORA) throw new AuthError(429, 'Pediste muchos códigos seguidos. Espera una hora e intenta de nuevo.');
     // Los códigos anteriores dejan de servir: solo vale el último.
-    for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
+    // Pedir otro código ya no anula el anterior: los 3 más recientes sirven mientras no venzan (codigos.js).
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     const nueva = await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null });
     const m = correoCodigo({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo, sitio, enlace: nueva?.id ? enlace('cuenta', nueva.id) : null });
@@ -144,19 +145,20 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     const codigo = String(codigoTexto ?? '').replace(/\D/g, '');
     if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigo: 'Escribe los 6 números del código.' });
     const t = ahora().toISOString();
-    const vivo = (await data.list('codigosCorreo', { userId: u.id }))
+    const vivos = (await data.list('codigosCorreo', { userId: u.id }))
       .filter((x) => de(x, 'verificar') && !x.usadoEn && x.correo === u.email && x.expira > t)
-      .sort((a, b) => momento(b) - momento(a))[0];
+      .sort((a, b) => momento(b) - momento(a));
+    const vivo = vivos[0];
     if (!vivo) throw new AuthError(410, 'El código venció o ya no es válido. Pide uno nuevo.');
     if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.');
-    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huella(u.id, codigo), 'hex');
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    const acierto = codigoQueCoincide(vivos, huella(u.id, codigo));
+    if (!acierto) {
       const intentos = (vivo.intentos ?? 0) + 1;
       await data.update('codigosCorreo', vivo.id, { intentos });
       const quedan = MAX_INTENTOS - intentos;
       throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigo: 'Código incorrecto.' });
     }
-    await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+    for (const x of vivos) await data.update('codigosCorreo', x.id, { usadoEn: t }); // ya confirmó: ninguno queda vivo
     return confirmado(u, t);
   }
   async function confirmado(u, t, via = 'codigo') {
@@ -182,7 +184,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     const ultimo = previos.sort((a, b) => momento(b) - momento(a))[0];
     // Límites sin revelar nada: si pide muy seguido, se responde igual y no se envía otro.
     if ((ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) || previos.length >= MAX_POR_HORA) return { mensaje: GENERICO };
-    for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
+    // Pedir otro código ya no anula el anterior: los 3 más recientes sirven mientras no venzan (codigos.js).
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo, 'clave'), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, proposito: 'clave' });
     try { await correo.enviar({ para: u.email, ...correoRecuperar({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo, sitio }) }); }
@@ -200,17 +202,18 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     const malo = () => new AuthError(410, 'El código no es válido o ya venció. Pide uno nuevo.');
     if (!u || u.status !== 'activo') throw malo();
     const t = ahora().toISOString();
-    const vivo = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'clave') && !x.usadoEn && x.correo === u.email && x.expira > t).sort((a, b) => momento(b) - momento(a))[0];
+    const vivos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => de(x, 'clave') && !x.usadoEn && x.correo === u.email && x.expira > t).sort((a, b) => momento(b) - momento(a));
+    const vivo = vivos[0];
     if (!vivo) throw malo();
     if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.');
-    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huella(u.id, codigo, 'clave'), 'hex');
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    const acierto = codigoQueCoincide(vivos, huella(u.id, codigo, 'clave'));
+    if (!acierto) {
       const intentos = (vivo.intentos ?? 0) + 1;
       await data.update('codigosCorreo', vivo.id, { intentos });
       const quedan = MAX_INTENTOS - intentos;
       throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigo: 'Código incorrecto.' });
     }
-    await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+    for (const x of vivos) await data.update('codigosCorreo', x.id, { usadoEn: t });
     // Recibir el código prueba que el correo es suyo: también queda verificado.
     await store.updateUser(u.id, { passwordHash: await hashPassword(String(nueva)), debeCambiarClave: false, ...(u.correoVerificadoEn ? {} : { correoVerificadoEn: t }) });
     await store.addAudit({ actorId: u.id, action: 'clave_recuperada', entity: 'user', entityId: u.id });
@@ -233,7 +236,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
       throw new AuthError(429, `Ya te enviamos un código. Puedes pedir otro en ${s} segundos.`, { codigoCorreo: `Puedes pedir otro en ${s} segundos.` });
     }
     if (previos.length >= MAX_POR_HORA) throw new AuthError(429, 'Pediste muchos códigos seguidos. Espera una hora e intenta de nuevo.', { codigoCorreo: 'Pediste muchos códigos. Espera una hora.' });
-    for (const x of previos) if (!x.usadoEn) await data.update('codigosRegistro', x.id, { usadoEn: 'reemplazado' });
+    // Pedir otro código ya no anula el anterior: los 3 más recientes sirven mientras no venzan (codigos.js).
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     const fila = await data.insert('codigosRegistro', { correo: email, hash: huellaReg(email, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, verificadoEn: null });
     try { await correo.enviar({ para: email, ...correoCodigo({ nombre: String(nombre ?? '').trim().split(' ')[0] || 'Hola', codigo, sitio, registro: true, enlace: enlace('registro', fila.id) }) }); }
@@ -253,18 +256,20 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     if (!codigo && (await delCorreo(email)).some((x) => x.verificadoEn && x.via === 'enlace' && !x.cuentaId)) return { verificado: true };
     if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigoCorreo: 'Escribe los 6 números del código.' });
     const t = ahora().toISOString();
-    const vivo = (await delCorreo(email)).find((x) => !x.usadoEn && x.expira > t);
+    const vivos = (await delCorreo(email)).filter((x) => !x.usadoEn && x.expira > t);
+    const vivo = vivos[0];
     if (!vivo) throw new AuthError(410, 'El código venció o ya no es válido. Pide uno nuevo.', { codigoCorreo: 'El código venció. Pide uno nuevo.' });
     if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigoCorreo: 'Pide un código nuevo.' });
-    const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huellaReg(email, codigo), 'hex');
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    const acierto = codigoQueCoincide(vivos, huellaReg(email, codigo));
+    if (!acierto) {
       const intentos = (vivo.intentos ?? 0) + 1;
       await data.update('codigosRegistro', vivo.id, { intentos });
       const quedan = MAX_INTENTOS - intentos;
       const m = quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.';
       throw new AuthError(422, m, { codigoCorreo: m });
     }
-    await data.update('codigosRegistro', vivo.id, { usadoEn: t, verificadoEn: t });
+    await data.update('codigosRegistro', acierto.id, { usadoEn: t, verificadoEn: t });
+    for (const x of vivos) if (x.id !== acierto.id) await data.update('codigosRegistro', x.id, { usadoEn: t });
     return { verificado: true };
   }
   /**
