@@ -292,12 +292,16 @@ export function createMedicos({ data, audit, lector, users }) {
     const finales = [];
     for (const l of lugares) {
       if (!l.nuevo) { finales.push(l); continue; }
-      const { x } = await lugarDeRegistro(l, user.id);
-      finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
+      // Un lugar nuevo que no se pueda guardar no debe tumbar el registro: la ficha (con su tipo de aporte) se crea igual,
+      // y el médico lo agrega después en Mi perfil (28/12/2026: así se perdió el aporte elegido de algunos médicos).
+      try {
+        const { x } = await lugarDeRegistro(l, user.id);
+        finales.push({ establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio });
+      } catch (e) { console.error('Lugar nuevo del registro no guardado:', e.message); }
     }
     const munis = new Set(finales.map((l) => l.municipio));
     const existente = fichaPrevia(await data.list('medicos'), user.fullName, munis);
-    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, ...(sexo === 'F' ? { tratamiento: 'Dra.' } : sexo === 'M' ? { tratamiento: 'Dr.' } : {}), establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio };
+    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, ...(sexo === 'F' ? { tratamiento: 'Dra.' } : sexo === 'M' ? { tratamiento: 'Dr.' } : {}), establecimientoId: finales[0]?.establecimientoId ?? null, centro: finales[0]?.nombre ?? null, provincia: finales[0]?.provincia ?? POR_CONFIRMAR, municipio: finales[0]?.municipio ?? POR_CONFIRMAR };
     const m = existente ? await data.update('medicos', existente.id, base) : await data.insert('medicos', { nombre: limpiarNombre(user.fullName).nombre, ...base, estado: 'pendiente', fuente: 'registro', creadoPor: user.id });
     await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length, aporteSolicitado } });
     return m;

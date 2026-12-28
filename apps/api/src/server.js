@@ -888,6 +888,18 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const tour = createTour({ data, now: now ?? (() => new Date()) });
   ruta('GET', '/api/tour', async ({ me }) => tour.ver(me));
   ruta('POST', '/api/tour', async ({ me, body }) => tour.guardar(me, body ?? {}));
+  // El médico sin tipo de aporte lo elige él mismo (28/12/2026). Si ya tiene uno, el cambio lo hace la gestión.
+  ruta('POST', '/api/medico/aporte-tipo', async ({ me, body }) => {
+    if (me.role !== 'medico' || me.status !== 'activo') throw new AuthError(403, 'Solo para médicos.');
+    const t = String(body?.tipo ?? '').trim().toLowerCase();
+    if (!['anual', 'mensual', 'rango'].includes(t)) throw new AuthError(422, 'Revisa el campo marcado.', { tipo: 'Elige anual, mensual o por rango.' });
+    let m = await medicos.deCuenta(me.id);
+    if (!m) { m = await data.insert('medicos', { nombre: me.fullName, usuarioId: me.id, especialidad: 'Por confirmar', provincia: 'Por confirmar', municipio: 'Por confirmar', estado: 'validado', fuente: 'registro', creadoPor: me.id }); }
+    if (m.aporteSolicitado || m.aporteConfirmado) throw new AuthError(409, 'Ya tienes un tipo de aporte. Para cambiarlo, pídelo a la gerencia desde Mi perfil.');
+    await data.update('medicos', m.id, { aporteSolicitado: t });
+    await store.addAudit({ actorId: me.id, action: 'medico_aporte_elegido', entity: 'medico', entityId: m.id, after: { aporteSolicitado: t } });
+    return { tipo: t };
+  });
   ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.deCuenta(me.id); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
   ruta('POST', '/api/medico/perfil', async ({ me, body }) => {
     const item = await medicos.actualizarMiPerfil(me, body ?? {});
