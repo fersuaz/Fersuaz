@@ -2363,7 +2363,8 @@ V.aportesCloseUp = async () => {
     { t: 'Estado', filtro: true, f: (x) => ESTADO[x.estado][1], v: (x) => [h('span', { class: `chip ${ESTADO[x.estado][0]}` }, ESTADO[x.estado][1]), x.conCuenta ? null : sub('Sin cuenta en el portal')] },
     { t: '', v: (x) => (cu.puedeEditar ? h('button', { class: x.reporte ? 'btn-sec btn-peq' : 'btn btn-peq', type: 'button', onclick: () => registrarCloseUp(x, cu) }, x.reporte ? (x.estado === 'enviado' ? 'Ver o cambiar' : 'Ver o enviar') : 'Registrar') : '') },
   ];
-  const medicos = [filtroMes(mes, 'aportesCloseUp', { sec: 'medicos' }),
+  // Acceso visible al archivo de Close-Up (28/12/2026): antes solo se llegaba con el enlace directo.
+  const medicos = [['administrador', 'gerencia'].includes(yo.role) ? h('div', { class: 'acciones', style: 'margin:0 0 1rem' }, h('a', { class: 'btn', href: '#closeUp' }, 'Cargar archivo de Close-Up')) : null, filtroMes(mes, 'aportesCloseUp', { sec: 'medicos' }),
     !cu.categorias.length ? h('div', { class: 'aviso', role: 'note' }, 'Primero configura las categorías (C1 a C7) en la pestaña Configuración.') : null,
     (pend.items ?? []).length ? h('div', { class: 'aviso' }, `${fmtN.format(pend.items.length)} médico(s) registrado(s) todavía no están en ningún aporte. `, h('a', { href: '#aportes?tipo=anual&sec=asignar' }, 'Ver por asignar')) : null,
     cu.items.length ? tabla(cols, cu.items, ['', ''], { porPagina: 20, buscar: 'Buscar médico, especialidad o lugar…', exportar: { nombre: `aportes-closeup-${mes}`, titulo: `Aportes y Close Up de ${nombreMesRep(mes)}` } })
@@ -9691,25 +9692,25 @@ V.finReporte = async () => {
       document.querySelectorAll('.fr-elegir').forEach((o) => { if (o !== c && o.dataset.clave === x.beneficiarioClave) o.checked = c.checked; }); pintarSel(); });
     c.dataset.clave = x.beneficiarioClave; return c;
   };
-  const excluidosCaja = puedeExcluir && r.excluidos.length ? h('details', { class: 'tarjeta fr-excluidos' }, h('summary', {}, `Excluidos del pago (${fmtN.format(r.excluidos.length)})`),
+  const excluidosCaja = puedeExcluir && r.excluidos.length ? h('details', { class: 'tarjeta fr-excluidos fr-plegable' }, h('summary', {}, `Excluidos del pago (${fmtN.format(r.excluidos.length)})`),
     tabla([{ t: 'Beneficiario', v: (x) => x.nombre }, { t: 'Tipo', v: (x) => ({ dependiente: 'Dependiente', farmacia: 'Farmacia', medico: 'Médico' }[x.tipo]) }, { t: 'Motivo', v: (x) => x.motivo },
       { t: 'Excluyó', v: (x) => [x.porNombre ?? '—', sub(fecha(String(x.fecha).slice(0, 10)))] },
       { t: '', v: (x) => h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (!(await confirmar(`¿Devolver a ${x.nombre} al pago?`, 'Vuelve a salir en el reporte y en Por pagar con todo lo que se le debe.', { okTexto: 'Devolver al pago' }))) return; await api('POST', `/api/finanzas/excluidos/${x.clave}/devolver`); aviso(`${x.nombre} volvió al reporte de pagos.`); router(); } }, 'Devolver al pago') }],
     r.excluidos, ['', '']), h('p', { class: 'hint' }, 'Lo que se les debe sigue guardado: al devolverlos vuelve a aparecer completo.')) : null;
   const cols = [
-    ...(puedeExcluir ? [{ t: 'Elegir', v: casilla, exportar: false }] : []),
-    { t: 'Tipo', v: (x) => x.tipoNombre },
+    ...(puedeExcluir ? [{ t: 'Elegir', v: casilla, exportar: false, clase: 'fr-c-elegir' }] : []),
+    { t: 'Tipo', v: (x) => x.tipoNombre, clase: 'fr-c-tipo' },
     { t: 'Beneficiario', v: (x) => [h('button', { type: 'button', class: 'btn-enlace fr-benef', title: 'Ver perfil, teléfono y cuenta', onclick: () => perfilBeneficiario(x) }, x.beneficiario), sub(x.detalle)] },
-    { t: 'Período', v: (x) => x.periodo },
-    { t: 'Cargado', v: (x) => (x.fechaCarga ? fecha(x.fechaCarga) : '—') },
-    { t: 'Aprobado', v: (x) => (x.fechaAprobacion ? fecha(x.fechaAprobacion) : '—') },
-    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : x.estado === 'por_venir' ? [h('span', { class: 'chip' }, 'Por venir'), sub(x.cuando)] : [h('span', { class: 'chip pendiente' }, 'Listo para pagar'), h('a', { class: 'btn btn-peq fr-pagar', href: `#finPorPagar?sec=${x.tipo === 'medico' ? 'medicos' : x.tipo === 'farmacia' ? 'farmacias' : 'dependientes'}` }, 'Pagar')]) },
+    { t: 'Período', v: (x) => x.periodo, clase: 'fr-c-periodo' },
+    { t: 'Cargado', v: (x) => (x.fechaCarga ? fecha(x.fechaCarga) : '—'), clase: 'fr-c-fecha' },
+    { t: 'Aprobado', v: (x) => (x.fechaAprobacion ? fecha(x.fechaAprobacion) : '—'), clase: 'fr-c-fecha' },
+    { t: 'Pagado', v: (x) => (x.fechaPago ? fecha(x.fechaPago) : x.estado === 'por_venir' ? [h('span', { class: 'chip' }, 'Por venir'), sub(x.cuando)] : [h('span', { class: 'chip pendiente' }, 'Listo para pagar'), h('a', { class: 'btn btn-peq fr-pagar', href: `#finPorPagar?sec=${x.tipo === 'medico' ? 'medicos' : x.tipo === 'farmacia' ? 'farmacias' : 'dependientes'}` }, 'Pagar')]), clase: 'fr-c-pagado' },
     { t: 'Volumen aprobado', num: true, v: (x) => (x.ventas != null ? RD(x.ventas) : '—') },
     { t: '%', num: true, v: (x) => (x.pct != null ? `${fmtN.format(x.pct)} %` : '—') },
     { t: 'Banco', v: (x) => x.banco ?? h('button', { type: 'button', class: 'chip pendiente fr-sin', title: 'Agregar la cuenta', onclick: () => perfilBeneficiario(x) }, 'Sin cuenta: agregar') },
     { t: 'Tipo de cuenta', v: (x) => x.tipoCuenta ?? '—' },
     { t: 'Número de cuenta', v: (x) => (x.numero ? h('span', { class: 'fr-num' }, x.numero) : '—') },
-    { t: 'Titular', v: (x) => x.titular ?? '—' },
+    { t: 'Titular', v: (x) => x.titular ?? '—', clase: 'fr-c-titular' },
     { t: 'Cédula o RNC', v: (x) => x.identificacion ?? '—' },
     { t: 'Bruto', num: true, v: (x) => RD(x.monto) },
     { t: 'ISR', num: true, v: (x) => (x.isr ? RD(x.isr) : '—') },
@@ -9726,7 +9727,7 @@ V.finReporte = async () => {
       h('label', { class: 'check', for: 'fr-todo' }, marcarTodo, h('span', {}, `Marcar todo (${fmtN.format(todos.length)})`)),
       puedePagar ? btnPagar : null, btnExcluir,
       h('small', { class: 'hint' }, puedePagar ? 'Marca los beneficiarios (o todo) y paga de una vez, o exclúyelos del pago. Solo se paga lo listo y con cuenta de banco.' : 'Marca la casilla de cada beneficiario que no se debe pagar.')) : null,
-    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { exportar: { nombre: nombreArch, titulo: tituloArch , resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
+    tabla(cols, r.items, estado === 'pagado' ? ['No hay pagos en ese mes', 'Elige otro mes o tipo.'] : ['No hay pagos en este filtro', 'Aquí aparecen los aportes a médicos, las comisiones de dependientes y los reportes de farmacia que se deben.'], { buscar: 'Buscar beneficiario, farmacia, banco o cuenta…', exportar: { nombre: nombreArch, titulo: tituloArch, resumen: (fs) => [['Total del volumen aprobado', RD(fs.reduce((a, x) => a + (Number(x.ventas) || 0), 0))], ['Total de beneficiarios', fmtN.format(new Set(fs.map((x) => `${x.tipo}|${x.beneficiario}`)).size)], [estado === 'pagado' ? 'Total transferido' : 'Total de comisiones y pagos a pagar', RD(fs.reduce((a, x) => a + (Number(x.neto) || 0), 0))]]}, porPagina: 10 }),
     estado !== 'pagado' && r.items.length ? h('p', { class: 'hint' }, 'Para pagar uno por uno, ve a ', h('a', { href: '#finPorPagar' }, 'Por pagar'), '. Lo acumulado de las dependientes ("Acumulado hasta hoy") se puede pagar el mismo día; lo que se apruebe después empieza de cero. Sin cuenta de banco no se puede transferir: agrégala con "Sin cuenta: agregar".') : null);
   const lote = estado !== 'pagado' ? await cajaLotePagos() : null;
   return vista('Reporte de pagos', 'A quién le debe FERSUAZ, a qué cuenta y cuánto: médicos (aportes), dependientes y farmacias (comisión sobre lo aprobado). Abrir este reporte queda registrado.',
