@@ -10,7 +10,7 @@ import { createComercial } from './comercial.js';
 import { createViaticos, COMBUSTIBLE_LABEL } from './viaticos.js';
 import { SinMapas, crearMapas } from './mapas.js';
 import { createTerritorio, provinciaOficial, municipioOficial } from './territorio.js';
-import { normalizeName, leerCoordenadas, tratamientoPorSexo } from './validation.js';
+import { normalizeName, normalizePhone, leerCoordenadas, tratamientoPorSexo } from './validation.js';
 import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
 import { createMarketing } from './marketing.js';
@@ -554,6 +554,27 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/cargo$/, async ({ me, p, body }) => ({ item: await inicio.cambiarCargo(me, p[1], String(body?.cargo ?? ''), { audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m) }) }));
+  // Editar los datos de una dependiente o encargado (28/12/2026): nombre, correo, teléfono y sexo. Solo administración y gerencia.
+  ruta('POST', /^\/api\/usuarios\/([\w-]+)\/datos$/, async ({ me, p, body }) => {
+    if (!['administrador', 'gerencia'].includes(me.role) || me.status !== 'activo') throw new AuthError(403, 'Solo la administración o la gerencia editan dependientes.');
+    const u = await store.findUserById(p[1]);
+    if (!u || u.role !== 'dependiente') throw new AuthError(404, 'Esa dependiente no existe.');
+    const e = {}; const patch = {};
+    if (body?.fullName !== undefined) { const n = normalizeName(body.fullName); if (n.split(' ').filter((x) => x.length > 1).length < 2) e.fullName = 'Escribe nombre y apellido.'; else patch.fullName = n; }
+    if (body?.phone !== undefined) { const t = normalizePhone(body.phone); if (t && !/^(\+?1)?(809|829|849)\d{7}$/.test(t)) e.phone = 'Usa un teléfono dominicano de 10 dígitos (809, 829 o 849).'; else if (t) patch.phone = t; }
+    if (body?.email !== undefined) {
+      const c = String(body.email ?? '').trim().toLowerCase();
+      if (c && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)) e.email = 'Escribe un correo válido.';
+      else if (c && c !== String(u.email ?? '').toLowerCase()) { const otro = await store.findUserByEmail(c); if (otro && otro.id !== u.id) e.email = 'Ese correo ya es de otra cuenta.'; else patch.email = c; }
+    }
+    if (body?.sexo !== undefined && body.sexo !== null && body.sexo !== '') { if (!['F', 'M'].includes(body.sexo)) e.sexo = 'Elige femenino o masculino.'; else patch.sexo = body.sexo; }
+    if (Object.keys(e).length) throw new AuthError(422, 'Revisa los campos marcados.', e);
+    if (!Object.keys(patch).length) return { item: { id: u.id } };
+    const antes = Object.fromEntries(Object.keys(patch).map((k) => [k, u[k] ?? null]));
+    await store.updateUser(u.id, patch);
+    await store.addAudit({ actorId: me.id, action: 'dependiente_editada', entity: 'user', entityId: u.id, before: { ...antes, email: antes.email ? '(antes)' : null }, after: { campos: Object.keys(patch) } });
+    return { item: { id: u.id, cambios: Object.keys(patch) } };
+  });
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/farmacia$/, async ({ me, p, body }) => ({ item: await inicio.ligarFarmacia(me, p[1], body?.farmaciaId, (e) => store.addAudit(e)) }));
   ruta('GET', '/api/auth/pending', async ({ me }) => {
     const pend = (await store.listUsersByStatus('pendiente_aprobacion')).map(publico).filter((u) => u.id !== me.id);
