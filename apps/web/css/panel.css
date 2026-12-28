@@ -3316,3 +3316,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .btn-volver:focus-visible { outline: 3px solid var(--celeste, #3085AC); outline-offset: 2px; }
 .btn-volver span { font-size: 1.05rem; line-height: 1; }
 .pm-id p.pm-donde { color: #fff; font-weight: 600; }
+/* Opciones con círculo dentro de diálogos (28/12/2026): el círculo no se estira. */
+dialog .pe-roles { grid-template-columns: 1fr; }
+dialog .pe-rol { align-items: flex-start; padding: .7rem .9rem; }
+dialog .pe-rol input[type="radio"] { appearance: auto; -webkit-appearance: radio; flex: none; width: 18px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; margin: .15rem 0 0 !important; border: 0; box-shadow: none; }
+dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }

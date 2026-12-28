@@ -5070,11 +5070,38 @@ V.solicitudes = async () => {
     try { await api('POST', `/api/usuarios/${d.id}/farmacia`, { farmaciaId: sel.value }); } catch (e) { alert(e.message); }
     router();
   };
+  // Editar dependiente (28/12/2026): sus datos y su cargo. El encargado carga el reporte de ventas de la farmacia (Excel o PDF).
+  const editarDep = async (d) => {
+    const dlg = $('#dialogo'); $('#dialogo-titulo').textContent = `Editar a ${d.nombre}`;
+    const campo = (id, label, input) => h('div', { class: 'field' }, h('label', { for: id }, label), input, h('p', { class: 'error', id: `${id}-e`, 'aria-live': 'polite' }));
+    const nom = h('input', { id: 'ed-nombre', value: d.nombre ?? '', autocomplete: 'off' });
+    const cor = h('input', { id: 'ed-correo', type: 'email', value: d.email ?? '', autocomplete: 'off' });
+    const tel = h('input', { id: 'ed-tel', type: 'tel', value: d.telefono ?? '', autocomplete: 'off', placeholder: '809-000-0000' });
+    const sexo = h('select', { id: 'ed-sexo' }, h('option', { value: '' }, 'Sin indicar'), h('option', { value: 'F', selected: d.sexo === 'F' }, 'Femenino'), h('option', { value: 'M', selected: d.sexo === 'M' }, 'Masculino'));
+    const cargoSel = h('div', { class: 'pe-roles', role: 'radiogroup', 'aria-label': 'Cargo' }, ...[['Dependiente', 'Dependiente: carga los vouchers de cada venta'], ['Encargado', 'Encargado de farmacia: carga el reporte de ventas de la farmacia (Excel o PDF)']].map(([v, t]) =>
+      h('label', { class: 'pe-rol', style: 'min-height:56px' }, h('input', { type: 'radio', name: 'ed-cargo', value: v, checked: d.cargo === v }), h('span', {}, t))));
+    $('#dialogo-cuerpo').replaceChildren(campo('ed-nombre', 'Nombre completo', nom), campo('ed-correo', 'Correo', cor), campo('ed-tel', 'Teléfono', tel), campo('ed-sexo', 'Sexo', sexo),
+      h('div', { class: 'field' }, h('span', { class: 'etiqueta', style: 'display:block;font-weight:500;margin-bottom:.4rem' }, 'Cargo en la farmacia'), cargoSel),
+      h('p', { class: 'hint' }, 'Si cambias el correo, la persona lo confirma de nuevo con un código. El cambio de cargo se le avisa.'));
+    $('#dialogo-ok').textContent = 'Guardar cambios'; dlg.showModal();
+    const ok = await new Promise((res) => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }));
+    if (!ok) return;
+    try {
+      await sinAviso(() => api('POST', `/api/usuarios/${d.id}/datos`, { fullName: nom.value, email: cor.value, phone: tel.value, sexo: sexo.value || null }));
+      const cargo = cargoSel.querySelector('input:checked')?.value;
+      if (cargo && cargo !== d.cargo) await sinAviso(() => api('POST', `/api/usuarios/${d.id}/cargo`, { cargo }));
+      aviso(cargo && cargo !== d.cargo ? `Guardado. ${d.nombre} ahora es ${cargo === 'Encargado' ? 'encargado de farmacia: verá «Cargar reporte» al entrar' : 'dependiente: vuelve a cargar vouchers'}.` : 'Cambios guardados.', 'ok');
+      router();
+    } catch (e) {
+      const f = e.fields ?? {};
+      aviso(Object.keys(f).length ? Object.values(f).join(' ') : e.message, 'error');
+    }
+  };
   const tablaDepsDe = (lista) => tabla([
     { t: 'Dependiente', v: (d) => [d.nombre, d.cargo === 'Encargado' ? h('span', { class: 'chip ok', style: 'margin-left:.4rem' }, 'Encargado: sube el reporte') : d.encargada ? h('span', { class: 'chip pendiente', style: 'margin-left:.4rem' }, 'Subió reportes') : null, d.escrita ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Escribió: ${d.escrita}`) : null] },
     { t: 'Farmacia', v: (d) => d.farmacia ? [d.farmacia.nombre, h('small', { style: 'display:block;color:var(--texto-2)' }, [d.farmacia.sector, d.farmacia.municipio, d.farmacia.provincia].filter(Boolean).join(', '))] : h('span', { class: 'chip pendiente' }, 'Sin ligar') },
     { t: 'Cuenta de banco', v: (d) => cuentas[d.id] ? [cuentas[d.id].bancoNombre, h('small', { style: 'display:block;color:var(--texto-2)' }, `${cuentas[d.id].tipoNombre}, ${cuentas[d.id].numero}`)] : h('span', { class: 'chip pendiente' }, 'Sin cuenta') },
-    { t: '', v: (d) => yo.role !== 'finanzas' ? h('div', { class: 'acciones', style: 'margin:0' }, h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar farmacia' : 'Ligar'),
+    { t: '', v: (d) => yo.role !== 'finanzas' ? h('div', { class: 'acciones', style: 'margin:0' }, ['administrador', 'gerencia'].includes(yo.role) ? h('button', { class: 'btn btn-peq', type: 'button', onclick: () => editarDep(d) }, 'Editar') : null, h('button', { class: 'btn-sec btn-peq', onclick: () => ligar(d) }, d.farmacia ? 'Cambiar farmacia' : 'Ligar'),
       ['administrador', 'gerencia'].includes(yo.role) ? h('button', { class: 'btn-sec btn-peq', onclick: async () => {
         const nuevo = d.cargo === 'Encargado' ? 'Dependiente' : 'Encargado';
         if (!(await confirmar(`Cambiar a ${nuevo}`, nuevo === 'Encargado' ? `${d.nombre} verá «Cargar reporte» para subir el reporte de ventas de la farmacia (PDF o Excel) y dejará de cargar vouchers. Se le avisa.` : `${d.nombre} volverá a cargar vouchers y dejará de subir el reporte de ventas. Se le avisa.`, { okTexto: `Sí, cambiar a ${nuevo}` }))) return;
