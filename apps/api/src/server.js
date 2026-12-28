@@ -603,7 +603,15 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('GET', /^\/api\/establecimientos\/([\w-]+)\/medicos$/, async ({ me, p }) => centroMed.listar(me, p[1]));
   ruta('POST', /^\/api\/establecimientos\/([\w-]+)\/medicos$/, async ({ me, p, body }) => centroMed.agregar(me, p[1], body ?? {}));
   ruta('POST', /^\/api\/establecimientos\/([\w-]+)\/medicos\/leer$/, async ({ me, p, body }) => centroMed.leer(me, p[1], body?.archivo), { limite: 9 * 1024 * 1024 });
-  ruta('GET', '/api/catalogo/medicos', async () => ({ items: await medicos.listar(), especialidades: medicos.especialidades(), iaActiva: medicos.iaActiva() }));
+  ruta('GET', '/api/catalogo/medicos', async ({ me }) => {
+    let items = await medicos.listar();
+    // Acceso a la plataforma (solo quien revisa accesos): sin cuenta, activa, esperando aprobación o inactiva.
+    if (me.status === 'activo' && ['administrador', 'gerencia', 'supervisor'].includes(me.role)) {
+      const cuentas = new Map((await store.listUsers()).map((u) => [u.id, u]));
+      items = items.map((m) => { const u = m.usuarioId ? cuentas.get(m.usuarioId) : null; return { ...m, acceso: !u ? 'sin_cuenta' : u.status, accesoLogin: u ? (u.email ?? u.username ?? null) : null }; });
+    }
+    return { items, especialidades: medicos.especialidades(), iaActiva: medicos.iaActiva() };
+  });
   ruta('POST', '/api/catalogo/medicos', async ({ me, body }) => { const r = await medicos.registrar(me, body ?? {}); return [r.accion === 'creado' ? 201 : 200, r]; });
   // Repetidos antes de la ruta con id, para que "repetidos" no se lea como un id de médico.
   ruta('GET', '/api/catalogo/medicos/repetidos', async ({ me }) => medicosDup.listar(me));
