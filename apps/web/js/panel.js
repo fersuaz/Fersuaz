@@ -98,12 +98,15 @@ function aviso(texto, tipo = 'ok') {
   zona.append(caja);
   setTimeout(() => caja.remove(), tipo === 'error' ? 9000 : 5000);
 }
-async function api(method, path, body) {
+async function api(method, path, body, { tiempo = 0, msgTiempo = null } = {}) {
   if (!API) throw new ApiError(0, { error: 'El panel todavía no está conectado al servidor.' });
   let r;
+  // Con `tiempo` (ms), una solicitud que no responde se corta con un mensaje claro en vez de quedarse cargando.
+  const corte = tiempo ? new AbortController() : null; const reloj = corte ? setTimeout(() => corte.abort(), tiempo) : null;
   try {
-    r = await fetch(API + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token()}` }, body: body && JSON.stringify(body) });
-  } catch { throw new ApiError(0, { error: 'No pudimos conectar con el servidor. Revisa tu conexión.' }); }
+    r = await fetch(API + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token()}` }, body: body && JSON.stringify(body), signal: corte?.signal });
+  } catch { throw new ApiError(0, { error: corte?.signal.aborted ? (msgTiempo ?? 'El servidor tardó demasiado en responder. Intenta de nuevo.') : 'No pudimos conectar con el servidor. Revisa tu conexión.' }); }
+  finally { clearTimeout(reloj); }
   if (r.status === 401) { salir(); throw new ApiError(401, { error: 'Tu sesión terminó.' }); }
   const data = await r.json().catch(() => ({}));
   // La administración activó la verificación del correo mientras la persona estaba dentro: se le muestra la pantalla del código.
@@ -11211,14 +11214,17 @@ async function cajaArchivoCloseUp() {
     if (!f) { aviso('Elige el archivo de Close-Up (.xls o .xlsx).', 'error'); return; }
     if (!/\.xlsx?$/i.test(f.name)) { aviso('El archivo debe ser el Excel de Close-Up (.xls o .xlsx).', 'error'); return; }
     if (f.size > 60 * 1024 * 1024) { aviso('El archivo pesa más de 60 MB.', 'error'); return; }
-    boton.disabled = true; estado.textContent = 'Leyendo el archivo… puede tardar hasta un minuto.';
+    boton.disabled = true; boton.setAttribute('aria-busy', 'true'); estado.textContent = `Preparando el archivo (${(f.size / 1048576).toFixed(1)} MB)…`;
     try {
       // Se envía comprimido: un .xls de 35 MB viaja en unos 7 MB.
       const gz = 'CompressionStream' in window ? await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob() : null;
-      const r = await api('POST', '/api/closeup/cargas', { archivo: await archivoB64(gz ?? f), nombre: f.name, ...(gz ? { comprimido: 'gzip' } : {}) });
+      const b64 = await archivoB64(gz ?? f);
+      estado.textContent = `Enviando y leyendo el archivo (${((gz ?? f).size / 1048576).toFixed(1)} MB). Suele tardar menos de un minuto; no cierres esta página.`;
+      const r = await api('POST', '/api/closeup/cargas', { archivo: b64, nombre: f.name, ...(gz ? { comprimido: 'gzip' } : {}) },
+        { tiempo: 4 * 60 * 1000, msgTiempo: 'El archivo no terminó de leerse en 4 minutos. Vuelve a intentarlo con el archivo tal como sale de Close-Up (sin abrirlo ni guardarlo de nuevo en Excel). Si sigue igual, revisa Errores del sistema.' });
       location.hash = `#closeUpCarga?id=${r.carga.id}`;
     }
-    catch (e) { estado.textContent = ''; aviso(e.message, 'error'); } finally { boton.disabled = false; }
+    catch (e) { estado.textContent = e.message; aviso(e.message, 'error'); } finally { boton.disabled = false; boton.removeAttribute('aria-busy'); }
   } }, 'Leer archivo');
   return h('section', { class: 'tarjeta cu-archivo' },
     h('h2', {}, 'Archivo completo de Close-Up'),

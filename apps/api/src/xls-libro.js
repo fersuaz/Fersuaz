@@ -108,10 +108,11 @@ export function recorrerXls(buf, alFila) {
 }
 
 /** Tabla de texto compartido (SST), con cadenas que pueden partirse entre registros CONTINUE. */
-function leerSst(trozos, out) {
+export function leerSst(trozos, out) {
   let t = 0; let b = trozos[0]; let i = 8;
   const total = b.readUInt32LE(4);
-  const sig = () => { t++; b = trozos[t]; i = 0; };
+  // Sin más trozos el texto está incompleto: se corta con un error claro en vez de quedarse dando vueltas.
+  const sig = () => { if (t + 1 >= trozos.length) throw new Error('El texto del .xls está incompleto o dañado.'); t++; b = trozos[t]; i = 0; };
   const byte = () => { if (i >= b.length) sig(); return b[i++]; };
   const u16 = () => { const x = byte(); return x | (byte() << 8); };
   const u32 = () => (u16() | (u16() << 16)) >>> 0;
@@ -124,6 +125,8 @@ function leerSst(trozos, out) {
       if (i >= b.length) { sig(); flags = b[i++]; } // al continuar, el primer byte dice si el resto es de 1 o 2 bytes
       const ancho = flags & 1 ? 2 : 1;
       const caben = Math.min(quedan, Math.floor((b.length - i) / ancho));
+      // Un trozo que termina a medio carácter no avanza: se pasa al siguiente (antes se quedaba en un ciclo sin fin y colgaba el servidor).
+      if (caben === 0) { sig(); flags = b[i++]; continue; }
       s += ancho === 2 ? b.toString('utf16le', i, i + caben * 2) : b.toString('latin1', i, i + caben);
       i += caben * ancho; quedan -= caben;
     }
