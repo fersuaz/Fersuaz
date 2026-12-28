@@ -2364,7 +2364,7 @@ V.aportesCloseUp = async () => {
     { t: '', v: (x) => (cu.puedeEditar ? h('button', { class: x.reporte ? 'btn-sec btn-peq' : 'btn btn-peq', type: 'button', onclick: () => registrarCloseUp(x, cu) }, x.reporte ? (x.estado === 'enviado' ? 'Ver o cambiar' : 'Ver o enviar') : 'Registrar') : '') },
   ];
   // Acceso visible al archivo de Close-Up (28/12/2026): antes solo se llegaba con el enlace directo.
-  const medicos = [['administrador', 'gerencia'].includes(yo.role) ? h('div', { class: 'acciones', style: 'margin:0 0 1rem' }, h('a', { class: 'btn', href: '#closeUp' }, 'Cargar archivo de Close-Up')) : null, filtroMes(mes, 'aportesCloseUp', { sec: 'medicos' }),
+  const medicos = [h('div', { class: 'fila-herramientas' }, filtroMes(mes, 'aportesCloseUp', { sec: 'medicos' }), ['administrador', 'gerencia'].includes(yo.role) ? h('a', { class: 'btn', href: '#closeUp' }, 'Cargar archivo de Close-Up') : null),
     !cu.categorias.length ? h('div', { class: 'aviso', role: 'note' }, 'Primero configura las categorías (C1 a C7) en la pestaña Configuración.') : null,
     (pend.items ?? []).length ? h('div', { class: 'aviso' }, `${fmtN.format(pend.items.length)} médico(s) registrado(s) todavía no están en ningún aporte. `, h('a', { href: '#aportes?tipo=anual&sec=asignar' }, 'Ver por asignar')) : null,
     cu.items.length ? tabla(cols, cu.items, ['', ''], { porPagina: 20, buscar: 'Buscar médico, especialidad o lugar…', exportar: { nombre: `aportes-closeup-${mes}`, titulo: `Aportes y Close Up de ${nombreMesRep(mes)}` } })
@@ -4579,8 +4579,8 @@ async function verAdjunto(clave, lista = null, opciones = {}) {
 }
 function filtroMes(mes, ruta, extra, { futuro = false } = {}) {
   const inp = h('input', { type: 'month', value: mes, id: 'filtro-mes', max: futuro ? null : mesActual() });
-  inp.addEventListener('change', () => { location.hash = `#${ruta}?mes=${inp.value}${extra ? `&${extra()}` : ''}`; });
-  return h('div', { class: 'field', style: 'max-width:14rem' }, h('label', { for: 'filtro-mes' }, 'Mes'), inp);
+  inp.addEventListener('change', () => { const mas = typeof extra === 'function' ? extra() : extra ? new URLSearchParams(extra).toString() : ''; location.hash = `#${ruta}?mes=${inp.value}${mas ? `&${mas}` : ''}`; });
+  return h('div', { class: 'field filtro-mes' }, h('label', { for: 'filtro-mes' }, 'Mes'), inp);
 }
 V.alertas = async () => {
   const mes = new URLSearchParams(location.hash.split('?')[1]).get('mes') || mesActual();

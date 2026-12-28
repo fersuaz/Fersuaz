@@ -3344,3 +3344,24 @@ dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
 @media (max-width: 760px) {
   .fr-tabla td.fr-c-periodo, .fr-tabla td.fr-c-titular, .fr-tabla td.fr-c-tipo, .fr-tabla td:has(> .celda > .fr-benef) { min-width: 0; }
 }
+/* Barras de tabla compactas (28/12/2026): buscador, filtros y exportar en una sola fila; el conteo debajo, pequeño.
+   Aplica a todas las tablas largas del panel. */
+.tabla-larga { gap: .6rem; }
+.tabla-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .6rem .75rem; }
+.tabla-barra .tabla-buscar { flex: 1 1 18rem; max-width: 30rem; min-height: 44px; }
+.tabla-barra .tabla-filtro-campo { flex: 0 1 14rem; min-width: 11rem; }
+.tabla-barra .tabla-filtro { width: 100%; max-width: none; min-height: 44px; text-overflow: ellipsis; }
+.tabla-barra .tabla-limpiar { flex: 0 0 auto; }
+.tabla-barra .exportar { order: 5; margin-left: auto; flex-wrap: nowrap; }
+.tabla-barra .tabla-estado { order: 10; flex-basis: 100%; font-size: .82rem; }
+.tabla-barra .exportar .btn-sec { min-height: 40px; white-space: nowrap; }
+.field.filtro-mes { max-width: 14rem; margin: 0 0 .75rem; }
+.field.filtro-mes input { min-height: 44px; }
+@media (max-width: 640px) {
+  .tabla-barra .tabla-buscar, .tabla-barra .tabla-filtro-campo { flex: 1 1 100%; max-width: none; min-width: 0; }
+  .tabla-barra .exportar { margin-left: 0; flex-wrap: wrap; }
+}
+.fila-herramientas { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .75rem 1rem; margin: 0 0 .75rem; }
+.fila-herramientas .field.filtro-mes { margin: 0; }
+.fila-herramientas > .btn { min-height: 44px; }
+@media (max-width: 640px) { .fila-herramientas > .btn { width: 100%; justify-content: center; } }
