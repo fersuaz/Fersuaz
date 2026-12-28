@@ -4,6 +4,7 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { AuthError } from './auth.js';
 import { verifyPassword } from './security.js';
 import { marco, MARCA_EXTRA_TEXTO } from './correo-marco.js';
+import { codigoQueCoincide } from './codigos.js';
 
 export const VENCE_MIN = 15; // al menos 10 minutos (pedido el 28/12/2026): igual que el código de verificación
 export const MAX_INTENTOS = 5;
@@ -37,7 +38,7 @@ export function createDosFactores({ store, data, correo, secreto, ahora = () => 
     const ultimo = previos.sort((a, b) => momento(b) - momento(a))[0];
     if (ultimo && t - momento(ultimo) < ESPERA_REENVIO_S * 1e3) throw new AuthError(429, `Ya te enviamos un código. Puedes pedir otro en ${Math.ceil((ESPERA_REENVIO_S * 1e3 - (t - momento(ultimo))) / 1e3)} segundos.`);
     if (previos.length >= 8) throw new AuthError(429, 'Pediste muchos códigos seguidos. Espera una hora e intenta de nuevo.');
-    for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
+    // Pedir otro código ya no anula el anterior: los 3 más recientes sirven mientras no venzan (codigos.js).
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, proposito: 'entrar' });
     try { await correo.enviar({ para: u.email, ...correoCodigoEntrada({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo }) }); }
@@ -59,7 +60,7 @@ export function createDosFactores({ store, data, correo, secreto, ahora = () => 
       if (!f || f.tipo !== 'codigo' || f.usadoEn || new Date(f.expira) < ahora()) throw new AuthError(401, 'El tiempo para poner el código venció. Vuelve a escribir tu contraseña.');
       return f;
     },
-    async reenviar(d) { const f = await this.desafioDe(d); const u = await store.findUserById(f.userId); if (!u || u.status !== 'activo') throw new AuthError(401, 'Vuelve a escribir tu contraseña.'); await enviarCodigo(u); return { enviadoA: enmascarar(u.email), venceMin: VENCE_MIN }; },
+    async reenviar(d) { const f = await this.desafioDe(d); const u = await store.findUserById(f.userId); if (!u || u.status !== 'activo') throw new AuthError(401, 'Vuelve a escribir tu contraseña.'); await enviarCodigo(u); await data.update('desafiosAcceso', f.id, { expira: new Date(ahora().getTime() + VENCE_MIN * 60e3).toISOString() }); /* el código nuevo tiene sus 15 minutos completos */ return { enviadoA: enmascarar(u.email), venceMin: VENCE_MIN }; },
     /** Segundo paso: el código. Devuelve la persona si es correcto. */
     async confirmar(d, codigoTexto) {
       const f = await this.desafioDe(d);
@@ -68,11 +69,11 @@ export function createDosFactores({ store, data, correo, secreto, ahora = () => 
       const u = await store.findUserById(f.userId);
       if (!u || u.status !== 'activo') throw new AuthError(403, 'Tu cuenta no está activa. Contacta al administrador.');
       const t = ahora().toISOString();
-      const vivo = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => x.proposito === 'entrar' && !x.usadoEn && x.expira > t).sort((a, b) => momento(b) - momento(a))[0];
+      const vivos = (await data.list('codigosCorreo', { userId: u.id })).filter((x) => x.proposito === 'entrar' && !x.usadoEn && x.expira > t).sort((a, b) => momento(b) - momento(a));
+      const vivo = vivos[0];
       if (!vivo) throw new AuthError(410, 'El código venció. Pide uno nuevo.');
       if ((vivo.intentos ?? 0) >= MAX_INTENTOS) throw new AuthError(429, 'Fallaste el código demasiadas veces. Vuelve a escribir tu contraseña.');
-      const a = Buffer.from(vivo.hash, 'hex'); const b = Buffer.from(huella(u.id, codigo), 'hex');
-      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      if (!codigoQueCoincide(vivos, huella(u.id, codigo))) {
         const intentos = (vivo.intentos ?? 0) + 1;
         await data.update('codigosCorreo', vivo.id, { intentos });
         if (intentos >= MAX_INTENTOS) await data.update('desafiosAcceso', f.id, { usadoEn: t });
@@ -80,7 +81,7 @@ export function createDosFactores({ store, data, correo, secreto, ahora = () => 
         const quedan = MAX_INTENTOS - intentos;
         throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Vuelve a escribir tu contraseña.', { codigo: 'Código incorrecto.' });
       }
-      await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+      for (const x of vivos) await data.update('codigosCorreo', x.id, { usadoEn: t });
       await data.update('desafiosAcceso', f.id, { usadoEn: t });
       await store.addAudit({ actorId: u.id, action: 'ingreso', entity: 'user', entityId: u.id, after: { metodo: 'clave_y_codigo' } });
       return u;
