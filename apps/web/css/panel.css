@@ -3372,3 +3372,13 @@ dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
 .ap-avanzado > summary:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 6px; }
 .ap-avanzado[open] > summary { border-bottom: 1px solid var(--linea); margin-bottom: .75rem; }
 .ap-avanzado[open] { padding-bottom: 1rem; }
+/* Barra de progreso de la carga de Close-Up (28/12/2026). */
+.cu-prog { margin: .75rem 0 .25rem; max-width: 40rem; }
+.cu-prog-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; font-size: .9rem; margin-bottom: .4rem; }
+.cu-prog-paso { font-weight: 600; color: var(--marino); }
+.cu-prog-tiempo { color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.cu-prog-barra { height: .75rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--linea); overflow: hidden; }
+.cu-prog-relleno { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #003463, #3085AC); transition: width .25s linear; }
+.cu-prog.error .cu-prog-relleno { background: #C0462C; }
+.cu-prog.error .cu-prog-paso { color: #C0462C; }
+@media (prefers-reduced-motion: reduce) { .cu-prog-relleno { transition: none; } }
