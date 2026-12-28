@@ -1966,7 +1966,15 @@ function formConfigAporte(tipo, cfg, meds, recargar) {
       num('isrPct', 'Retención ISR %', c.isrPct ?? 15, '(15 % por defecto; 0 = no se retiene)'),
     ].filter(Boolean)),
     tipo !== 'anual' ? h('p', { class: 'hint' }, 'Día de pago: la 4.ª semana del mes siguiente (del 22 al 28), igual para todos. Solo se paga si el aporte está activo' + (tipo === 'rango' ? ' y cumplió la meta de recetas.' : '.')) : null,
-    tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
+    // Mensual = monto fijo por médico (28/12/2026). Las categorías con máximo quedan como opción avanzada, plegada.
+    tipo === 'mensual' ? [h('div', { class: 'aviso ap-fijo', role: 'note' }, h('strong', {}, 'Monto fijo por médico. '),
+      'Cada médico de aporte mensual cobra el monto que se le pone en su ficha (en el detalle del aporte del médico, botón «Cambiar de modalidad»). ',
+      'Igual carga sus recetas y ve su Close Up cada mes: sirven para darle seguimiento, no cambian su monto.'),
+      h('details', { class: 'ap-avanzado', open: (c.categorias ?? []).some((x) => Number(x.monto) > 0) || undefined },
+        h('summary', {}, 'Opcional: pagar por % de Close Up en vez de monto fijo'),
+        h('p', { class: 'hint' }, 'Solo si pones un máximo a alguna categoría, el mensual se paga por medicamento según su % de prescripción (40 % → 40 % del máximo). Si dejas los máximos vacíos, se paga el monto fijo de cada médico.'),
+        cats, h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría'))]
+    : tipo !== 'rango' ? [h('h3', { class: 'rev-sub' }, 'Categorías (C1 a C7)'), h('p', { class: 'hint' }, tipo === 'anual'
       ? 'El monto es una vez por medicamento en el ciclo, y se paga al completar la meta si el medicamento llegó a sus meses mínimos (si no, pasa al ciclo siguiente). Cada medicamento paga el mismo % del máximo de su categoría que su % de prescripción en Close Up (40 % → 40 % del máximo; solo el 100 % paga todo). Las mismas categorías alimentan Close Up y las metas.'
       : 'Con máximo por categoría: cada mes, cada medicamento elegible paga el mismo % del máximo que su % de prescripción (40 % → 40 % del máximo). Sin máximos: el médico recibe su monto mensual fijo. Si ningún medicamento cumple aún sus meses mínimos, se difiere hasta cumplirlos.'), cats,
     h('button', { type: 'button', class: 'btn-sec btn-peq', onclick: () => filaCat() }, 'Agregar categoría')]
@@ -2394,7 +2402,7 @@ V.aportesCloseUp = async () => {
   const tipoCfg = APORTE_TIPOS.some(([t]) => t === q.tipo) ? q.tipo : 'anual';
   const [cfg, meds] = q.sec === 'config' ? await Promise.all([api('GET', `/api/aportes/config/${tipoCfg}`), medicamentos()]) : [null, null];
   const config = q.sec === 'config' ? [h('div', { class: 'kpi-ver', style: 'margin-top:0' }, h('span', { class: 'kpi-etq' }, 'Modalidad'), segmentos('Modalidad de aporte', APORTE_TIPOS, tipoCfg, (t) => irA('aportesCloseUp', { sec: 'config', tipo: t }))),
-    h('p', { class: 'hint' }, 'Las categorías alimentan Close Up, el pago a médicos y las metas de los representantes. Cada medicamento paga el mismo % del máximo de su categoría que su % de prescripción (40 % → 40 %; solo el 100 % paga el máximo).'),
+    tipoCfg === 'mensual' ? null : h('p', { class: 'hint' }, 'Las categorías alimentan Close Up, el pago a médicos y las metas de los representantes. Cada medicamento paga el mismo % del máximo de su categoría que su % de prescripción (40 % → 40 %; solo el 100 % paga el máximo).'),
     ...formConfigAporte(tipoCfg, cfg, meds, () => router())] : [h('p', { class: 'hint' }, 'Cargando…')];
 
   return vistaS('aportesCloseUp', ['medicos', 'pagos', 'programas', 'config'], 'Aportes y Close Up', 'Médicos de aporte, su Close Up del mes, lo que se les debe y las categorías, en un solo lugar.',
@@ -2613,7 +2621,7 @@ async function detalleAporte(id, { soloLectura = false } = {}) {
     h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(p.medico) || 'M'),
     h('div', { class: 'pm-id' }, h('h1', {}, p.medico), h('p', {}, [real(p.especialidad), lugar].filter(Boolean).join(' · ') || 'Médico del programa'),
       h('div', { class: 'pm-chips' }, chipAporte(p.estado), p.medicoConCuenta ? h('span', { class: 'chip ok' }, 'Con cuenta en el portal') : (!soloLectura ? h('span', { class: 'chip pendiente' }, 'Sin cuenta en el portal') : null))),
-    soloLectura && yo.role === 'medico' && p.estadoManual !== 'cerrado' ? h('div', { class: 'pm-acciones' }, h('a', { class: 'btn btn-peq', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec btn-peq', href: '#misRecetas' }, 'Mis recetas')) : null,
+    soloLectura && yo.role === 'medico' && p.estadoManual !== 'cerrado' ? h('div', { class: 'pm-acciones' }, h('a', { class: 'btn btn-peq', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec btn-peq', href: '#misRecetas' }, 'Mis recetas'), h('a', { class: 'btn-sec btn-peq', href: '#miCloseUp' }, 'Mi Close Up')) : null,
     !soloLectura && puedeGestionAportes() ? h('div', { class: 'pm-acciones' },
       h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { if (await editarParticipacion(p.tipo, p)) recargar(); } }, 'Editar'),
       p.estadoManual !== 'cerrado' ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: async () => { const n = await cambiarModalidadAporte(p); if (n) { location.hash = `#aporte?id=${n.id}`; } } }, 'Cambiar de modalidad') : null,

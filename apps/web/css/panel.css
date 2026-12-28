@@ -3365,3 +3365,10 @@ dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
 .fila-herramientas .field.filtro-mes { margin: 0; }
 .fila-herramientas > .btn { min-height: 44px; }
 @media (max-width: 640px) { .fila-herramientas > .btn { width: 100%; justify-content: center; } }
+/* Aporte mensual = monto fijo (28/12/2026). */
+.ap-fijo { margin: 1rem 0; line-height: 1.55; }
+.ap-avanzado { margin: .5rem 0 1rem; border: 1px solid var(--linea); border-radius: 14px; padding: 0 1rem; background: #fff; }
+.ap-avanzado > summary { cursor: pointer; padding: .85rem 0; font-weight: 600; color: var(--marino); }
+.ap-avanzado > summary:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; border-radius: 6px; }
+.ap-avanzado[open] > summary { border-bottom: 1px solid var(--linea); margin-bottom: .75rem; }
+.ap-avanzado[open] { padding-bottom: 1rem; }
