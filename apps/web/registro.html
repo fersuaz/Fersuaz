@@ -84,17 +84,17 @@
       <div id="panel-crear" role="tabpanel" aria-labelledby="tab-crear">
         <form id="registro" novalidate>
           <fieldset>
-            <legend>¿Cuál es tu función?</legend>
+            <legend>¿Quién eres?</legend>
             <div class="role-pick" id="roles">
-              <label><input type="radio" name="role" value="representante" required><span>Representante</span><small>Visitador, PVC, vendedor o promotora</small></label>
-              <label><input type="radio" name="role" value="dependiente"><span>Dependiente</span><small>Trabajo en una farmacia</small></label>
-              <label><input type="radio" name="role" value="medico"><span>Médico</span><small>Cargo mis recetas</small></label>
-              <label><input type="radio" name="role" value="supervisor"><span>Supervisor</span><small>Superviso representantes</small></label>
-              <label><input type="radio" name="role" value="gerencia"><span>Gerencia</span><small>Dirección comercial</small></label>
-              <label><input type="radio" name="role" value="finanzas"><span>Finanzas</span><small>Desembolsos y liquidaciones</small></label>
+              <label><input type="radio" name="role" value="medico" required><span>Médico</span><small>Cargo mis recetas</small></label>
+              <label><input type="radio" name="role" value="dependiente" data-cargo="Dependiente"><span>Dependiente de farmacia</span><small>Cargo los vouchers de cada venta</small></label>
+              <label><input type="radio" name="role" value="dependiente" data-cargo="Encargado"><span>Encargado de farmacia</span><small>Cargo el reporte de ventas en Excel o PDF</small></label>
+              <!-- Solo con ?rol=representante: representantes que la gerencia pre-registró. -->
+              <label id="rol-representante" hidden><input type="radio" name="role" value="representante"><span>Representante</span><small>La gerencia ya me pre-registró</small></label>
             </div>
+            <p class="registro-personal"><strong>¿Trabajas en FERSUAZ?</strong> Representantes, supervisores, gerencia y finanzas no se registran aquí: la gerencia te envía una invitación a tu correo para que elijas tu contraseña.</p>
             <p class="error" id="role-error" role="alert"></p>
-            <div class="cargo-farmacia" data-for="dependiente" hidden>
+            <div class="cargo-farmacia" data-for="cargo-oculto" hidden>
               <p class="cargo-titulo" id="cargo-titulo">¿Cuál es tu cargo en la farmacia?</p>
               <div class="segmentado-cargo" role="radiogroup" aria-labelledby="cargo-titulo" aria-describedby="cargo-error">
                 <label><input type="radio" name="cargo" value="Dependiente"><span>Dependiente</span><small>Cargo los vouchers de cada venta</small></label>

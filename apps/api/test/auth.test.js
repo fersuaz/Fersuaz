@@ -46,11 +46,13 @@ async function withServer(fn) {
 }
 
 test('flujo: registro → pendiente → aprobación → login', () => withServer(async ({ call, store }) => {
-  const reg = await call('POST', '/api/auth/register', { ...base, role: 'representante', position: 'Vendedor' });
-  assert.equal(reg.status, 201); assert.equal(reg.body.user.status, 'pendiente_aprobacion');
-  assert.equal(reg.body.user.passwordHash, undefined);
-
-  assert.equal((await call('POST', '/api/auth/register', { ...base, role: 'finanzas' })).status, 409);
+  // El personal no se registra en la página pública: entra por invitación (27/12/2026).
+  const nop = await call('POST', '/api/auth/register', { ...base, role: 'representante', position: 'Vendedor' });
+  assert.equal(nop.status, 422); assert.match(nop.body.fields.role, /invitación/);
+  assert.equal((await call('POST', '/api/auth/register', { ...base, role: 'finanzas' })).status, 422);
+  // Las solicitudes pendientes que ya existían se siguen aprobando.
+  const pend = await store.createUser({ ...base, password: undefined, role: 'representante', position: 'Vendedor', status: 'pendiente_aprobacion', passwordHash: await hashPassword(base.password) });
+  const reg = { body: { user: pend } };
   assert.equal((await call('POST', '/api/auth/login', { email: base.email, password: base.password })).status, 403);
 
   const sup = await store.createUser({ fullName: 'Sup', email: 'sup@fersuaz.net', role: 'supervisor', status: 'activo', passwordHash: await hashPassword('claveSup1234') });

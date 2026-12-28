@@ -41,6 +41,11 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
         if (medico.errores) throw new AuthError(422, 'Revisa los campos marcados.', { ...(errors ?? {}), ...medico.errores });
       }
       if (!ok) throw new AuthError(422, 'Revisa los campos marcados.', errors);
+      // El personal de FERSUAZ no se registra en la página pública (27/12/2026): entra por invitación de la gerencia.
+      // Excepción: el representante que la gerencia pre-registró (importación del territorio).
+      if (['supervisor', 'gerencia', 'finanzas'].includes(data.role) || (data.role === 'representante' && !(await preregistro?.buscar(data.email, data.role)))) {
+        throw new AuthError(422, 'Revisa los campos marcados.', { role: 'El personal de FERSUAZ entra por invitación de la gerencia. Pídela a tu supervisor o a la gerencia.' });
+      }
       if (await store.findUserByEmail(data.email)) {
         throw new AuthError(409, 'Ya existe una cuenta con ese correo.', { email: 'Este correo ya está registrado. Inicia sesión.' });
       }

@@ -226,8 +226,8 @@ test('SES: firma SigV4 del servicio ses y cuerpo con asunto y HTML', async () =>
 test('notificaciones: una solicitud nueva avisa a quienes pueden aprobar, con campana y correo', async () => {
   const enviados = [];
   const correo = { activo: true, async enviar(m) { enviados.push(m); } };
-  const store = new MemoryStore();
-  const server = createServer(createApp({ store, data: new MemoryData(), files: new MemoryFiles(), correo, sitio: 'https://ejemplo.fersuaz', sessionSecret: 'x'.repeat(40) })).listen(0);
+  const store = new MemoryStore(); const data = new MemoryData();
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), correo, sitio: 'https://ejemplo.fersuaz', sessionSecret: 'x'.repeat(40) })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
@@ -238,11 +238,12 @@ test('notificaciones: una solicitud nueva avisa a quienes pueden aprobar, con ca
     }
     const confirmar = async (email) => { await call('POST', '/api/auth/registro/codigo', { email }); const c = enviados.findLast((m) => m.para === email).asunto.slice(0, 6); await call('POST', '/api/auth/registro/verificar', { email, codigo: c }); };
     await confirmar('rosa@ejemplo.do'); enviados.length = 0;
-    await call('POST', '/api/auth/register', { fullName: 'Rosa Ejemplo', email: 'rosa@ejemplo.do', password: 'ClaveEjemplo2026', role: 'representante', position: 'PVC', acceptsPrivacy: true, phone: '8095550101' });
+    const hosp = await data.insert('establecimientos', { nombre: 'Hospital Ejemplo', tipo: 'hospital', provincia: 'Espaillat', municipio: 'Moca', estado: 'validado', fuente: 'manual' });
+    await call('POST', '/api/auth/register', { fullName: 'Rosa Ejemplo', email: 'rosa@ejemplo.do', password: 'ClaveEjemplo2026', role: 'medico', sexo: 'F', aporteTipo: 'rango', especialidad: 'Medicina general', lugares: [{ establecimientoId: hosp.id }], acceptsPrivacy: true, acceptsTerms: true, phone: '8095550101' });
     await new Promise((r) => setTimeout(r, 50));
     const g = (await call('GET', '/api/notificaciones', null, tok.ger)).body;
     assert.equal(g.sinLeer, 1); assert.equal(g.items[0].enlace, '#solicitudes'); assert.equal(g.items[0].correo, 'enviado');
-    assert.equal((await call('GET', '/api/notificaciones', null, tok.fin)).body.sinLeer, 0, 'finanzas no aprueba representantes');
+    assert.equal((await call('GET', '/api/notificaciones', null, tok.fin)).body.sinLeer, 0, 'finanzas no aprueba médicos');
     assert.equal(enviados.length, 1); assert.equal(enviados[0].para, 'ger@x.do'); assert.match(enviados[0].html, /ejemplo\.fersuaz\/panel\.html#solicitudes/);
     assert.equal((await call('POST', `/api/notificaciones/${g.items[0].id}/leer`, null, tok.fin)).status, 404, 'solo el dueño la marca');
     await call('POST', '/api/notificaciones/leer-todas', null, tok.ger);

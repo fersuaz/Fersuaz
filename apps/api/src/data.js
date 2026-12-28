@@ -22,6 +22,7 @@ export const COLECCIONES = {
   desafiosAcceso: { tabla: 'desafios_acceso', campos: ['hash', 'tipo', 'userId', 'expira', 'usadoEn'], json: [] },
   codigosRegistro: { tabla: 'codigos_registro', campos: ['correo', 'hash', 'expira', 'intentos', 'usadoEn', 'verificadoEn', 'cuentaId', 'via'], json: [] },
   correosSeguros: { tabla: 'correos_seguros', campos: ['userId', 'frase'], json: [] },
+  invitaciones: { tabla: 'invitaciones', campos: ['email', 'nombre', 'telefono', 'rol', 'hash', 'expira', 'estado', 'creadoPor', 'usuarioId', 'enviadoEn'], json: [] },
   configuracion: { tabla: 'configuracion', campos: ['clave', 'valor', 'actualizadoPor'], json: ['valor'] },
   saludEventos: { tabla: 'salud_eventos', campos: ['dia', 'tipo', 'metodo', 'ruta', 'estado', 'ms', 'instancia'], json: [] },
   perfiles: { tabla: 'perfiles_viatico', campos: ['representanteId', 'residencia', 'vehiculo', 'tarifaAlimentacion', 'reembolsoPorKm', 'topeCombustible', 'publico', 'comidaDesglose', 'actualizadoPor'], json: ['residencia', 'vehiculo', 'publico', 'comidaDesglose'] },

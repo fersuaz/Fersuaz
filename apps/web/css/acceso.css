@@ -296,3 +296,6 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 #btn-faceid:hover { background: #E9F0F6; }
 #btn-faceid:focus-visible { outline: 3px solid #3085AC; outline-offset: 2px; }
 #btn-faceid { border-radius: 999px; min-height: 52px; }
+/* Aviso para el personal de FERSUAZ: entra por invitación (27/12/2026). */
+.acceso .registro-personal { margin: .75rem 0 0; padding: .85rem 1rem; background: var(--panel, #E9F0F6); border-radius: 12px; font-size: .92rem; line-height: 1.5; color: var(--tinta, #0F2A44); }
+.acceso .registro-personal strong { display: block; color: var(--marino, #003463); }

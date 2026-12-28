@@ -79,7 +79,7 @@ let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
 /** Llamada que guarda sin el aviso genérico: la pantalla muestra su propio aviso. */
 async function sinAviso(fn) { avisosEnPausa = true; try { return await fn(); } finally { avisosEnPausa = false; accionPendiente = null; } }
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo|revisar|correo-seguro)(\?|$)|\/closeup\/cargas$|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo|revisar|correo-seguro|invitar)(\?|$)|\/closeup\/cargas$|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -10625,7 +10625,7 @@ function menuCompleto(u) {
   if (!G) return [[null, [['inicio', 'Inicio']]]];
   return [
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
-    ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
+    ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ...(['administrador', 'gerencia'].includes(u.role) ? [['personal', 'Personal de FERSUAZ']] : []), ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
     ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos'], ['cuentasImportar', null]] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
@@ -10649,7 +10649,7 @@ const CENTROS_GESTION = [
   ['Inventario', [['inventario', 'Farmacias'], ['invZona', 'Por zona'], ['pasarInventario', 'Pasar'], ['reposicion', 'Reposición'], ['colocar', 'Colocar']]],
   ['Rutas y cronogramas', [['planRuta', 'Plan de ruta'], ['cronogramas', 'Por aprobar'], ['cronogramasEquipo', 'Del equipo'], ['cronogramasTrabajo', 'De trabajo']]],
   ['Viáticos', [['viaticos', 'Presupuestos'], ['perfiles', 'Perfiles'], ['precios', 'Combustible'], ['hoteles', 'Hoteles']]],
-  ['Equipo', [['representantes', 'Representantes'], ['vacacionesEquipo', 'Vacaciones'], ['solicitudes', 'Cuentas']]],
+  ['Equipo', [['representantes', 'Representantes'], ['personal', 'Personal'], ['vacacionesEquipo', 'Vacaciones'], ['solicitudes', 'Cuentas externas']]],
   ['Catálogo', [['catalogo', 'Catálogo'], ['establecimientos', 'Centros']]],
   ['Comunicación', [['calendario', 'Calendario'], ['cumpleanos', 'Cumpleaños'], ['marketing', 'Marketing']]],
   ['Carga de reportes', [['desReportes', 'Reportes']]],
@@ -11945,6 +11945,66 @@ function tarjetaVacaciones() {
 }
 
 /** Vacaciones del equipo (gerencia, administración, supervisores): conteo por grupo, buscador y filtros. */
+// Personal de FERSUAZ por invitación (prototipo aprobado el 27/12/2026): supervisores, finanzas, gerencia y administradores.
+V.personal = async () => {
+  let d; try { d = await api('GET', '/api/personal'); }
+  catch (e) { return vista('Personal de FERSUAZ', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No pudimos cargar el personal'), e.message)); }
+  const ROL_TXT = { supervisor: 'Supervisor', finanzas: 'Finanzas', gerencia: 'Gerencia', administrador: 'Administrador' };
+  const nom = h('input', { id: 'pe-nombre', autocomplete: 'off', placeholder: 'Ejemplo: Luis Gómez' });
+  const cor = h('input', { id: 'pe-correo', type: 'email', autocomplete: 'off', placeholder: 'ejemplo@fersuaz.com' });
+  const tel = h('input', { id: 'pe-tel', type: 'tel', autocomplete: 'off', placeholder: '809-000-0000' });
+  let rol = d.roles[0];
+  const roles = h('div', { class: 'pe-roles', role: 'radiogroup', 'aria-labelledby': 'pe-rol-t' }, ...d.roles.map((r, i) => h('label', { class: 'pe-rol' },
+    h('input', { type: 'radio', name: 'pe-rol', value: r, checked: i === 0, onchange: () => { rol = r; } }), h('span', {}, ROL_TXT[r]))));
+  const err = (id) => h('p', { class: 'error', id: `${id}-error`, 'aria-live': 'polite' });
+  const errs = { nombre: err('pe-nombre'), email: err('pe-correo'), telefono: err('pe-tel'), rol: err('pe-rol') };
+  const res = h('div', { 'aria-live': 'polite' });
+  const enviar = async (sinCorreo, boton) => {
+    Object.values(errs).forEach((x) => { x.textContent = ''; }); [nom, cor, tel].forEach((x) => x.removeAttribute('aria-invalid'));
+    boton.disabled = true;
+    try {
+      const r = await api('POST', '/api/personal/invitar', { nombre: nom.value, email: cor.value, telefono: tel.value, rol, sinCorreo });
+      if (r.credenciales) { mostrarCredenciales(`Acceso de ${r.usuario.nombre}`, r.credenciales, () => router()); return; }
+      aviso(r.enviado ? `Invitación enviada a ${r.invitacion.email}. La verás como "Invitado" hasta que elija su contraseña.` : `La invitación quedó creada, pero el correo no salió: ${r.motivo}`, r.enviado ? 'ok' : 'error');
+      router();
+    } catch (e) {
+      const f = e.fields ?? {};
+      for (const [k, x] of Object.entries(errs)) if (f[k]) x.textContent = f[k];
+      if (f.nombre) nom.setAttribute('aria-invalid', 'true'); if (f.email) cor.setAttribute('aria-invalid', 'true'); if (f.telefono) tel.setAttribute('aria-invalid', 'true');
+      if (!Object.keys(f).length) res.replaceChildren(h('div', { class: 'aviso error' }, e.message));
+      (f.nombre ? nom : f.email ? cor : f.telefono ? tel : boton).focus();
+    } finally { boton.disabled = false; }
+  };
+  const bInv = h('button', { class: 'btn', type: 'button' }, 'Enviar invitación');
+  const bSin = h('button', { class: 'btn-sec', type: 'button' }, 'Sin correo: dar contraseña temporal');
+  bInv.addEventListener('click', () => enviar(false, bInv)); bSin.addEventListener('click', () => enviar(true, bSin));
+  const form = h('section', { class: 'tarjeta pe-form', 'aria-labelledby': 'pe-t' },
+    h('h2', { id: 'pe-t' }, 'Crear usuario del personal'),
+    h('p', { class: 'hint' }, 'Le llega un correo con un enlace para elegir su contraseña. El enlace vence en 7 días y sirve una sola vez.'),
+    h('div', { class: 'field' }, h('label', { for: 'pe-nombre' }, 'Nombre completo'), nom, errs.nombre),
+    h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'pe-correo' }, 'Correo'), cor, errs.email), h('div', { class: 'field' }, h('label', { for: 'pe-tel' }, 'Teléfono (opcional)'), tel, errs.telefono)),
+    h('div', { class: 'field' }, h('span', { class: 'etiqueta', id: 'pe-rol-t' }, 'Rol'), roles, errs.rol),
+    h('p', { class: 'hint' }, yo.role === 'administrador' ? 'Como administrador puedes invitar cualquier rol del personal.' : 'La gerencia invita supervisores y finanzas. Solo el administrador invita gerencia y administradores.'),
+    h('p', { class: 'hint' }, 'Los representantes se agregan en ', h('a', { href: '#representantes' }, 'Representantes'), ' (con su zona y su residencia). Médicos, dependientes y encargados se registran solos en la página pública y salen en ', h('a', { href: '#solicitudes' }, 'Cuentas externas'), '.'),
+    h('div', { class: 'acciones' }, bInv, bSin), res);
+  const accion = (x) => {
+    if (x.tipo !== 'invitacion' || !x.puedeGestionar) return '';
+    const reenv = h('button', { class: 'btn-enlace', type: 'button' }, 'Reenviar');
+    reenv.addEventListener('click', async () => { reenv.disabled = true; try { const r = await sinAviso(() => api('POST', `/api/personal/invitaciones/${x.id}/reenviar`)); aviso(r.enviado ? `Invitación reenviada a ${x.email}. El enlace anterior ya no sirve.` : `No salió el correo: ${r.motivo}`, r.enviado ? 'ok' : 'error'); router(); } catch (e) { aviso(e.message, 'error'); reenv.disabled = false; } });
+    const anu = h('button', { class: 'btn-enlace', type: 'button' }, 'Anular');
+    anu.addEventListener('click', async () => { if (!(await confirmar('Anular invitación', `El enlace que recibió ${x.nombre} deja de servir.`, { okTexto: 'Anular' }))) return; try { await sinAviso(() => api('POST', `/api/personal/invitaciones/${x.id}/anular`)); aviso('Invitación anulada.', 'ok'); router(); } catch (e) { aviso(e.message, 'error'); } });
+    return h('span', { class: 'acciones', style: 'margin:0;flex-wrap:nowrap' }, reenv, anu);
+  };
+  const CHIP = { invitado: ['pendiente', 'Invitado'], vencida: ['alerta', 'Invitación vencida'], activo: ['ok', 'Activo'], inactivo: ['', 'Inactivo'] };
+  const lista = h('section', { class: 'pe-lista', 'aria-labelledby': 'pe-l' }, h('h2', { id: 'pe-l' }, 'Lista del personal'),
+    tabla([
+      { t: 'Nombre', v: (x) => [h('strong', {}, x.nombre), h('small', { style: 'display:block;color:var(--texto-2)' }, x.email ?? (x.usuario ? `Usuario: ${x.usuario}` : 'Sin correo'))] },
+      { t: 'Rol', v: (x) => ROL_TXT[x.rol] ?? x.rol },
+      { t: 'Estado', v: (x) => h('span', { class: `chip ${CHIP[x.estado]?.[0] ?? ''}` }, CHIP[x.estado]?.[1] ?? x.estado) },
+      { t: '', v: accion },
+    ], d.items, ['Todavía no hay personal', 'Invita a la primera persona con el formulario.']));
+  return vista('Personal de FERSUAZ', 'Supervisores, finanzas, gerencia y administradores entran por invitación: no se registran en la página pública.', h('div', { class: 'pe-rejilla' }, form, lista));
+};
 V.vacacionesEquipo = async () => {
   const r = await api('GET', '/api/vacaciones/equipo');
   const st = { q: param('q') || '', grupo: param('grupo') || '', estado: param('estado') || (param('q') ? 'todos' : 'vacaciones'), provincia: '', regresan: '', puesto: '' };
