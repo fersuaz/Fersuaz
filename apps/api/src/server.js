@@ -644,6 +644,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (ex.id === reg.id) throw new AuthError(422, 'Elige otra ficha.', { existenteId: 'Es la misma ficha.' });
     const r = await medicosDup.unirUno(me, ex.id, [reg.id], { cerrarVacias: true });
     // Si la ficha que se conserva aún no tiene aporte, se enlaza con el que eligió el médico.
+    await medicos.asegurarLugares(await data.get('medicos', ex.id)); // su centro pasa a ser su lugar de trabajo
     const part = await aportes.enlazarMedico(await data.get('medicos', ex.id), { actorId: me.id });
     avisar(() => n.notificar(reg.usuarioId, { tipo: 'aporte', titulo: 'Tu cuenta quedó unida a tu ficha', texto: 'El departamento comercial unió tu cuenta con tu ficha de médico. Ya ves tus aportes y tu historial en el portal.', enlace: '#miPerfilMedico' }));
     return { ...r, conservado: ex.id, participacion: part?.id ?? null };
@@ -903,7 +904,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     await store.addAudit({ actorId: me.id, action: 'medico_aporte_elegido', entity: 'medico', entityId: m.id, after: { aporteSolicitado: t } });
     return { tipo: t };
   });
-  ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.deCuenta(me.id); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
+  ruta('GET', '/api/medico/perfil', async ({ me }) => { if (me.role !== 'medico') throw new AuthError(403, 'Solo para médicos.'); const m = await medicos.asegurarLugares(await medicos.deCuenta(me.id)); return { item: m, tratamientoSugerido: m ? tratamientoDe(m) : null, especialidades: medicos.especialidades() }; });
   ruta('POST', '/api/medico/perfil', async ({ me, body }) => {
     const item = await medicos.actualizarMiPerfil(me, body ?? {});
     // Dr. o Dra. también deja el sexo de la cuenta (así todo saludo coincide).

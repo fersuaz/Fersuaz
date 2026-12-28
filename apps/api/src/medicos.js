@@ -301,7 +301,9 @@ export function createMedicos({ data, audit, lector, users }) {
     }
     const munis = new Set(finales.map((l) => l.municipio));
     const existente = fichaPrevia(await data.list('medicos'), user.fullName, munis);
-    const base = { especialidad, lugares: finales, aporteSolicitado, usuarioId: user.id, ...(sexo === 'F' ? { tratamiento: 'Dra.' } : sexo === 'M' ? { tratamiento: 'Dr.' } : {}), establecimientoId: finales[0]?.establecimientoId ?? null, centro: finales[0]?.nombre ?? null, provincia: finales[0]?.provincia ?? POR_CONFIRMAR, municipio: finales[0]?.municipio ?? POR_CONFIRMAR };
+    // Sin lugares (si el nuevo no se pudo guardar) no se borra el centro que la ficha ya tenía.
+    const base = { especialidad, aporteSolicitado, usuarioId: user.id, ...(sexo === 'F' ? { tratamiento: 'Dra.' } : sexo === 'M' ? { tratamiento: 'Dr.' } : {}),
+      ...(finales.length ? { lugares: finales, establecimientoId: finales[0].establecimientoId ?? null, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio } : {}) };
     const m = existente ? await data.update('medicos', existente.id, base) : await data.insert('medicos', { nombre: limpiarNombre(user.fullName).nombre, ...base, estado: 'pendiente', fuente: 'registro', creadoPor: user.id });
     await audit({ actorId: user.id, action: existente ? 'medico_ligado_cuenta' : 'medico_registro', entity: 'medico', entityId: m.id, after: { especialidad, lugares: finales.length, aporteSolicitado } });
     return m;
@@ -323,12 +325,36 @@ export function createMedicos({ data, audit, lector, users }) {
     const patch = { ...(m.estado === 'pendiente' ? { estado: 'validado' } : {}), aporteConfirmado: cambios.aporteConfirmado ?? m.aporteSolicitado ?? null };
     if (cambios.especialidad) patch.especialidad = cambios.especialidad;
     if (cambios.nombre) patch.nombre = limpiarNombre(cambios.nombre).nombre;
-    const out = await data.update('medicos', m.id, patch);
+    const out = await asegurarLugares(await data.update('medicos', m.id, patch));
     await audit({ actorId: cambios.actorId ?? null, action: 'medico_aporte_confirmado', entity: 'medico', entityId: m.id, before: { especialidad: m.especialidad, aporteSolicitado: m.aporteSolicitado ?? null }, after: { especialidad: out.especialidad, aporteConfirmado: out.aporteConfirmado } });
     return out;
   }
   /** Ficha del médico de una cuenta. */
   async function deCuenta(userId) { return (await data.list('medicos')).find((x) => x.usuarioId === userId) ?? null; }
+  /**
+   * Ficha sin lista de lugares pero con su centro (del catálogo, de Close-Up o de un registro antiguo): el centro pasa a ser
+   * su lugar de trabajo, ligado al establecimiento de la base para que la gestión lo vea igual. Si el centro no está en la
+   * base y se conoce su provincia y municipio, se agrega como pendiente (lo valida la gestión). Se guarda una sola vez.
+   */
+  async function asegurarLugares(m) {
+    if (!m || (Array.isArray(m.lugares) && m.lugares.length) || (!m.establecimientoId && !String(m.centro ?? '').trim())) return m;
+    const real = (v) => v && v !== POR_CONFIRMAR && v !== 'Por confirmar';
+    let x = m.establecimientoId ? await data.get('establecimientos', String(m.establecimientoId)).catch(() => null) : null;
+    if (!x && m.centro) {
+      const k = claveLugar(m.centro);
+      const mismos = (await data.list('establecimientos')).filter((e) => e.estado !== 'inactivo' && claveLugar(e.nombre) === k && (!real(m.provincia) || e.provincia === m.provincia) && (!real(m.municipio) || e.municipio === m.municipio));
+      if (mismos.length === 1) [x] = mismos;
+      else if (!mismos.length && real(m.provincia) && real(m.municipio)) {
+        const tipo = /hospital/i.test(m.centro) ? 'hospital' : /consultorio/i.test(m.centro) ? 'consultorio' : 'clinica';
+        try { ({ x } = await lugarDeRegistro({ nombre: normalizeName(m.centro), tipo, provincia: m.provincia, municipio: m.municipio }, m.usuarioId ?? null)); } catch (e) { console.error('Centro de la ficha no guardado como lugar:', e.message); }
+      }
+    }
+    const lugar = x ? { establecimientoId: x.id, nombre: x.nombre, tipo: x.tipo, provincia: x.provincia, municipio: x.municipio }
+      : { nombre: normalizeName(m.centro), provincia: m.provincia ?? POR_CONFIRMAR, municipio: m.municipio ?? POR_CONFIRMAR };
+    const out = await data.update('medicos', m.id, { lugares: [lugar], ...(x ? { establecimientoId: x.id } : {}) });
+    await audit({ actorId: m.usuarioId ?? null, action: 'medico_lugar_desde_centro', entity: 'medico', entityId: m.id, after: { lugar: lugar.nombre, establecimientoId: x?.id ?? null } });
+    return out;
+  }
   /** El médico cambia sus lugares de trabajo y su especialidad. */
   async function actualizarMiPerfil(actor, input = {}) {
     permitir(activo(actor) && actor.role === 'medico', 'Solo el médico cambia su perfil.');
@@ -469,5 +495,5 @@ export function createMedicos({ data, audit, lector, users }) {
   }
 
   return { registrar, unirPorCuenta, editar, listar, leerDocumento, confirmarDocumento, especialidades: () => ESPECIALIDADES, iaActiva: () => Boolean(lector?.activo),
-    lugaresParaRegistro, agregarLugarPublico, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, actualizarMiPerfil };
+    lugaresParaRegistro, agregarLugarPublico, validarRegistro, crearDesdeRegistro, validarDecision, alDecidirCuenta, deCuenta, asegurarLugares, actualizarMiPerfil };
 }
