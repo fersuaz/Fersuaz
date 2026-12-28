@@ -3440,7 +3440,7 @@ async function recetaMedico() {
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId || undefined, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
   const rc = resumenCargas('receta', mias.items ?? []);
-  return vista('Cargar recetas', 'Toma la foto y envíala. El centro y el médico ya están puestos; FERSUAZ revisa los medicamentos.', rc.cuentas, cm.el, rc.ultimas);
+  return vista('Cargar recetas', 'Toma la foto y envíala. El centro y el médico ya están puestos; FERSUAZ revisa los medicamentos. Tu sesión queda abierta hasta 25 horas en este equipo: puedes enviar recetas durante el día sin volver a entrar.', rc.cuentas, cm.el, tarjetaInstalar('Instala la app FERSUAZ: entras con un toque y cargas tus recetas más fácil, directo con la cámara.'), rc.ultimas);
 }
 const ESTADO_RECETA = { pendiente: 'En revisión', aprobada: 'Aprobada', rechazada: 'Declinada' };
 
@@ -9237,6 +9237,14 @@ async function inicioGestion(r) {
     h('div', { class: 'bi-seg' }, seg),
     ...(await vistas[vistaAct]()),
   ];
+}
+
+/** Invitación a instalar la app (no sale si ya está instalada). */
+function tarjetaInstalar(texto) {
+  if (instalada()) return null;
+  return h('section', { class: 'tarjeta mp-instalar' }, h('span', { class: 'lateral-instalar-f', 'aria-hidden': 'true' }, 'F'),
+    h('div', {}, h('h2', {}, 'Más fácil desde la app'), h('p', {}, texto)),
+    h('button', { class: 'btn', type: 'button', onclick: () => instalarApp() }, 'Instalar la app'));
 }
 
 /** El médico que no tiene tipo de aporte (por ejemplo, si su registro falló) lo elige aquí. La gestión lo puede corregir. */
