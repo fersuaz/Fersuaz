@@ -1854,15 +1854,26 @@ td.pr-col-prov .celda { display: block; min-width: 13rem; }
 .metas-form .acciones { margin: 0; }
 
 /* Revisar acceso */
-.acc-form { margin-bottom: 1rem; }
-.acc-buscar { display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap; }
-.acc-buscar .field { flex: 1 1 18rem; max-width: 30rem; margin: 0; }
-.acc-buscar .btn { margin-bottom: 1.4rem; }
-.acc-cuenta { margin-bottom: 1rem; display: grid; gap: .9rem; }
-.acc-cuenta h3 { margin: 0; }
+/* Revisar acceso (modernizado el 28/12/2026): buscador en una fila, tarjeta con avatar y datos en recuadros. */
+.acc-form { margin-bottom: 1rem; display: grid; gap: .5rem; }
+.acc-form h2 { margin: 0; }
+.acc-form > .hint { margin: 0 0 .5rem; max-width: 70ch; }
+.acc-etiqueta { font-weight: 500; }
+.acc-buscar { display: flex; gap: .6rem; align-items: stretch; flex-wrap: wrap; max-width: 40rem; }
+.acc-buscar input { flex: 1 1 16rem; min-width: 0; }
+.acc-buscar .btn { flex: none; min-height: 46px; }
+.acc-form .error:empty { display: none; }
+.acc-cuenta { margin-bottom: 1rem; display: grid; gap: 1rem; }
+.acc-cuenta h3 { margin: 0; overflow-wrap: anywhere; }
 .acc-cuenta h4 { margin: .25rem 0 0; font: 600 .95rem var(--serif); color: var(--marino); }
-.acc-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.acc-cab { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; padding-bottom: 1rem; border-bottom: 1px solid var(--linea); }
+.acc-avatar { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--marino); color: #fff; font: 600 1.05rem var(--serif); }
+.acc-quien { flex: 1 1 12rem; min-width: 0; }
 .acc-cab .hint { margin: .15rem 0 0; }
+.acc-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .6rem; margin: 0; }
+.acc-dato { background: var(--panel); border-radius: 12px; padding: .7rem .9rem; min-width: 0; }
+.acc-dato dt { font-size: .82rem; color: var(--texto-2, #52677A); margin-bottom: .2rem; }
+.acc-dato dd { margin: 0; font-weight: 600; color: var(--tinta, #0F2A44); overflow-wrap: anywhere; line-height: 1.35; }
 .acc-diag ul { margin: .35rem 0 0; padding-left: 1.2rem; }
 .acc-diag li + li { margin-top: .25rem; }
 .acc-parecidos { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
@@ -3281,3 +3292,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pe-rol input { accent-color: var(--marino, #003463); width: 18px; height: 18px; margin: 0; }
 .pe-form .etiqueta { display: block; font-weight: 500; margin-bottom: .4rem; }
 .pe-rol input[type="radio"] { appearance: auto; -webkit-appearance: radio; flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; border: 0; box-shadow: none; }
+.acc-buscar input { min-height: 48px; border-radius: 12px; border: 1.5px solid var(--linea); background: #fff; padding: 0 .9rem; font: inherit; font-size: 1rem; color: var(--tinta); }
+.acc-buscar input:focus-visible { outline: 3px solid var(--celeste, #3085AC); outline-offset: 1px; }
+.acc-buscar .btn { min-height: 48px; }
+.acc-cuenta td, .acc-cuenta td * { white-space: normal; overflow-wrap: anywhere; }
