@@ -11204,33 +11204,75 @@ V.closeUp = async () => {
 };
 /** Archivo completo de Close-Up (Médicos Prescriptores por Mercado): subirlo, ver la vista previa y las cargas anteriores. */
 const CU_CARGA_TXT = { vista_previa: ['cu-chip-guardado', 'Sin aplicar'], aplicada: ['cu-chip-enviado', 'Aplicada'], reemplazada: ['', 'Reemplazada'] };
+/** POST con barra de progreso: la subida se mide de verdad (XHR); la lectura en el servidor se muestra por tiempo. */
+function postConProgreso(path, body, { alSubir, tiempo, msgTiempo }) {
+  return new Promise((ok, ko) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', API + path); x.timeout = tiempo;
+    x.setRequestHeader('content-type', 'application/json'); x.setRequestHeader('authorization', `Bearer ${token()}`);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) alSubir(e.loaded / e.total); };
+    x.upload.onload = () => alSubir(1);
+    x.onload = () => {
+      let data = {}; try { data = JSON.parse(x.responseText || '{}'); } catch { /* respuesta sin JSON */ }
+      if (x.status === 401) { salir(); ko(new ApiError(401, { error: 'Tu sesión terminó.' })); return; }
+      if (x.status < 200 || x.status >= 300) { ko(new ApiError(x.status, data.error ? data : { error: x.status === 413 ? 'El archivo es demasiado grande para enviarlo.' : x.status >= 500 ? 'El servidor no pudo leer el archivo. Intenta de nuevo; si sigue, revisa Errores del sistema.' : 'No se pudo leer el archivo.' })); return; }
+      ok(data);
+    };
+    x.onerror = () => ko(new ApiError(0, { error: 'No pudimos conectar con el servidor. Revisa tu conexión.' }));
+    x.ontimeout = () => ko(new ApiError(0, { error: msgTiempo }));
+    x.send(JSON.stringify(body));
+  });
+}
+const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 async function cajaArchivoCloseUp() {
   let hist = [];
   try { hist = (await api('GET', '/api/closeup/cargas')).items; } catch { hist = []; }
   const input = h('input', { type: 'file', accept: '.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', id: 'cu-archivo' });
   const estado = h('p', { class: 'hint', role: 'status', style: 'margin:0' });
+  // Barra de progreso (28/12/2026): 0-10 % preparar, 10-60 % subir (real), 60-97 % leer en el servidor (estimado por tiempo).
+  const relleno = h('span', { class: 'cu-prog-relleno' });
+  const barra = h('div', { class: 'cu-prog-barra', role: 'progressbar', 'aria-label': 'Progreso de la carga de Close-Up', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, relleno);
+  const paso = h('span', { class: 'cu-prog-paso' }); const reloj = h('span', { class: 'cu-prog-tiempo' });
+  const progreso = h('div', { class: 'cu-prog', hidden: true }, h('div', { class: 'cu-prog-cab' }, paso, reloj), barra);
+  const pintar = (pct, texto) => { const v = Math.max(0, Math.min(100, pct)); relleno.style.width = `${v}%`; barra.setAttribute('aria-valuenow', String(Math.round(v))); if (texto) paso.textContent = `${texto} ${Math.round(v)} %`; };
   const boton = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const f = input.files?.[0];
     if (!f) { aviso('Elige el archivo de Close-Up (.xls o .xlsx).', 'error'); return; }
     if (!/\.xlsx?$/i.test(f.name)) { aviso('El archivo debe ser el Excel de Close-Up (.xls o .xlsx).', 'error'); return; }
     if (f.size > 60 * 1024 * 1024) { aviso('El archivo pesa más de 60 MB.', 'error'); return; }
-    boton.disabled = true; boton.setAttribute('aria-busy', 'true'); estado.textContent = `Preparando el archivo (${(f.size / 1048576).toFixed(1)} MB)…`;
+    boton.disabled = true; boton.setAttribute('aria-busy', 'true'); estado.textContent = ''; progreso.hidden = false; progreso.classList.remove('error');
+    const inicio = Date.now(); let fase = 'preparar'; let finSubida = 0;
+    // Lectura en el servidor: unos 5 s por cada 10 MB del archivo original, con un mínimo de 8 s.
+    const leerEstimado = Math.max(8000, (f.size / 1048576) * 500);
+    const tic = setInterval(() => {
+      const pasado = Date.now() - inicio;
+      if (fase === 'leer') { const t = Date.now() - finSubida; pintar(60 + 37 * (1 - Math.exp(-t / leerEstimado)), 'Leyendo el archivo en el servidor…'); }
+      const falta = fase === 'leer' ? Math.max(0, leerEstimado - (Date.now() - finSubida)) : null;
+      reloj.textContent = `${mmss(pasado)}${falta != null ? (falta > 0 ? ` · quedan unos ${mmss(falta)}` : ' · casi listo') : ''}`;
+    }, 250);
+    pintar(2, 'Preparando el archivo…');
     try {
       // Se envía comprimido: un .xls de 35 MB viaja en unos 7 MB.
       const gz = 'CompressionStream' in window ? await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob() : null;
+      pintar(6, 'Preparando el archivo…');
       const b64 = await archivoB64(gz ?? f);
-      estado.textContent = `Enviando y leyendo el archivo (${((gz ?? f).size / 1048576).toFixed(1)} MB). Suele tardar menos de un minuto; no cierres esta página.`;
-      const r = await api('POST', '/api/closeup/cargas', { archivo: b64, nombre: f.name, ...(gz ? { comprimido: 'gzip' } : {}) },
-        { tiempo: 4 * 60 * 1000, msgTiempo: 'El archivo no terminó de leerse en 4 minutos. Vuelve a intentarlo con el archivo tal como sale de Close-Up (sin abrirlo ni guardarlo de nuevo en Excel). Si sigue igual, revisa Errores del sistema.' });
+      fase = 'subir'; pintar(10, `Enviando ${((gz ?? f).size / 1048576).toFixed(1)} MB…`);
+      const r = await postConProgreso('/api/closeup/cargas', { archivo: b64, nombre: f.name, ...(gz ? { comprimido: 'gzip' } : {}) }, {
+        tiempo: 4 * 60 * 1000,
+        msgTiempo: 'El archivo no terminó de leerse en 4 minutos. Vuelve a intentarlo con el archivo tal como sale de Close-Up (sin abrirlo ni guardarlo de nuevo en Excel). Si sigue igual, revisa Errores del sistema.',
+        alSubir: (x) => { if (fase !== 'subir') return; pintar(10 + 50 * x, `Enviando ${((gz ?? f).size / 1048576).toFixed(1)} MB…`); if (x >= 1) { fase = 'leer'; finSubida = Date.now(); } },
+      });
+      fase = 'listo'; pintar(100, 'Listo.'); reloj.textContent = `Tardó ${mmss(Date.now() - inicio)}`;
       location.hash = `#closeUpCarga?id=${r.carga.id}`;
     }
-    catch (e) { estado.textContent = e.message; aviso(e.message, 'error'); } finally { boton.disabled = false; boton.removeAttribute('aria-busy'); }
+    catch (e) { fase = 'error'; progreso.classList.add('error'); paso.textContent = 'No se pudo leer el archivo.'; estado.textContent = e.message; aviso(e.message, 'error'); }
+    finally { clearInterval(tic); boton.disabled = false; boton.removeAttribute('aria-busy'); }
   } }, 'Leer archivo');
   return h('section', { class: 'tarjeta cu-archivo' },
     h('h2', {}, 'Archivo completo de Close-Up'),
     h('p', { class: 'hint' }, 'En Close-Up, exporta «Médicos Prescriptores por Mercado» con «Todo el reporte con Drill Actual» (marca «Domicilios de médicos») y súbelo tal como sale (.xls). Aquí ves primero qué médicos se encontraron; las matrículas se guardan solo cuando confirmas.'),
     h('div', { class: 'acciones', style: 'align-items:center' }, h('label', { class: 'sr-only', for: 'cu-archivo' }, 'Archivo de Close-Up'), input, boton),
-    estado,
+    progreso, estado,
     hist.length ? h('div', {}, h('h3', { style: 'font-size:1rem;margin:1rem 0 .4rem' }, 'Cargas anteriores'),
       h('ul', { class: 'cu-hist' }, ...hist.slice(0, 6).map((c) => h('li', {},
         h('a', { href: `#closeUpCarga?id=${c.id}` }, `${nombreMesLargo(c.mes)} · ${c.geografia ?? 'Close-Up'}`),
