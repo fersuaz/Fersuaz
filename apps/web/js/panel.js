@@ -9231,15 +9231,41 @@ async function inicioGestion(r) {
   ];
 }
 
+/** El médico que no tiene tipo de aporte (por ejemplo, si su registro falló) lo elige aquí. La gestión lo puede corregir. */
+function elegirMiAporte() {
+  const err = h('p', { class: 'error', id: 'ma-error', 'aria-live': 'polite' });
+  let tipo = '';
+  // Al elegir, se explica qué es y el médico confirma que es el suyo (28/12/2026). Mismos textos que el registro.
+  const EXPLICA = { anual: 'Se paga al completar el ciclo del año, según los meses en que recetas medicamentos FERSUAZ.', mensual: 'Un monto fijo por cada mes en que cumples las condiciones.', rango: 'Depende de la cantidad de recetas válidas que tengas cada mes.' };
+  const seguro = h('input', { type: 'checkbox', id: 'ma-seguro' });
+  const explica = h('p', { style: 'margin:0', 'aria-live': 'polite' });
+  const confirma = h('div', { class: 'aviso', hidden: true, style: 'display:grid;gap:.5rem' }, explica,
+    h('label', { class: 'check', for: 'ma-seguro', style: 'display:flex;gap:.6rem;align-items:flex-start;font-weight:600' }, seguro, h('span', {}, 'Sí, estoy seguro: este es mi tipo de aporte.')));
+  const opciones = h('div', { class: 'pe-roles', role: 'radiogroup', 'aria-labelledby': 'ma-t', 'aria-describedby': 'ma-error' }, ...Object.entries(APORTE_TIPO_TXT).map(([v, t]) => h('label', { class: 'pe-rol' },
+    h('input', { type: 'radio', name: 'ma-tipo', value: v, onchange: () => { tipo = v; seguro.checked = false; explica.replaceChildren(h('strong', {}, `${t[0].toUpperCase() + t.slice(1)}: `), `${EXPLICA[v]} ¿Es este tu tipo de aporte?`); confirma.hidden = false; } }), h('span', {}, t[0].toUpperCase() + t.slice(1)))));
+  const b = h('button', { class: 'btn', type: 'button' }, 'Guardar mi tipo de aporte');
+  b.addEventListener('click', async () => {
+    err.textContent = '';
+    if (!tipo) { err.textContent = 'Elige una opción.'; opciones.querySelector('input')?.focus(); return; }
+    if (!seguro.checked) { err.textContent = 'Lee la explicación y marca que estás seguro.'; seguro.focus(); return; }
+    b.disabled = true;
+    try { await sinAviso(() => api('POST', '/api/medico/aporte-tipo', { tipo })); yo.aporteElegido = tipo; aviso(`Listo: elegiste el ${APORTE_TIPO_TXT[tipo]}. La gerencia lo activa.`, 'ok'); router(); }
+    catch (e) { err.textContent = e.fields?.tipo ?? e.message; b.disabled = false; }
+  });
+  return h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { id: 'ma-t', style: 'margin:0' }, 'Elige tu tipo de aporte'),
+    h('p', { class: 'hint', style: 'margin:0' }, 'Si te equivocas, la gerencia lo puede corregir.'), opciones, confirma, err, h('div', { class: 'acciones', style: 'margin:0' }, b));
+}
+
 /** Inicio del médico: sus aportes (lo que configuró la administración), no recetas ni ventas. */
 async function inicioMedico(r) {
   const items = yo.aportes ?? [];
   // "Dra. Ana Pérez" → "Dra. Ana": el saludo lleva el título si lo tiene.
   const w = r.usuario.nombre.split(/\s+/); const nombre = /^dr[a]?\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
   let cuenta = null; try { const m = (await api('GET', '/api/medico/perfil')).item; cuenta = m ? (await cuentaMedico(m.id))?.cuenta ?? null : null; } catch { /* sin ficha */ }
-  if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad ?? null,
+  if (!items.length) return vista(`Hola, ${nombre}`, r.ficha?.especialidad && r.ficha.especialidad !== 'Por confirmar' ? r.ficha.especialidad : null,
     h('div', { class: 'tarjeta vacio' }, h('strong', {}, yo.aporteElegido ? `Elegiste el ${APORTE_TIPO_TXT[yo.aporteElegido]}` : 'Todavía no participas en un aporte'),
       yo.aporteElegido ? 'La gerencia lo está activando. Mientras tanto, carga tus recetas: cuentan para tu aporte.' : 'Cuando la administración te asigne tu aporte (anual, mensual o por rango), aquí verás tus meses cumplidos y los medicamentos con los que nos apoyas.'),
+    yo.aporteElegido ? null : elegirMiAporte(),
     h('div', { class: 'acciones' }, h('a', { class: 'btn', href: '#receta' }, 'Cargar recetas'), h('a', { class: 'btn-sec', href: '#miPerfilMedico' }, 'Ver mi perfil')));
   // Sin montos (prototipo aprobado): meses cumplidos, recetas del mes y medicamentos que apoya.
   const prog = await api('GET', '/api/mi-progreso').catch(() => null);
