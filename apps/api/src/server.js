@@ -64,7 +64,7 @@ import { createCentroMedicos } from './centro-medicos.js';
 import { createRecordatorios, tratamientoDe } from './recordatorios.js';
 import { createCumpleanos, validarFechaNacimiento } from './cumpleanos.js';
 import { createVerificacionCorreo } from './verificacion-correo.js';
-import { createSalud } from './salud.js';
+import { createSalud, detalleError } from './salud.js';
 import { createReporteLote } from './reporte-lote.js';
 import { createDosFactores } from './dos-factores.js';
 import { createLlaves, rpDe } from './llaves.js';
@@ -694,6 +694,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // Dependientes: vouchers y comisiones
   ruta('GET', '/api/vouchers', async ({ me, q }) => ({ items: await c.vouchers.listar(me, { estado: q.get('estado') || undefined, dependienteId: q.get('dependienteId') || undefined }) }));
+  ruta('GET', '/api/salud/errores', async ({ me }) => {
+    if (me.role !== 'administrador' || me.status !== 'activo') throw new AuthError(403, 'Solo la administración.');
+    return { items: await salud.errores() };
+  });
   ruta('GET', '/api/salud/resumen', async ({ me, q }) => {
     if (me.role !== 'administrador') throw new AuthError(403, 'Solo la administración.');
     return salud.resumen(/^\d{4}-\d{2}-\d{2}$/.test(q.get('dia') ?? '') ? q.get('dia') : hoyRD(now ? now() : new Date()));
@@ -1214,7 +1218,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const manejador = async (req, res) => {
     // Consultas lentas (más de 1.5 s) quedan en el registro del servidor para encontrarlas a tiempo. Sin datos personales.
     const t0 = Date.now();
-    res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); salud.registrar({ metodo: req.method, url: req.url, estado: res.statusCode, ms }); });
+    res.once('finish', () => { const ms = Date.now() - t0; if (ms > 1500) console.warn(`Lento: ${req.method} ${String(req.url).split('?')[0]} ${res.statusCode} ${ms} ms`); salud.registrar({ metodo: req.method, url: req.url, estado: res.statusCode, ms, detalle: res.fzDetalle ?? null }); });
     const origin = req.headers.origin;
     res.aceptaCodificacion = String(req.headers['accept-encoding'] ?? '');
     const url = new URL(req.url, 'http://localhost');
@@ -1249,6 +1253,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
       if (err instanceof AuthError) return send(res, err.status, { error: err.message, fields: err.fields }, origin);
       if (err && /^(Fecha|Período|Tipo de período) inválid/.test(err.message)) return send(res, 422, { error: err.message }, origin);
       console.error(err);
+      res.fzDetalle = detalleError(err); // la causa (sin datos personales) queda en Salud para la administración
       return send(res, 500, { error: 'Error interno. Intenta de nuevo.' }, origin);
     }
   };

@@ -5205,6 +5205,17 @@ V.solicitudes = async () => {
           h('li', {}, 'Al momento: vouchers aprobados o rechazados (a la dependiente y a quien los cargó), comisión cerrada, reportes de farmacia y pagos, aportes cerrados y pagados, viáticos, cuentas aprobadas y tickets.'))),
         h('div', { class: 'acciones', style: 'margin:0' }, bProbar, bRec), verSec, res));
   }
+  // Errores del sistema (solo administración): la causa de cada "Error interno" de los últimos 7 días, sin datos personales.
+  let erroresTab = null;
+  if (yo.role === 'administrador') {
+    let ers = []; try { ers = (await api('GET', '/api/salud/errores')).items; } catch { ers = null; }
+    const fh = (x) => (String(x).length > 10 ? new Date(x).toLocaleString('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' }) : fecha(x));
+    erroresTab = h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { style: 'margin:0' }, 'Errores del sistema'),
+      h('p', { class: 'hint', style: 'margin:0' }, 'Cuando alguien ve "Error interno. Intenta de nuevo", aquí sale la pantalla y la causa (sin datos personales). Últimos 7 días; se repite como máximo una vez por minuto por pantalla.'),
+      ers == null ? h('div', { class: 'aviso error' }, 'No pudimos cargar los errores.')
+        : tabla([{ t: 'Cuándo', v: (x) => fh(x.cuando) }, { t: 'Pantalla', v: (x) => h('code', {}, x.ruta) }, { t: 'Causa', v: (x) => x.detalle ?? h('span', { class: 'hint' }, 'Sin detalle (error anterior a este registro)') }],
+          ers, ['Sin errores en los últimos 7 días', 'Todo funciona: no hubo errores internos.']));
+  }
   // Cuentas de prueba (solo administración): buscar por correo y eliminarlas sin tocar lo que ya se pagó.
   let pruebaTab = null;
   if (yo.role === 'administrador') {
@@ -5236,7 +5247,7 @@ V.solicitudes = async () => {
       h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'cp-correo' }, 'Correo'), inp), h('div', { class: 'acciones', style: 'align-self:end' }, h('button', { class: 'btn-sec', type: 'button', onclick: buscarCP }, 'Buscar'))), res);
     if (inp.value) setTimeout(buscarCP, 0);
   }
-  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos', 'prueba'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, pruebaTab ? S('prueba', 'Cuentas de prueba', pruebaTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
+  return vistaS('solicitudes', ['pendientes', 'dependientes', 'acceso', 'correos', 'prueba', 'errores'], 'Solicitudes de cuenta', 'Solo puedes decidir las solicitudes que tu rol permite aprobar. Liga a cada dependiente con su farmacia del catálogo para ubicarla por provincia, municipio y sector.', S('dependientes', `Dependientes y su farmacia (${fmtN.format(deps.length)})`, tablaDeps), S('acceso', 'Revisar acceso', acceso), correosTab ? S('correos', 'Correos', correosTab) : null, pruebaTab ? S('prueba', 'Cuentas de prueba', pruebaTab) : null, erroresTab ? S('errores', 'Errores del sistema', erroresTab) : null, S('pendientes', `Pendientes (${fmtN.format(pending.length)})`, lote, tabla([
     { t: 'Elegir', v: (u) => { const c = h('input', { type: 'checkbox', 'data-solicitud': u.id, checked: marcadas.has(u.id), 'aria-label': `Elegir a ${u.fullName}` }); c.addEventListener('change', () => { c.checked ? marcadas.add(u.id) : marcadas.delete(u.id); pintarLote(); }); return c; } },
     { t: 'Nombre', v: (u) => [u.fullName, h('small', { style: 'display:block;color:var(--texto-2)' }, u.email)] },
     { t: 'Rol', v: (u) => `${ROLES[u.role]}${u.position ? `, ${u.position}` : ''}` },

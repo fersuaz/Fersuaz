@@ -24,7 +24,7 @@ export const COLECCIONES = {
   correosSeguros: { tabla: 'correos_seguros', campos: ['userId', 'frase'], json: [] },
   invitaciones: { tabla: 'invitaciones', campos: ['email', 'nombre', 'telefono', 'rol', 'hash', 'expira', 'estado', 'creadoPor', 'usuarioId', 'enviadoEn'], json: [] },
   configuracion: { tabla: 'configuracion', campos: ['clave', 'valor', 'actualizadoPor'], json: ['valor'] },
-  saludEventos: { tabla: 'salud_eventos', campos: ['dia', 'tipo', 'metodo', 'ruta', 'estado', 'ms', 'instancia'], json: [] },
+  saludEventos: { tabla: 'salud_eventos', campos: ['dia', 'tipo', 'metodo', 'ruta', 'estado', 'ms', 'instancia', 'detalle'], json: [] },
   perfiles: { tabla: 'perfiles_viatico', campos: ['representanteId', 'residencia', 'vehiculo', 'tarifaAlimentacion', 'reembolsoPorKm', 'topeCombustible', 'publico', 'comidaDesglose', 'actualizadoPor'], json: ['residencia', 'vehiculo', 'publico', 'comidaDesglose'] },
   precios: { tabla: 'precios_combustible', campos: ['combustible', 'precioGalon', 'vigenteDesde', 'fuente', 'enlace', 'registradoPor'], json: [] },
   jornadas: { tabla: 'jornadas', campos: ['representanteId', 'cronogramaId', 'fecha', 'paradas', 'kmEstimados', 'kmFuente', 'kmReales', 'conAlimentacion', 'hospedaje', 'peajes', 'estacionamiento', 'otros', 'estado'], json: ['paradas', 'hospedaje'] },
