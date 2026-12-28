@@ -24,6 +24,18 @@ function syncRoleFields() {
   form.querySelectorAll('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== role; });
 }
 form.addEventListener('change', (e) => { if (e.target.name === 'role') syncRoleFields(); });
+// Tipo de aporte: al elegir uno, se explica qué es y el médico confirma que es el suyo.
+const APORTE_EXPLICA = {
+  anual: 'Aporte anual: se paga al completar el ciclo del año, según los meses en que recetas medicamentos FERSUAZ.',
+  mensual: 'Aporte mensual: un monto fijo por cada mes en que cumples las condiciones.',
+  rango: 'Aporte por rango: depende de la cantidad de recetas válidas que tengas cada mes.',
+};
+form.addEventListener('change', (e) => {
+  if (e.target.name !== 'aporteTipo') return;
+  const caja = document.getElementById('aporte-confirma'); const seguro = document.getElementById('aporteSeguro');
+  document.getElementById('aporte-confirma-texto').textContent = `${APORTE_EXPLICA[e.target.value] ?? ''} ¿Es este tu tipo de aporte?`;
+  seguro.checked = false; caja.hidden = false;
+});
 syncRoleFields();
 
 // ---- Dependiente: provincia, municipio y farmacia del catálogo
@@ -351,6 +363,7 @@ function localValidate(d) {
   if (d.role === 'medico' && !provs.size) e.zona = 'Toca al menos una provincia donde trabajas.';
   if (d.role === 'medico' && !d.lugares.length) e.lugares = mNoEsta.checked ? 'Escribe el nombre del lugar donde trabajas, o toca uno de la lista.' : 'Elige al menos una clínica u hospital donde trabajas. Si no está, marca "No está mi lugar" y escribe su nombre.';
   if (d.role === 'medico' && !d.aporteTipo) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
+  else if (d.role === 'medico' && !document.getElementById('aporteSeguro')?.checked) e.aporteTipo = 'Lee la explicación y marca que estás seguro de tu tipo de aporte.';
   if (d.password.length < 10) e.password = 'La contraseña necesita al menos 10 caracteres.';
   else if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(d.password) || !/\d/.test(d.password)) e.password = 'La contraseña debe combinar letras y números.';
   if (!d.acceptsPrivacy) e.acceptsPrivacy = 'Debes aceptar la política de privacidad para continuar.';

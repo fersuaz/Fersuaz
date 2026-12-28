@@ -299,3 +299,8 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 /* Aviso para el personal de FERSUAZ: entra por invitación (27/12/2026). */
 .acceso .registro-personal { margin: .75rem 0 0; padding: .85rem 1rem; background: var(--panel, #E9F0F6); border-radius: 12px; font-size: .92rem; line-height: 1.5; color: var(--tinta, #0F2A44); }
 .acceso .registro-personal strong { display: block; color: var(--marino, #003463); }
+/* Confirmación del tipo de aporte (28/12/2026) */
+.acceso .aporte-confirma { margin-top: .75rem; padding: .85rem 1rem; background: var(--panel, #E9F0F6); border: 1px solid var(--linea, #C7D6E3); border-radius: 12px; display: grid; gap: .6rem; }
+.acceso .aporte-confirma p { margin: 0; color: var(--tinta, #0F2A44); line-height: 1.5; }
+.acceso .aporte-confirma .check { display: flex; gap: .6rem; align-items: flex-start; font-weight: 600; color: var(--marino, #003463); }
+.acceso .aporte-confirma .check input { width: 20px; height: 20px; flex: none; margin-top: 2px; accent-color: var(--marino, #003463); }

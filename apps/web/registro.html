@@ -228,6 +228,11 @@
             <label class="aporte-op"><input type="radio" name="aporteTipo" value="anual"><span><strong>Anual</strong><small>Se paga al completar el ciclo del año, según los meses con recetas de medicamentos FERSUAZ.</small></span></label>
             <label class="aporte-op"><input type="radio" name="aporteTipo" value="mensual"><span><strong>Mensual</strong><small>Un monto fijo por cada mes que cumple las condiciones.</small></span></label>
             <label class="aporte-op"><input type="radio" name="aporteTipo" value="rango"><span><strong>Por rango</strong><small>Según la cantidad de recetas válidas de cada mes.</small></span></label>
+            <!-- Al elegir, se explica el tipo y el médico confirma que es el suyo (28/12/2026). -->
+            <div class="aporte-confirma" id="aporte-confirma" hidden>
+              <p id="aporte-confirma-texto" aria-live="polite"></p>
+              <label class="check"><input type="checkbox" id="aporteSeguro"><span>Sí, estoy seguro: este es mi tipo de aporte.</span></label>
+            </div>
             <p class="error" id="aporteTipo-error"></p>
           </fieldset>
           <div class="field">
