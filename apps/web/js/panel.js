@@ -11200,12 +11200,18 @@ async function cajaArchivoCloseUp() {
 async function cajaMercadosCloseUp() {
   let r; try { r = await api('GET', '/api/closeup/mercados'); } catch { return null; }
   if (!r.items.length) return null;
-  const guardar = async (x, medicamentoId) => { try { await api('POST', '/api/closeup/mercados', { mercado: x.mercado, medicamentoId: medicamentoId || null }); aviso('Guardado.'); } catch (e) { aviso(e.message, 'error'); } };
-  return h('details', { class: 'tarjeta cu-archivo' }, h('summary', { style: 'cursor:pointer;font-weight:600;color:#003463' }, `Medicamento de cada mercado (${fmtN.format(r.items.filter((x) => x.medicamentoId).length)} de ${fmtN.format(r.items.length)})`),
-    h('p', { class: 'hint' }, 'Close-Up nombra los mercados por molécula. Elige nuestro medicamento para que instituciones y prescriptores muestren su nombre.'),
-    h('div', { class: 'tabla-scroll' }, h('table', { class: 'cu-tabla' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Mercado en Close-Up'), h('th', { scope: 'col' }, 'Nuestro medicamento'))),
+  const guardar = async (x, cambios) => { try { await sinAviso(() => api('POST', '/api/closeup/mercados', { mercado: x.mercado, ...cambios })); aviso('Guardado. Los reportes de prescriptores e instituciones ya lo toman en cuenta.', 'ok'); } catch (e) { aviso(e.message, 'error'); } };
+  const nuestros = r.items.filter((x) => x.aplica).length;
+  // Solo cuentan los mercados con nombre comercial de FERSUAZ (28/12/2026). Los nombrados por molécula no aplican.
+  return h('details', { class: 'tarjeta cu-archivo' }, h('summary', { style: 'cursor:pointer;font-weight:600;color:#003463' }, `Mercados de Close-Up: ${fmtN.format(nuestros)} de FERSUAZ, ${fmtN.format(r.items.length - nuestros)} no aplican`),
+    h('p', { class: 'hint' }, 'En los reportes solo cuentan los mercados con nombre comercial de FERSUAZ (Ketoflax, Acetafer…). Los que Close-Up nombra por molécula (Azitromicina, Ciprofloxacina…) no aplican. El sistema lo decide comparando con el catálogo de medicamentos; si se equivoca, cámbialo aquí.'),
+    h('div', { class: 'tabla-scroll' }, h('table', { class: 'cu-tabla' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Mercado en Close-Up'), h('th', { scope: 'col' }, '¿Es de FERSUAZ?'), h('th', { scope: 'col' }, 'Nuestro medicamento'))),
       h('tbody', {}, ...r.items.map((x) => h('tr', {}, h('td', {}, x.mercado),
-        h('td', {}, h('select', { 'aria-label': `Medicamento para ${x.mercado}`, onchange: (e) => guardar(x, e.target.value) },
+        h('td', {}, h('select', { 'aria-label': `¿${x.mercado} es de FERSUAZ?`, onchange: (e) => guardar(x, { aplica: e.target.value === 'si' ? true : e.target.value === 'no' ? false : null }) },
+          h('option', { value: '', selected: x.aplicaManual == null }, `Automático (${x.aplicaAuto ? 'sí' : 'no aplica'})`),
+          h('option', { value: 'si', selected: x.aplicaManual === true }, 'Sí, es de FERSUAZ'),
+          h('option', { value: 'no', selected: x.aplicaManual === false }, 'No aplica'))),
+        h('td', {}, h('select', { 'aria-label': `Medicamento para ${x.mercado}`, onchange: (e) => guardar(x, { medicamentoId: e.target.value || null }) },
           h('option', { value: '' }, `Mostrar «${x.sugerido}»`), ...r.medicamentos.map((m) => h('option', { value: m.id, selected: m.id === x.medicamentoId }, m.nombre))))))))));
 }
 V.closeUpCarga = async () => {
@@ -11307,7 +11313,7 @@ V.institucion = async () => {
     h('div', { class: 'cu-doc-cab' }, h('a', { href: `#prescriptor?id=${encodeURIComponent(m.id)}` }, h('strong', {}, m.nombre)), h('span', { class: 'chip' }, m.tipo)),
     h('p', {}, m.receta.length ? `Receta aquí: ${m.receta.map((x) => x.nombre).join(', ')}` : 'No receta nuestros medicamentos en este lugar.'),
     m.responsableDe.length ? h('p', { class: 'cu-resp' }, h('strong', {}, 'Responsable: '), `es el único médico de esta institución que receta ${m.responsableDe.join(', ')}.`) : null);
-  return [h('a', { class: 'btn-sec btn-peq', href: '#instituciones', style: 'align-self:flex-start' }, '‹ Instituciones'),
+  return [h('a', { class: 'btn-volver', href: '#instituciones' }, h('span', { 'aria-hidden': 'true' }, '←'), 'Instituciones'),
     ...vista(d.nombre, [d.lugar, d.region, d.matricula ? `Matrícula Close-Up ${d.matricula}` : null].filter(Boolean).join(' · '),
       h('p', { class: 'cu-sin-aporte' }, iconoCandado(), 'Sin aporte · solo seguimiento'),
       h('div', { class: 'pm-grid cu-grid' },
@@ -11327,14 +11333,18 @@ V.prescriptores = async () => {
   const seg = segmentos('Médicos prescriptores', [['todos', `Todos (${fmtN.format(r.items.length)})`], ['conFicha', `Con ficha (${fmtN.format(r.items.filter((x) => x.conFicha).length)})`], ['sinFicha', `Sin ficha (${fmtN.format(r.items.filter((x) => !x.conFicha).length)})`]], ver, (v) => { location.hash = `#prescriptores?ver=${v}`; });
   const xs = ver === 'todos' ? r.items : r.items.filter((x) => (ver === 'conFicha' ? x.conFicha : !x.conFicha));
   const cols = [
-    { t: 'Médico', v: (x) => [h('a', { href: `#prescriptor?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.esp, x.lugar, x.conFicha ? null : 'Sin ficha en FERSUAZ.NET'].filter(Boolean).join(' · '))] },
+    { t: 'Médico', v: (x) => [h('a', { href: `#prescriptor?id=${encodeURIComponent(x.id)}` }, h('strong', {}, x.nombre)), h('small', { style: 'display:block;color:var(--texto-2)' }, [x.esp, x.conFicha ? null : 'Sin ficha en FERSUAZ.NET'].filter(Boolean).join(' · '))] },
+    // Dónde receta (28/12/2026): centro (hospital, clínica o consultorio) y provincia.
+    { t: 'Centro', v: (x) => (x.centro ? [x.centro, x.otrosLugares ? h('small', { style: 'display:block;color:var(--texto-2)' }, `y ${fmtN.format(x.otrosLugares)} lugar(es) más`) : null] : '—') },
+    { t: 'Provincia', v: (x) => x.provincia ?? '—' },
     { t: 'Medicamentos', num: true, v: (x) => fmtN.format(x.medicamentos) },
     { t: 'Mejor categoría', v: (x) => (x.mejorCat ? chipCat(x.mejorCat) : '—') },
     ...(r.conMontos ? [{ t: 'Referencia (bloqueado)', num: true, v: (x) => h('span', { class: 'hint' }, RD(x.montoReferencia)) }] : []),
   ];
-  return vista('Médicos prescriptores', `Médicos que recetan nuestros medicamentos y no están en ningún aporte (anual, mensual ni por rango), según Close-Up de ${nombreMesLargo(r.mes)}. Su aporte está bloqueado: nunca se paga.`,
+  return vista('Médicos prescriptores', `Médicos que recetan medicamentos con nombre comercial de FERSUAZ (no los mercados por molécula) y no están en ningún aporte, según Close-Up de ${nombreMesLargo(r.mes)}. Su aporte está bloqueado: nunca se paga.`,
+    ['administrador', 'gerencia'].includes(yo.role) ? await cajaMercadosCloseUp() : null,
     h('div', { class: 'rc-seg' }, seg),
-    xs.length ? tabla(cols, xs, ['', ''], { porPagina: 25, buscar: 'Buscar médico…' }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), 'Prueba otro grupo.'));
+    xs.length ? tabla(cols, xs, ['', ''], { porPagina: 25, buscar: 'Buscar médico, centro o provincia…', filtros: [['Provincia', (x) => x.provincia ?? 'Sin provincia'], ['Categoría', (x) => (x.mejorCat ? `Categoría ${x.mejorCat}` : 'Sin categoría')]] }) : h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Nadie en este grupo'), 'Prueba otro grupo.'));
 };
 V.prescriptor = async () => {
   const { item: p, mes, conMontos } = await api('GET', `/api/prescriptores/${encodeURIComponent(param('id') ?? '')}`);
@@ -11343,10 +11353,11 @@ V.prescriptor = async () => {
   const verMontos = conMontos && p.bloqueado; // con aporte, su monto real está en su aporte: aquí no se repite
   const filas = p.meds.map((m) => h('tr', {}, h('td', {}, m.nombre), h('td', {}, chipCat(m.cat)), h('td', { class: 'num' }, h('strong', {}, pctCU(m.pct))),
     verMontos ? h('td', { class: 'num cu-bloq' }, m.monto == null ? 'Sin monto' : `${RD(m.monto)}${bloq}`) : null));
-  return [h('a', { class: 'btn-sec btn-peq', href: '#prescriptores', style: 'align-self:flex-start' }, '‹ Médicos prescriptores'),
+  return [h('a', { class: 'btn-volver', href: '#prescriptores' }, h('span', { 'aria-hidden': 'true' }, '←'), 'Médicos prescriptores'),
     h('header', { class: 'pm-hero' }, h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, ini),
       h('div', { class: 'pm-id' }, h('h1', {}, p.medico?.nombre ?? p.nombre),
-        h('p', {}, [p.esp, p.medico?.provincia, p.matricula ? `Matrícula ${p.matricula}` : 'Sin matrícula en Close-Up'].filter(Boolean).join(' · ')),
+        h('p', {}, [p.esp, p.matricula ? `Matrícula ${p.matricula}` : 'Sin matrícula en Close-Up'].filter(Boolean).join(' · ')),
+        p.centro || p.provincia ? h('p', { class: 'pm-donde' }, [p.centro, p.provincia ?? p.medico?.provincia].filter(Boolean).join(', ')) : null,
         h('div', { class: 'pm-chips' }, h('span', { class: 'chip cu-chip-tipo' }, p.tipo), h('span', { class: 'chip' }, p.medico ? 'Con ficha en FERSUAZ.NET' : 'Sin ficha en FERSUAZ.NET')))),
     p.bloqueado && conMontos ? h('div', { class: 'cu-bloqueo', role: 'note' }, h('strong', {}, 'Aporte bloqueado'),
       h('p', {}, 'Este médico receta nuestros medicamentos, pero no pertenece a ningún aporte. El monto es solo una referencia para la gestión: ', h('strong', {}, 'nunca se paga'), ' y el médico no lo ve.')) : null,
@@ -11411,7 +11422,7 @@ V.cuentasImportar = async () => {
     catch (e) { aviso(e.message, 'error'); } finally { revisar.disabled = false; }
   } }, 'Revisar archivo');
   return vista('Cargar cuentas de banco', 'Sube un Excel con las cuentas y revisa antes de guardar. Una cuenta que ya existe con otro número solo se cambia si la marcas. Cada cambio queda en la auditoría.',
-    h('a', { class: 'btn-sec btn-peq', href: '#finReporte', style: 'align-self:flex-start' }, '‹ Reporte de pagos'),
+    h('a', { class: 'btn-volver', href: '#finReporte' }, h('span', { 'aria-hidden': 'true' }, '←'), 'Reporte de pagos'),
     h('section', { class: 'tarjeta' },
       h('h2', { style: 'margin:0 0 .5rem;font-size:1.1rem' }, '1. ¿De quién son las cuentas?'), segPara,
       h('h2', { style: 'margin:0 0 .5rem;font-size:1.1rem' }, '2. Sube el archivo'),
