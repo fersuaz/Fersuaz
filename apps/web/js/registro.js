@@ -9,12 +9,18 @@ const submit = document.getElementById('submit');
 const FIELDS = ['role', 'cargo', 'fullName', 'sexo', 'email', 'codigoCorreo', 'phone', 'position', 'farmaciaId', 'pharmacy', 'province', 'municipio', 'especialidad', 'zona', 'lugares', 'aporteTipo', 'password', 'acceptsPrivacy'];
 
 // Preselección desde ?rol=
+// La página pública es para médicos, dependientes y encargados. Representante solo con ?rol=representante (pre-registro).
 const preset = new URLSearchParams(location.search).get('rol');
-const presetInput = preset && form.querySelector(`input[name="role"][value="${CSS.escape(preset)}"]`);
+if (preset === 'representante') document.getElementById('rol-representante').hidden = false;
+const presetInput = preset === 'encargado' ? form.querySelector('input[name="role"][data-cargo="Encargado"]')
+  : preset && form.querySelector(`input[name="role"][value="${CSS.escape(preset)}"]`);
 if (presetInput) presetInput.checked = true;
 
 function syncRoleFields() {
   const role = form.role.value;
+  // Dependiente o encargado se eligen arriba: el cargo se marca solo.
+  const cargo = form.querySelector('input[name="role"]:checked')?.dataset.cargo;
+  if (cargo) { const c = form.querySelector(`input[name="cargo"][value="${cargo}"]`); if (c) c.checked = true; }
   form.querySelectorAll('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== role; });
 }
 form.addEventListener('change', (e) => { if (e.target.name === 'role') syncRoleFields(); });

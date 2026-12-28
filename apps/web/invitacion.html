@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Crear mi contraseña | FERSUAZ.NET</title>
+  <meta name="theme-color" content="#003463">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="fersuaz-api" content="">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #F5F8FB; color: #0F2A44; font: 400 1rem/1.55 Figtree, system-ui, sans-serif; padding: 1.5rem; box-sizing: border-box; }
+    main { width: 100%; max-width: 28rem; background: #fff; border: 1px solid #C7D6E3; border-radius: 1rem; overflow: hidden; text-align: center; }
+    .cab { background: #003463; padding: 1.5rem; }
+    .cab img { width: 11rem; height: auto; display: block; margin: 0 auto; }
+    .cuerpo { padding: 1.75rem 1.5rem 2rem; }
+    h1 { font: 600 1.5rem/1.25 Poppins, system-ui, sans-serif; color: #003463; margin: 0 0 .5rem; }
+    p { color: #52677A; margin: 0 0 1.5rem; }
+    a.btn { display: inline-flex; align-items: center; justify-content: center; font: 600 1rem Figtree, system-ui, sans-serif; background: #003463; color: #fff; text-decoration: none; border-radius: .75rem; padding: .8rem 1.6rem; min-height: 44px; box-sizing: border-box; }
+    a.btn:focus-visible { outline: 3px solid #3085AC; outline-offset: 3px; }
+    .ok { color: #1F7A4D; }
+    form { display: grid; gap: .9rem; text-align: left; margin-bottom: 1rem; }
+    label { font-weight: 500; font-size: .95rem; }
+    input { font: inherit; height: 46px; border: 1px solid #C7D6E3; border-radius: .6rem; padding: 0 .8rem; width: 100%; box-sizing: border-box; }
+    input:focus-visible { outline: 3px solid #3085AC; outline-offset: 1px; }
+    .campo { display: grid; gap: .35rem; }
+    .ayuda { font-size: .85rem; color: #52677A; margin: 0; }
+    .err { font-size: .9rem; color: #C0462C; margin: 0; min-height: 1em; }
+    button { font: 600 1rem Figtree, system-ui, sans-serif; background: #003463; color: #fff; border: 0; border-radius: .75rem; min-height: 48px; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #3085AC; outline-offset: 3px; }
+    button:disabled { opacity: .6; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    .error { color: #C0462C; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="cab"><img src="assets/brand/fersuaz-logo-blanco.svg" alt="FERSUAZ Laboratorio Farmacéutico" width="176" height="50"></div>
+    <div class="cuerpo">
+      <div aria-live="polite">
+        <h1 id="v-titulo">Revisando tu invitación…</h1>
+        <p id="v-texto">Un momento.</p>
+      </div>
+      <form id="inv-form" novalidate hidden>
+        <div class="campo">
+          <label for="inv-clave">Tu contraseña</label>
+          <input id="inv-clave" type="password" autocomplete="new-password" aria-describedby="inv-ayuda inv-err" required>
+          <p class="ayuda" id="inv-ayuda">10 o más caracteres, con letras y números. No la compartas.</p>
+        </div>
+        <div class="campo">
+          <label for="inv-clave2">Repítela</label>
+          <input id="inv-clave2" type="password" autocomplete="new-password" aria-describedby="inv-err" required>
+        </div>
+        <p class="err" id="inv-err" aria-live="polite"></p>
+        <button type="submit">Crear mi contraseña</button>
+      </form>
+      <a class="btn" id="v-boton" href="entrar" hidden>Entrar a FERSUAZ.NET</a>
+    </div>
+  </main>
+  <script type="module" src="js/invitacion.js"></script>
+</body>
+</html>

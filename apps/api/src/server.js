@@ -16,6 +16,7 @@ import { createNotificaciones } from './notificaciones.js';
 import { createMarketing } from './marketing.js';
 import { SinCorreo, crearCorreo, bienvenida, plantilla, explicarSes } from './correo.js';
 import { conMarca, errorFrase } from './correo-marco.js';
+import { createInvitaciones } from './invitaciones.js';
 import { canApprove } from './roles.js';
 import { actualizarDesdeMicm } from './combustible-micm.js';
 import { SinLugares, crearLugares } from './lugares.js';
@@ -324,7 +325,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
 
   // `archivos`: dónde se guardan las fotos. En producción debe ser "spaces": en disco se pierden en cada despliegue.
   ruta('GET', '/api/health', () => ({ ok: true, archivos: files.constructor.name === 'SpacesFiles' ? 'spaces' : files.constructor.name === 'LocalFiles' ? 'disco' : 'memoria', mapas: Boolean(mapas?.activo), correo: correo?.activo ? { activo: true, region: correo.region ?? null } : { activo: false } }), { auth: false });
-  ruta('GET', '/api/auth/options', () => ({ roles: SELF_REGISTERABLE.map((r) => ({ value: r, label: ROLE_LABELS[r] })), positions: POSITIONS }), { auth: false });
+  ruta('GET', '/api/auth/options', () => ({ roles: SELF_REGISTERABLE.filter((r) => ['medico', 'dependiente'].includes(r)).map((r) => ({ value: r, label: ROLE_LABELS[r] })), positions: POSITIONS }), { auth: false });
   // Revisión en vivo del correo del registro (al salir del campo). No dice si el correo ya tiene cuenta.
   ruta('POST', '/api/auth/revisar-correo', async ({ body }) => {
     const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 254);
@@ -413,6 +414,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/auth/recuperar', async ({ body }) => verifCorreo.recuperarEnviar(body?.email), { auth: false });
   ruta('POST', '/api/auth/recuperar/confirmar', async ({ body }) => verifCorreo.recuperarConfirmar(body ?? {}), { auth: false });
   ruta('POST', '/api/auth/verificar-correo', async ({ me, body }) => verifCorreo.verificar(me, body?.codigo));
+  // Personal de FERSUAZ por invitación (27/12/2026).
+  const invit = createInvitaciones({ store, data, correo, secreto: sessionSecret, sitio, notificar: (id, msg) => n.notificar(id, msg, { conCorreo: false }), ahora: now ?? (() => new Date()) });
+  ruta('GET', '/api/personal', async ({ me }) => invit.listar(me));
+  ruta('POST', '/api/personal/invitar', async ({ me, body }) => [201, await invit.crear(me, body ?? {})]);
+  ruta('POST', /^\/api\/personal\/invitaciones\/([\w-]+)\/reenviar$/, async ({ me, p }) => invit.reenviar(me, p[1]));
+  ruta('POST', /^\/api\/personal\/invitaciones\/([\w-]+)\/anular$/, async ({ me, p }) => invit.anular(me, p[1]));
+  ruta('GET', '/api/invitacion', async ({ q }) => invit.ver({ i: q.get('i'), t: q.get('t') }), { auth: false });
+  ruta('POST', '/api/invitacion/aceptar', async ({ body }) => invit.aceptar(body ?? {}), { auth: false });
   // Botón "Verificar mi correo" del correo: público, el enlace firmado es la prueba.
   ruta('POST', '/api/auth/verificar-enlace', async ({ body }) => verifCorreo.verificarEnlace(body ?? {}), { auth: false });
   // Correos seguros: la frase secreta que sale en cada correo de FERSUAZ.

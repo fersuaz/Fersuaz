@@ -137,7 +137,7 @@ test('pre-registro: el representante del Excel queda activo con su cargo y provi
     assert.deepEqual((await call('GET', '/api/territorio/mis-provincias', null, login.body.token)).body.items, ['La Vega', 'Espaillat']);
     assert.equal((await call('GET', '/api/territorio/preregistros', null, tok.ger)).body.items[0].estado, 'usado');
     const otro = await call('POST', '/api/auth/register', { fullName: 'Otro Ejemplo', email: 'otro@correo.do', phone: '8095550001', password: 'ClaveEjemplo2026', role: 'representante', position: 'Vendedor', acceptsPrivacy: true });
-    assert.equal(otro.body.user.status, 'pendiente_aprobacion', 'sin pre-registro sigue esperando aprobación');
+    assert.equal(otro.status, 422, 'sin pre-registro el personal entra por invitación'); assert.match(otro.body.fields.role, /invitación/);
   } finally { server.close(); }
 });
 

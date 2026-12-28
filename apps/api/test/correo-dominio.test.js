@@ -67,7 +67,7 @@ test('registro y Mi cuenta rechazan dominios que no reciben correo; revisión en
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
-    const reg = (email, extra = {}) => call('POST', '/api/auth/register', { fullName: 'Ejemplo Registro', email, emailConfirm: email, sexo: 'F', role: 'representante', position: 'Visitador', password: 'clave123456', acceptsPrivacy: true, phone: '8095550101', ...extra });
+    const reg = (email, extra = {}) => call('POST', '/api/auth/register', { fullName: 'Ejemplo Registro', email, emailConfirm: email, sexo: 'F', role: 'dependiente', cargo: 'Dependiente', pharmacy: 'Farmacia Ejemplo', province: 'Espaillat', municipio: 'Moca', password: 'clave123456', acceptsPrivacy: true, phone: '8095550101', ...extra });
     let r = await reg('ejemplo@no-existe.do');
     assert.equal(r.status, 422); assert.match(r.body.fields.email, /no existe o no recibe correos/);
     r = await reg('ejemplo@gmial.com');
