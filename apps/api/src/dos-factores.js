@@ -5,7 +5,7 @@ import { AuthError } from './auth.js';
 import { verifyPassword } from './security.js';
 import { marco, MARCA_EXTRA_TEXTO } from './correo-marco.js';
 
-export const VENCE_MIN = 10;
+export const VENCE_MIN = 15; // al menos 10 minutos (pedido el 28/12/2026): igual que el código de verificación
 export const MAX_INTENTOS = 5;
 const ESPERA_REENVIO_S = 45;
 

@@ -14,17 +14,28 @@ export function rutaSinIds(url) {
   return String(url).split('?')[0].split('/').map((p) => (/^[0-9a-f-]{16,}$/i.test(p) || /^\d+$/.test(p) || /^[A-Za-z0-9_-]{20,}$/.test(p) ? ':id' : p)).join('/').slice(0, 120);
 }
 
+/**
+ * Causa de un error sin datos personales: tipo, mensaje sin correos, números largos ni valores entre comillas o
+ * paréntesis, y el primer archivo:línea del código de la API. Ej.: "TypeError: x is not a function (medicos.js:120)".
+ */
+export function detalleError(err) {
+  if (!err) return null;
+  const msg = String(err.message ?? err).replace(/[^\s@]+@[^\s@]+/g, '[correo]').replace(/=\([^)]*\)/g, '=(…)').replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"').replace(/\d{5,}/g, '[n]').replace(/\s+/g, ' ').trim();
+  const linea = String(err.stack ?? '').split('\n').map((l) => l.match(/\/src\/([\w./-]+\.js):(\d+)/)).find(Boolean);
+  return `${err.name ?? 'Error'}${err.code ? ` ${String(err.code).slice(0, 12)}` : ''}: ${msg.slice(0, 220)}${linea ? ` (${linea[1]}:${linea[2]})` : ''}`.slice(0, 300);
+}
+
 export function createSalud({ data, ahora = () => new Date(), limiteBaseGB = Number(process.env.SALUD_DB_LIMITE_GB) || 10, instancia = hostname() }) {
   const ultimo = new Map(); // una vez por minuto por ruta y tipo, para no llenar la tabla si algo falla en cadena
 
-  function registrar({ metodo, url, estado, ms }) {
+  function registrar({ metodo, url, estado, ms, detalle = null }) {
     if (!String(url).startsWith('/api/')) return;
     const tipo = estado >= 500 && estado !== 503 ? 'error' : ms > LENTA_MS ? 'lenta' : null; // 503: servicio externo (Google, vehículos)
     if (!tipo) return;
     const ruta = rutaSinIds(url); const clave = `${tipo}|${metodo}|${ruta}`; const t = ahora().getTime();
     if (t - (ultimo.get(clave) ?? 0) < 60e3) return;
     ultimo.set(clave, t);
-    data.insert('saludEventos', { dia: hoyRD(ahora()), tipo, metodo, ruta, estado, ms: Math.round(ms), instancia }).catch((e) => console.error('Salud:', e.message));
+    data.insert('saludEventos', { dia: hoyRD(ahora()), tipo, metodo, ruta, estado, ms: Math.round(ms), instancia, detalle: tipo === 'error' ? detalle : null }).catch((e) => console.error('Salud:', e.message));
   }
 
   /** Resumen de un día: lentas y errores por ruta (las peores primero) y el tamaño de la base. */
@@ -32,12 +43,20 @@ export function createSalud({ data, ahora = () => new Date(), limiteBaseGB = Num
     const evs = await data.list('saludEventos', { dia });
     const porRuta = (tipo) => {
       const m = new Map();
-      for (const e of evs.filter((x) => x.tipo === tipo)) { const k = `${e.metodo} ${e.ruta}`; const x = m.get(k) ?? { ruta: k, veces: 0, maxMs: 0 }; x.veces++; x.maxMs = Math.max(x.maxMs, e.ms); m.set(k, x); }
+      for (const e of evs.filter((x) => x.tipo === tipo)) { const k = `${e.metodo} ${e.ruta}`; const x = m.get(k) ?? { ruta: k, veces: 0, maxMs: 0, detalle: null }; x.veces++; x.maxMs = Math.max(x.maxMs, e.ms); if (e.detalle) x.detalle = e.detalle; m.set(k, x); }
       return [...m.values()].sort((a, b) => b.veces - a.veces || b.maxMs - a.maxMs);
     };
     const bytes = await data.tamanoBase?.();
     const limite = limiteBaseGB * 1024 ** 3;
     return { dia, lentas: porRuta('lenta'), errores: porRuta('error'), base: bytes == null ? null : { bytes, limite, uso: bytes / limite } };
+  }
+
+  /** Últimos errores del servidor (los 7 días más recientes), con su causa. */
+  async function errores(dias = 7) {
+    const desde = new Date(ahora().getTime() - dias * 864e5).toISOString().slice(0, 10);
+    return (await data.list('saludEventos')).filter((e) => e.tipo === 'error' && e.dia >= desde)
+      .sort((a, b) => String(b.createdAt ?? b.dia).localeCompare(String(a.createdAt ?? a.dia))).slice(0, 30)
+      .map((e) => ({ cuando: e.createdAt ?? e.dia, ruta: `${e.metodo} ${e.ruta}`, estado: e.estado, detalle: e.detalle ?? null }));
   }
 
   /** Revisión diaria: resumen de ayer; avisa solo si algo pasó del umbral. Borra eventos de más de 30 días. */
@@ -57,5 +76,5 @@ export function createSalud({ data, ahora = () => new Date(), limiteBaseGB = Num
     return { lentas: nL, errores: nE, usoBase: r.base ? Math.round(r.base.uso * 100) : null, aviso: problemas.length > 0 };
   }
 
-  return { registrar, resumen, revisarDiario };
+  return { registrar, errores, resumen, revisarDiario };
 }
