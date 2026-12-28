@@ -4241,14 +4241,18 @@ async function calendarioRecetasVista(mes, filas, cols) {
         return b;
       })));
   const sinMeta = !c.metaDiaria;
-  const kpis = h('dl', { class: 'rejilla kpis' },
+  // Sin meta (28/12/2026): no se muestran cuatro recuadros de "Sin meta" que nadie puede cambiar aquí; solo lo que sí cuenta.
+  const kpis = sinMeta ? h('dl', { class: 'rejilla kpis' },
+    kpi('Aprobadas del mes', fmtN.format(c.aprobadas), c.pendientes ? `${fmtN.format(c.pendientes)} pendiente(s) de revisión` : 'Ninguna pendiente', { destacada: true }),
+    kpi('Días con recetas', fmtN.format(c.dias.filter((d) => d.aprobadas || d.pendientes).length), `De ${fmtN.format(c.diasTranscurridos)} días de trabajo transcurridos`),
+    kpi('Promedio por día de trabajo', String(c.promedioDiario ?? 0), 'Recetas aprobadas')) : h('dl', { class: 'rejilla kpis' },
     kpi('Aprobadas del mes', fmtN.format(c.aprobadas), c.pendientes ? `${fmtN.format(c.pendientes)} pendiente(s) de revisión` : 'Ninguna pendiente', { destacada: true }),
     kpi('Meta del mes', c.meta != null ? fmtN.format(c.meta) : 'Sin meta', c.meta != null ? `${c.diasLaborables} días de trabajo` : 'La gerencia la fija en Metas'),
     kpi('Meta diaria', c.metaDiaria != null ? fmtN.format(c.metaDiaria) : 'Sin meta', 'Lunes a viernes, sin feriados'),
     kpi('Esperado a hoy', c.esperado != null ? fmtN.format(c.esperado) : 'Sin meta', c.diferencia == null ? `${fmtN.format(c.diasTranscurridos)} días de trabajo transcurridos` : c.diferencia >= 0 ? `▲ ${fmtN.format(c.diferencia)} por encima` : `▼ ${fmtN.format(-c.diferencia)} por debajo`),
     kpi('Te faltan', c.faltan != null ? fmtN.format(c.faltan) : 'Sin meta', c.porDiaRestante != null && c.faltan ? `${fmtN.format(c.porDiaRestante)} por día en los días que quedan` : c.faltan === 0 ? 'Meta del mes cumplida' : `Promedio: ${c.promedioDiario} por día`));
   const leyenda = h('ul', { class: 'rc-leyenda', 'aria-label': 'Qué significa cada color' }, ...(sinMeta ? [] : [h('li', {}, h('span', { class: 'rc-m cumplido' }), 'Meta del día cumplida'), h('li', {}, h('span', { class: 'rc-m parcial' }), 'Por debajo'), h('li', {}, h('span', { class: 'rc-m sin' }), 'Sin aprobadas')]), h('li', {}, h('span', { class: 'rc-m libre' }), 'Fin de semana o feriado'));
-  return [kpis, sinMeta ? h('p', { class: 'hint' }, 'Todavía no tienes meta de recetas este mes: el calendario cuenta tus recetas igual. Cuando la gerencia la active, verás tu meta de cada día.') : h('p', { class: 'hint' }, 'Cada día muestra tus recetas aprobadas sobre la meta del día. Las pendientes aún no cuentan. Toca un día para ver sus recetas.'),
+  return [kpis, sinMeta ? h('p', { class: 'hint' }, 'Aquí ves cada día las recetas que cargaste y cuántas se aprobaron. Toca un día para ver sus recetas. Si la gerencia te asigna una meta de recetas, también verás aquí cuánto te falta.') : h('p', { class: 'hint' }, 'Cada día muestra tus recetas aprobadas sobre la meta del día. Las pendientes aún no cuentan. Toca un día para ver sus recetas.'),
     h('section', { class: 'tarjeta rc-tarjeta' }, grid, leyenda), detalle];
 }
 /** Lo que le falta a una receta (igual que faltanDatosReceta del servidor): médico, lugar, paciente y medicamentos. */
