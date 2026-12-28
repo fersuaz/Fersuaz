@@ -65,23 +65,17 @@ export function crearCorreo(env = process.env) {
     : new SinCorreo();
 }
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-/** Plantilla de correo con la marca (colores corporativos, sin imágenes remotas). */
+import { marco, boton, esc, MARCA_EXTRA_TEXTO } from './correo-marco.js';
+
+const parrafos = (texto) => String(texto ?? '').split(/\n{2,}/).map((x) => `<p style="margin:0 0 14px">${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
+const firma = '<p style="margin:18px 0 0">Laboratorio FERSUAZ</p>';
+/** Plantilla de los avisos: marco de FERSUAZ (logo, Correos seguros y redes). */
 export function plantilla({ nombre, titulo, texto, enlace, sitio }) {
   const url = enlace ? `${sitio}/panel.html${enlace}` : `${sitio}/panel.html`;
-  const plano = `Hola ${nombre},\n\n${titulo}\n${texto}\n\nAbrir FERSUAZ.NET: ${url}\n\nEste aviso se envió automáticamente. Puedes ver todas tus notificaciones en la campana del panel.`;
-  const html = `<!doctype html><html lang="es"><body style="margin:0;background:#F5F8FB;font-family:Arial,Helvetica,sans-serif;color:#0F2A44">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F8FB;padding:32px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #C7D6E3">
-<tr><td style="background:#003463;padding:22px 28px;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:.5px"><span style="color:#8FC3DB">FER</span>SUAZ</td></tr>
-<tr><td style="padding:28px">
-<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
-<h1 style="margin:0 0 12px;font-size:22px;color:#003463">${esc(titulo)}</h1>
-${String(texto ?? '').split(/\n{2,}/).map((x) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(x).replace(/\n/g, '<br>')}</p>`).join('')}<div style="height:10px"></div>
-<a href="${esc(url)}" style="display:inline-block;background:#003463;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Abrir FERSUAZ.NET</a>
-</td></tr>
-<tr><td style="padding:16px 28px;background:#E9F0F6;color:#52677A;font-size:12px">Aviso automático de FERSUAZ.NET. Todas tus notificaciones están en la campana del panel.</td></tr>
-</table></td></tr></table></body></html>`;
+  const plano = `Hola ${nombre},\n\n${titulo}\n${texto}\n\nAbrir FERSUAZ.NET: ${url}\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco({ sitio, pie: 'Aviso automático de FERSUAZ.NET. Todas tus notificaciones están en la campana del panel.', cuerpo: `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#003463">${esc(titulo)}</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
+${parrafos(texto)}<p style="margin:8px 0 0">${boton(url, 'Abrir FERSUAZ.NET')}</p>${firma}` });
   return { texto: plano, html };
 }
 
@@ -99,22 +93,14 @@ export function bienvenida({ nombre, usuario, claveTemporal, claveInicialGlobal,
     `Revisa y actualiza tus datos (teléfono y correo) en "Mi cuenta": ${cuenta}`,
     ...(role === 'representante' ? ['Después, en "Mis jornadas" verás el cronograma que te programó la gerencia; desde cada día creas tu jornada y registras tus gastos.'] : []),
   ];
-  const plano = `Hola ${nombre},\n\n${titulo}.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nSi no esperabas este correo, avisa a la administración de FERSUAZ.`;
-  const html = `<!doctype html><html lang="es"><body style="margin:0;background:#F5F8FB;font-family:Arial,Helvetica,sans-serif;color:#0F2A44">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F8FB;padding:32px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #C7D6E3">
-<tr><td style="background:#003463;padding:22px 28px;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:.5px"><span style="color:#8FC3DB">FER</span>SUAZ</td></tr>
-<tr><td style="padding:28px">
-<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
-<h1 style="margin:0 0 16px;font-size:22px;color:#003463">${esc(titulo)}</h1>
+  const plano = `Hola ${nombre},\n\n${titulo}.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nSi no esperabas este correo, avisa a la administración de FERSUAZ.\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco({ sitio, pie: 'Si no esperabas este correo, avisa a la administración de FERSUAZ. Nunca te pediremos tu contraseña por correo.', cuerpo: `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#003463">${esc(titulo)}</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:#E9F0F6;border-radius:12px;width:100%"><tr><td style="padding:14px 18px;font-size:15px">
 <div style="color:#52677A;font-size:13px">Tu usuario</div><div style="font-size:20px;font-weight:bold;color:#003463;font-family:Consolas,Menlo,monospace">${esc(usuario)}</div>
 ${claveTemporal && !claveInicialGlobal ? `<div style="color:#52677A;font-size:13px;margin-top:8px">Contraseña temporal</div><div style="font-size:18px;font-weight:bold;color:#003463;font-family:Consolas,Menlo,monospace">${esc(claveTemporal)}</div>` : ''}
 </td></tr></table>
 <ol style="margin:0 0 24px;padding-left:20px;font-size:15px;line-height:1.6">${pasos.map((p) => `<li style="margin-bottom:6px">${esc(p)}</li>`).join('')}</ol>
-<a href="${esc(entrar)}" style="display:inline-block;background:#003463;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Entrar a FERSUAZ.NET</a>
-</td></tr>
-<tr><td style="padding:16px 28px;background:#E9F0F6;color:#52677A;font-size:12px">Si no esperabas este correo, avisa a la administración de FERSUAZ. Nunca te pediremos tu contraseña por correo.</td></tr>
-</table></td></tr></table></body></html>`;
+<p style="margin:0">${boton(entrar, 'Entrar a FERSUAZ.NET')}</p>${firma}` });
   return { asunto: `FERSUAZ · ${titulo}`, texto: plano, html };
 }

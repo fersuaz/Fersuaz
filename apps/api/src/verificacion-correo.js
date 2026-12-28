@@ -6,6 +6,7 @@ import { AuthError } from './auth.js';
 import { hashPassword } from './security.js';
 import { errorClave } from './validation.js';
 import { explicarSes } from './correo.js';
+import { marco as marcoBase, boton, esc, MARCA_EXTRA_TEXTO } from './correo-marco.js';
 
 export const VENCE_MIN = 15;
 export const MAX_INTENTOS = 5;
@@ -19,36 +20,33 @@ export function enmascarar(correo) {
   return `${u.slice(0, Math.min(2, u.length))}${'•'.repeat(Math.max(3, Math.min(6, u.length - 2)))}@${d}`;
 }
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const marco = (cuerpo, pie) => `<!doctype html><html lang="es"><body style="margin:0;background:#F5F8FB;font-family:Arial,Helvetica,sans-serif;color:#0F2A44">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F8FB;padding:32px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #C7D6E3">
-<tr><td style="background:#003463;padding:22px 28px;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:.5px"><span style="color:#8FC3DB">FER</span>SUAZ</td></tr>
-<tr><td style="padding:28px">${cuerpo}</td></tr>
-<tr><td style="padding:16px 28px;background:#E9F0F6;color:#52677A;font-size:12px">${pie}</td></tr>
-</table></td></tr></table></body></html>`;
+const marco = (cuerpo, pie, sitio) => marcoBase({ cuerpo, pie, sitio });
+const firma = '<p style="margin:18px 0 0">Laboratorio FERSUAZ</p>';
+const codigoCaja = (c) => `<div style="margin:0 0 20px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(c)}</div>`;
 
-/** Correo con el código. */
-export function correoCodigo({ nombre, codigo }) {
+/** Correo con el código (y el botón para verificar con un clic, si hay enlace). */
+export function correoCodigo({ nombre, codigo, enlace = null, sitio = 'https://fersuaz.net', registro = false }) {
   const asunto = `${codigo} es tu código de FERSUAZ.NET`;
-  const texto = `Hola ${nombre},\n\nTu código para verificar tu correo en FERSUAZ.NET es: ${codigo}\n\nVence en ${VENCE_MIN} minutos. Escríbelo en la pantalla donde te lo pidieron.\n\nSi no fuiste tú, ignora este correo. Nadie de FERSUAZ te pedirá este código.`;
-  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
-<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Verifica tu correo</h1>
-<p style="margin:0 0 18px;font-size:16px;line-height:1.5">Escribe este código en FERSUAZ.NET para confirmar que este correo es tuyo.</p>
-<div style="margin:0 0 18px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(codigo)}</div>
-<p style="margin:0;font-size:14px;color:#52677A">Vence en ${VENCE_MIN} minutos.</p>`, 'Si no fuiste tú, ignora este correo. Nadie de FERSUAZ te pedirá este código.');
+  const ignorar = registro ? 'Si no creaste la cuenta, ignora este mensaje.' : 'Si no fuiste tú, ignora este mensaje.';
+  const texto = `Hola ${nombre},\n\nTu código de verificación de FERSUAZ.NET es: ${codigo}\n${enlace ? `\nO verifica con un clic: ${enlace}\n` : ''}\nVence en ${VENCE_MIN} minutos. ${ignorar}\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco(`<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;color:#003463">Verifica tu correo en FERSUAZ.NET</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
+<p style="margin:0 0 10px">Tu código de verificación de FERSUAZ.NET es:</p>
+${codigoCaja(codigo)}${enlace ? `<p style="margin:0 0 12px">O verifica con un clic:</p>
+<p style="margin:0 0 22px">${boton(enlace, 'Verificar mi correo')}</p>` : ''}
+<p style="margin:0">Vence en ${VENCE_MIN} minutos. ${esc(ignorar)}</p>${firma}`, 'Nadie de FERSUAZ te pedirá este código por teléfono ni por mensaje.', sitio);
   return { asunto, texto, html };
 }
 
 /** Correo con el código para recuperar la contraseña. */
-export function correoRecuperar({ nombre, codigo }) {
+export function correoRecuperar({ nombre, codigo, sitio = 'https://fersuaz.net' }) {
   const asunto = `${codigo} es tu código para recuperar tu acceso a FERSUAZ.NET`;
-  const texto = `Hola ${nombre},\n\nPediste recuperar tu acceso a FERSUAZ.NET. Tu código es: ${codigo}\n\nVence en ${VENCE_MIN} minutos. Escríbelo en la pantalla "Recuperar acceso" junto con tu contraseña nueva.\n\nSi no fuiste tú, ignora este correo: tu contraseña no cambia. Nadie de FERSUAZ te pedirá este código.`;
-  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
-<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Recupera tu acceso</h1>
+  const texto = `Hola ${nombre},\n\nPediste recuperar tu acceso a FERSUAZ.NET. Tu código es: ${codigo}\n\nVence en ${VENCE_MIN} minutos. Escríbelo en la pantalla "Recuperar acceso" junto con tu contraseña nueva.\n\nSi no fuiste tú, ignora este correo: tu contraseña no cambia. Nadie de FERSUAZ te pedirá este código.\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco(`<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;color:#003463">Recupera tu acceso a FERSUAZ.NET</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
 <p style="margin:0 0 18px;font-size:16px;line-height:1.5">Escribe este código en la pantalla "Recuperar acceso" junto con tu contraseña nueva.</p>
-<div style="margin:0 0 18px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(codigo)}</div>
-<p style="margin:0;font-size:14px;color:#52677A">Vence en ${VENCE_MIN} minutos.</p>`, 'Si no fuiste tú, ignora este correo: tu contraseña no cambia. Nadie de FERSUAZ te pedirá este código.');
+${codigoCaja(codigo)}
+<p style="margin:0">Vence en ${VENCE_MIN} minutos. Si no fuiste tú, ignora este mensaje: tu contraseña no cambia.</p>${firma}`, 'Nadie de FERSUAZ te pedirá este código por teléfono ni por mensaje.', sitio);
   return { asunto, texto, html };
 }
 
@@ -62,18 +60,21 @@ export function correoBienvenida({ nombre, role, sitio }) {
   const pasos = QUE_HACER[role] ?? ['Entra a tu panel y revisa tus pendientes.', 'Las notificaciones llegan a la campana y a este correo.'];
   const url = `${sitio}/panel.html`;
   const asunto = 'Bienvenido a FERSUAZ.NET';
-  const texto = `Hola ${nombre},\n\nTu correo quedó verificado. Bienvenido a FERSUAZ.NET, la plataforma del Laboratorio FERSUAZ.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nA este correo te llegarán los avisos importantes de tu cuenta.\n\nEntrar: ${url}`;
-  const html = marco(`<p style="margin:0 0 6px;color:#52677A;font-size:14px">Hola ${esc(nombre)},</p>
-<h1 style="margin:0 0 12px;font-size:22px;color:#003463">Bienvenido a FERSUAZ.NET</h1>
+  const texto = `Hola ${nombre},\n\nTu correo quedó verificado. Bienvenido a FERSUAZ.NET, la plataforma del Laboratorio FERSUAZ.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nA este correo te llegarán los avisos importantes de tu cuenta.\n\nEntrar: ${url}\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco(`<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;color:#003463">Bienvenido a FERSUAZ.NET</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
 <p style="margin:0 0 14px;font-size:16px;line-height:1.5">Tu correo quedó verificado. Desde ahora te llegarán aquí los avisos importantes de tu cuenta.</p>
 <ol style="margin:0 0 22px;padding-left:20px;font-size:15px;line-height:1.6">${pasos.map((p) => `<li style="margin-bottom:6px">${esc(p)}</li>`).join('')}</ol>
-<a href="${esc(url)}" style="display:inline-block;background:#003463;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Abrir FERSUAZ.NET</a>`, 'Laboratorio FERSUAZ. Nunca te pediremos tu contraseña ni tus códigos por correo.');
+<p style="margin:0">${boton(url, 'Abrir FERSUAZ.NET')}</p>${firma}`, 'Nunca te pediremos tu contraseña ni tus códigos por correo.', sitio);
   return { asunto, texto, html };
 }
 
 export function createVerificacionCorreo({ store, data, correo, secreto, sitio, ahora = () => new Date(), log = console }) {
   const huella = (userId, codigo, proposito = 'verificar') => createHmac('sha256', String(secreto)).update(proposito === 'verificar' ? `${userId}:${codigo}` : `${proposito}:${userId}:${codigo}`).digest('hex');
   const de = (x, proposito) => (x.proposito ?? 'verificar') === proposito;
+  // Botón "Verificar mi correo": el enlace lleva el id del código y una firma (no el código), y vale lo mismo que el código.
+  const firmaEnlace = (tipo, id) => createHmac('sha256', String(secreto)).update(`enlace:${tipo}:${id}`).digest('base64url').slice(0, 32);
+  const enlace = (tipo, id) => `${sitio}/verificar?f=${encodeURIComponent(id)}&t=${firmaEnlace(tipo, id)}${tipo === 'registro' ? '&r=1' : ''}`;
   let cache = null; // { activa, hasta }
 
   async function configuracion() {
@@ -123,8 +124,8 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     // Los códigos anteriores dejan de servir: solo vale el último.
     for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
-    await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null });
-    const m = correoCodigo({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo });
+    const nueva = await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null });
+    const m = correoCodigo({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo, sitio, enlace: nueva?.id ? enlace('cuenta', nueva.id) : null });
     try { await correo.enviar({ para: u.email, ...m }); }
     catch (e) {
       // No se bloquea a nadie porque el correo falle: se anota, la persona entra y la gestión ve el motivo.
@@ -156,8 +157,11 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
       throw new AuthError(422, quedan > 0 ? `El código no es correcto. Te quedan ${quedan} intento(s).` : 'Fallaste el código demasiadas veces. Pide uno nuevo.', { codigo: 'Código incorrecto.' });
     }
     await data.update('codigosCorreo', vivo.id, { usadoEn: t });
+    return confirmado(u, t);
+  }
+  async function confirmado(u, t, via = 'codigo') {
     await store.updateUser(u.id, { correoVerificadoEn: t });
-    await store.addAudit({ actorId: u.id, action: 'correo_verificado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
+    await store.addAudit({ actorId: u.id, action: 'correo_verificado', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email), via } });
     // La bienvenida no detiene la verificación si falla.
     try { await correo.enviar({ para: u.email, ...correoBienvenida({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', role: u.role, sitio }) }); }
     catch (e) { log.error?.('Bienvenida no enviada:', e.message); }
@@ -181,7 +185,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     for (const x of previos) if (!x.usadoEn) await data.update('codigosCorreo', x.id, { usadoEn: 'reemplazado' });
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     await data.insert('codigosCorreo', { userId: u.id, correo: u.email, hash: huella(u.id, codigo, 'clave'), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, proposito: 'clave' });
-    try { await correo.enviar({ para: u.email, ...correoRecuperar({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo }) }); }
+    try { await correo.enviar({ para: u.email, ...correoRecuperar({ nombre: String(u.fullName ?? '').split(' ')[0] || 'Hola', codigo, sitio }) }); }
     catch (e) { log.error?.('Código de recuperación no enviado:', e.message); }
     await store.addAudit({ actorId: u.id, action: 'recuperar_clave_codigo', entity: 'user', entityId: u.id, after: { correo: enmascarar(u.email) } });
     return { mensaje: GENERICO };
@@ -232,7 +236,7 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
     for (const x of previos) if (!x.usadoEn) await data.update('codigosRegistro', x.id, { usadoEn: 'reemplazado' });
     const codigo = String(randomInt(0, 1e6)).padStart(6, '0');
     const fila = await data.insert('codigosRegistro', { correo: email, hash: huellaReg(email, codigo), expira: new Date(t + VENCE_MIN * 60e3).toISOString(), intentos: 0, usadoEn: null, verificadoEn: null });
-    try { await correo.enviar({ para: email, ...correoCodigo({ nombre: String(nombre ?? '').trim().split(' ')[0] || 'Hola', codigo }) }); }
+    try { await correo.enviar({ para: email, ...correoCodigo({ nombre: String(nombre ?? '').trim().split(' ')[0] || 'Hola', codigo, sitio, registro: true, enlace: enlace('registro', fila.id) }) }); }
     catch (e) {
       log.error?.('Código de registro no enviado:', e.message);
       await data.update('codigosRegistro', fila.id, { usadoEn: 'fallo-envio' });
@@ -245,6 +249,8 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
   }
   async function registroVerificar(email, codigoTexto) {
     const codigo = String(codigoTexto ?? '').replace(/\D/g, '');
+    // Sin código: ¿ya lo confirmó con el botón del correo?
+    if (!codigo && (await delCorreo(email)).some((x) => x.verificadoEn && x.via === 'enlace' && !x.cuentaId)) return { verificado: true };
     if (codigo.length !== 6) throw new AuthError(422, 'Escribe los 6 números del código.', { codigoCorreo: 'Escribe los 6 números del código.' });
     const t = ahora().toISOString();
     const vivo = (await delCorreo(email)).find((x) => !x.usadoEn && x.expira > t);
@@ -276,5 +282,30 @@ export function createVerificacionCorreo({ store, data, correo, secreto, sitio, 
   }
   async function registroUsado(prueba, cuentaId) { if (prueba?.fila) await data.update('codigosRegistro', prueba.fila.id, { cuentaId }); }
 
-  return { requiere, pendiente, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar, registroEnviar, registroVerificar, registroPrueba, registroUsado };
+  /** Botón del correo. Público: el enlace es la prueba. Responde lo mismo si no sirve, sin decir por qué. */
+  async function verificarEnlace({ f, t: firma, r } = {}) {
+    const id = String(f ?? '').slice(0, 64); const tipo = r === '1' || r === 1 || r === true ? 'registro' : 'cuenta';
+    const malo = () => new AuthError(410, 'El enlace venció o ya se usó. Pide un código nuevo desde FERSUAZ.NET.');
+    const esperada = Buffer.from(firmaEnlace(tipo, id)); const dada = Buffer.from(String(firma ?? ''));
+    if (!id || esperada.length !== dada.length || !timingSafeEqual(esperada, dada)) throw malo();
+    const ya = ahora().toISOString();
+    if (tipo === 'registro') {
+      const x = await data.get('codigosRegistro', id);
+      if (!x) throw malo();
+      if (x.verificadoEn) return { verificado: true, registro: true };
+      if (x.usadoEn || x.expira <= ya) throw malo();
+      await data.update('codigosRegistro', id, { usadoEn: ya, verificadoEn: ya, via: 'enlace' });
+      return { verificado: true, registro: true };
+    }
+    const x = await data.get('codigosCorreo', id);
+    if (!x || !de(x, 'verificar')) throw malo();
+    const u = await store.findUserById(x.userId);
+    if (!u || u.status !== 'activo' || x.correo !== u.email) throw malo();
+    if (u.correoVerificadoEn) return { verificado: true };
+    if (x.usadoEn || x.expira <= ya) throw malo();
+    await data.update('codigosCorreo', id, { usadoEn: ya });
+    return confirmado(u, ya, 'enlace');
+  }
+
+  return { verificarEnlace, requiere, pendiente, enviar, verificar, activar, estado, recuperarEnviar, recuperarConfirmar, registroEnviar, registroVerificar, registroPrueba, registroUsado };
 }
