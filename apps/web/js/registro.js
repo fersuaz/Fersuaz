@@ -289,8 +289,18 @@ async function pedirCodigo(email, reenvio = false) {
     return true;
   } catch { setStatus('error', 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.'); return false; }
 }
+// Si tocó "Verificar mi correo" en el correo, puede seguir sin escribir el código.
+async function confirmadoConBoton() {
+  try {
+    const res = await fetch(`${baseApi()}/api/auth/registro/verificar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: cod.email, codigo: '' }) });
+    if (!res.ok) return false;
+    cod.verificado = true; codErr.textContent = ''; codIn.removeAttribute('aria-invalid'); setStatus('ok', 'Listo, tu correo quedó confirmado.');
+    return true;
+  } catch { return false; }
+}
 async function verificarCodigo() {
   const codigo = codIn.value.replace(/\D/g, '');
+  if (!codigo && await confirmadoConBoton()) return true;
   if (codigo.length !== 6) { codErr.textContent = 'Escribe los 6 números del código.'; codIn.setAttribute('aria-invalid', 'true'); codIn.focus(); setStatus('error', 'Para seguir: escribe el código que te enviamos.'); return false; }
   try {
     const res = await fetch(`${baseApi()}/api/auth/registro/verificar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: cod.email, codigo }) });

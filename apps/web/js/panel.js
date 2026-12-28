@@ -79,7 +79,7 @@ let accionPendiente = null;
 let avisosEnPausa = false; // carga masiva: un solo aviso al final, no uno por fila
 /** Llamada que guarda sin el aviso genérico: la pantalla muestra su propio aviso. */
 async function sinAviso(fn) { avisosEnPausa = true; try { return await fn(); } finally { avisosEnPausa = false; accionPendiente = null; } }
-const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo|revisar)(\?|$)|\/closeup\/cargas$|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
+const SIN_AVISO = /\/(leer|propuesta|estimar|login|cambiar-clave|leer-todas|leer-archivo|ruta|verificar|verificar-correo|revisar|correo-seguro)(\?|$)|\/closeup\/cargas$|\/notificaciones\/|\/verificar-correo\/|\/por-asignar\//;
 const HECHO = { aprobar: 'aprobado', rechazar: 'rechazado', eliminar: 'eliminado', anular: 'anulado', guardar: 'guardado', enviar: 'enviado', cancelar: 'cancelado', cerrar: 'cerrado', quitar: 'quitado', confirmar: 'confirmado' };
 function textoAccion(etiqueta) {
   // "Sí, rechazar" → "Listo: rechazado."; "Guardar cambios" → "Listo: guardado (cambios)."
@@ -6904,7 +6904,22 @@ async function tarjetaSeguridad(u) {
         router();
       } catch (e) { aviso(e.message, 'error'); }
     } }, d.dosFactores ? 'Quitar la verificación en 2 pasos' : 'Activar la verificación en 2 pasos'));
-  return h('section', { class: 'tarjeta seguridad', 'aria-labelledby': 'seg-t' }, h('h2', { id: 'seg-t' }, 'Seguridad de acceso'), bio, dos);
+  // Correos seguros: una frase secreta que sale en cada correo de FERSUAZ para saber que es real.
+  let cs = { frase: null }; try { cs = await api('GET', '/api/auth/correo-seguro'); } catch { /* sin frase */ }
+  const csIn = h('input', { id: 'cs-frase', maxlength: 40, autocomplete: 'off', value: cs.frase ?? '', placeholder: 'Ejemplo: mango con café', 'aria-describedby': 'cs-ayuda cs-error' });
+  const csErr = h('p', { class: 'error', id: 'cs-error', 'aria-live': 'polite' });
+  const csGuardar = async () => {
+    csErr.textContent = '';
+    try { const r = await api('POST', '/api/auth/correo-seguro', { frase: csIn.value }); aviso(`Listo: tus próximos correos de FERSUAZ traerán la frase «${r.frase}».`, 'ok'); router(); }
+    catch (e) { csErr.textContent = e.fields?.frase ?? e.message; csIn.setAttribute('aria-invalid', 'true'); csIn.focus(); }
+  };
+  const seguro = h('div', { class: 'seg-bloque', id: 'correos-seguros' }, h('h3', {}, 'Correos seguros'),
+    h('p', { class: 'hint', id: 'cs-ayuda' }, cs.frase ? `Activo: cada correo de FERSUAZ trae tu frase «${cs.frase}». Si un correo dice ser nuestro y no la trae, no es real: no abras sus enlaces.` : 'Elige una frase secreta (3 a 40 letras o números). Aparecerá en cada correo nuestro y así sabrás que es real. No uses tu contraseña.'),
+    h('div', { class: 'field' }, h('label', { for: 'cs-frase' }, 'Tu frase secreta'), csIn, csErr),
+    h('div', { class: 'acciones', style: 'margin:0' },
+      h('button', { class: 'btn', type: 'button', onclick: csGuardar }, cs.frase ? 'Cambiar la frase' : 'Activar Correos seguros'),
+      cs.frase ? h('button', { class: 'btn-enlace', type: 'button', onclick: async () => { if (!(await confirmar('Quitar Correos seguros', 'Tus correos de FERSUAZ ya no traerán tu frase secreta.', { okTexto: 'Quitar' }))) return; try { await api('POST', '/api/auth/correo-seguro', { quitar: true }); aviso('Listo: quitaste tu frase.', 'ok'); router(); } catch (e) { aviso(e.message, 'error'); } } }, 'Quitar') : null));
+  return h('section', { class: 'tarjeta seguridad', 'aria-labelledby': 'seg-t' }, h('h2', { id: 'seg-t' }, 'Seguridad de acceso'), bio, dos, seguro);
 }
 
 /** Una sola vez por dispositivo, después de entrar con contraseña: ofrecer Face ID o huella. */

@@ -15,6 +15,7 @@ import { coordsDeEnlace, abrirEnlace, esHostGoogle } from './enlace-mapa.js';
 import { createNotificaciones } from './notificaciones.js';
 import { createMarketing } from './marketing.js';
 import { SinCorreo, crearCorreo, bienvenida, plantilla, explicarSes } from './correo.js';
+import { conMarca, errorFrase } from './correo-marco.js';
 import { canApprove } from './roles.js';
 import { actualizarDesdeMicm } from './combustible-micm.js';
 import { SinLugares, crearLugares } from './lugares.js';
@@ -91,6 +92,12 @@ async function readJson(req, limit = MAX_BODY) {
 const publico = ({ passwordHash, ...u }) => u;
 
 export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio() }) {
+  // Todos los correos con la marca de FERSUAZ (27/12/2026): frase de Correos seguros de quien recibe y redes sociales.
+  correo = conMarca(correo, {
+    sitio,
+    frasePara: async (email) => { const u = email ? await store.findUserByEmail(email) : null; if (!u) return undefined; const [f] = await data.list('correosSeguros', { userId: u.id }); return f?.frase ?? null; },
+    redes: () => mkt.redes(),
+  });
   const n = createNotificaciones({ data, users: store, correo, sitio });
   const avisar = (fn) => fn().catch((e) => console.error('Notificación:', e.message));
   const t = createTerritorio({ data, users: store, audit: (e) => store.addAudit(e), now });
@@ -406,6 +413,20 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/auth/recuperar', async ({ body }) => verifCorreo.recuperarEnviar(body?.email), { auth: false });
   ruta('POST', '/api/auth/recuperar/confirmar', async ({ body }) => verifCorreo.recuperarConfirmar(body ?? {}), { auth: false });
   ruta('POST', '/api/auth/verificar-correo', async ({ me, body }) => verifCorreo.verificar(me, body?.codigo));
+  // Botón "Verificar mi correo" del correo: público, el enlace firmado es la prueba.
+  ruta('POST', '/api/auth/verificar-enlace', async ({ body }) => verifCorreo.verificarEnlace(body ?? {}), { auth: false });
+  // Correos seguros: la frase secreta que sale en cada correo de FERSUAZ.
+  ruta('GET', '/api/auth/correo-seguro', async ({ me }) => { const [f] = await data.list('correosSeguros', { userId: me.id }); return { frase: f?.frase ?? null }; });
+  ruta('POST', '/api/auth/correo-seguro', async ({ me, body }) => {
+    const [f] = await data.list('correosSeguros', { userId: me.id });
+    if (body?.quitar === true) { if (f) await data.remove('correosSeguros', f.id); await store.addAudit({ actorId: me.id, action: 'correo_seguro_quitado', entity: 'user', entityId: me.id }); return { frase: null }; }
+    const err = errorFrase(body?.frase);
+    if (err) throw new AuthError(422, 'Revisa la frase.', { frase: err });
+    const frase = String(body.frase).trim().replace(/\s+/g, ' ');
+    if (f) await data.update('correosSeguros', f.id, { frase }); else await data.insert('correosSeguros', { userId: me.id, frase });
+    await store.addAudit({ actorId: me.id, action: 'correo_seguro_guardado', entity: 'user', entityId: me.id });
+    return { frase };
+  });
   ruta('GET', '/api/correo/verificacion', async ({ me }) => { soloAdmin(me); return verifCorreo.estado(); });
   ruta('POST', '/api/correo/verificacion', async ({ me, body }) => { soloAdmin(me); return verifCorreo.activar(me, body?.activa === true); });
   // Cuenta de banco de la dependiente

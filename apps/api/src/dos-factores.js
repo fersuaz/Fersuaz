@@ -3,6 +3,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { AuthError } from './auth.js';
 import { verifyPassword } from './security.js';
+import { marco, MARCA_EXTRA_TEXTO } from './correo-marco.js';
 
 export const VENCE_MIN = 10;
 export const MAX_INTENTOS = 5;
@@ -11,10 +12,14 @@ const ESPERA_REENVIO_S = 45;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const enmascarar = (e) => { const [a, d] = String(e ?? '').split('@'); return d ? `${a.slice(0, 2)}${'•'.repeat(Math.max(1, a.length - 2))}@${d}` : ''; };
 
-export function correoCodigoEntrada({ nombre, codigo }) {
+export function correoCodigoEntrada({ nombre, codigo, sitio = 'https://fersuaz.net' }) {
   const asunto = `${codigo} es tu código para entrar a FERSUAZ.NET`;
-  const texto = `Hola ${nombre},\n\nTu código para entrar a FERSUAZ.NET es: ${codigo}\n\nVence en ${VENCE_MIN} minutos.\n\nSi no fuiste tú, alguien tiene tu contraseña: cámbiala en Mi cuenta. Nadie de FERSUAZ te pedirá este código.`;
-  const html = `<div style="font-family:Arial,sans-serif;color:#0F2A44;max-width:480px"><p style="color:#52677A">Hola ${esc(nombre)},</p><h1 style="color:#003463;font-size:20px">Tu código para entrar</h1><p style="font-size:32px;letter-spacing:8px;font-weight:bold;color:#003463;margin:12px 0">${esc(codigo)}</p><p style="color:#52677A;font-size:14px">Vence en ${VENCE_MIN} minutos.</p><p style="color:#52677A;font-size:13px">Si no fuiste tú, alguien tiene tu contraseña: cámbiala en Mi cuenta. Nadie de FERSUAZ te pedirá este código.</p></div>`;
+  const texto = `Hola ${nombre},\n\nTu código para entrar a FERSUAZ.NET es: ${codigo}\n\nVence en ${VENCE_MIN} minutos.\n\nSi no fuiste tú, alguien tiene tu contraseña: cámbiala en Mi cuenta. Nadie de FERSUAZ te pedirá este código.\n\nLaboratorio FERSUAZ\n\n${MARCA_EXTRA_TEXTO}`;
+  const html = marco({ sitio, pie: 'Nadie de FERSUAZ te pedirá este código por teléfono ni por mensaje.', cuerpo: `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;color:#003463">Tu código para entrar a FERSUAZ.NET</h1>
+<p style="margin:0 0 16px">Hola ${esc(nombre)},</p>
+<div style="margin:0 0 20px;padding:16px;background:#E9F0F6;border-radius:12px;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#003463">${esc(codigo)}</div>
+<p style="margin:0">Vence en ${VENCE_MIN} minutos. Si no fuiste tú, alguien tiene tu contraseña: cámbiala en Mi cuenta.</p>
+<p style="margin:18px 0 0">Laboratorio FERSUAZ</p>` });
   return { asunto, texto, html };
 }
 
