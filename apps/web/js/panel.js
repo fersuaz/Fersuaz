@@ -5134,19 +5134,27 @@ V.solicitudes = async () => {
     const res = h('div', { 'aria-live': 'polite' });
     const f = h('form', { class: 'tarjeta acc-form', novalidate: true }, h('h2', {}, 'Revisar acceso de una persona'),
       h('p', { class: 'hint' }, 'Escribe el correo o el usuario con el que intenta entrar, o su nombre y apellido, o su teléfono. Verás si la cuenta existe, su estado, sus últimos intentos y por qué falló cada uno. Nunca se guarda ni se muestra la contraseña.'),
-      h('div', { class: 'acc-buscar' }, h('div', { class: 'field' }, h('label', { for: 'acc-login' }, 'Correo, usuario, nombre o teléfono'), inp, h('p', { class: 'error', id: 'acc-login-e', dataset: { for: 'login' } })), b));
+      h('label', { for: 'acc-login', class: 'acc-etiqueta' }, 'Correo, usuario, nombre o teléfono'),
+      h('div', { class: 'acc-buscar' }, inp, b), h('p', { class: 'error', id: 'acc-login-e', dataset: { for: 'login' } }));
     const tablaIntentos = (xs) => xs.length ? tabla([{ t: 'Fecha', v: (i) => fh(i.fecha) }, { t: 'Resultado', v: (i) => h('span', { class: `chip ${i.ok ? 'ok' : 'pendiente'}` }, i.motivo) }, { t: 'Lo que escribió', v: (i) => i.escrito ?? '' }], xs, ['', ''], { porPagina: 5 })
       : h('p', { class: 'hint' }, 'Sin intentos registrados. Los intentos se registran desde el 3 de diciembre de 2026.');
     const restablecer = async (c) => {
       if (!(await confirmar('Restablecer contraseña', `${c.nombre} recibirá una contraseña nueva y deberá cambiarla al entrar. La contraseña que tiene ahora deja de servir.`, { okTexto: 'Restablecer' }))) return;
       try { const x = await api('POST', `/api/usuarios/${c.id}/restablecer-clave`); mostrarCredenciales(`Acceso de ${x.nombre}`, { ...x, usuario: x.entraCon }, () => revisar()); } catch (e) { alert(e.message); }
     };
+    // Correo largo: se corta después de la @ y no en cualquier letra.
+    const correoCorte = (x) => { if (!x || !x.includes('@')) return x; const [u, d] = x.split('@'); return [u, h('wbr'), `@${d}`]; };
+    const iniciales = (n) => String(n ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
     const tarjeta = (c, puede) => h('article', { class: 'tarjeta acc-cuenta' },
-      h('header', { class: 'acc-cab' }, h('div', {}, h('h3', {}, c.nombre), h('p', { class: 'hint' }, [c.rol, c.posicion].filter(Boolean).join(', '))), h('span', { class: `chip ${c.activa ? 'ok' : 'pendiente'}` }, c.estado)),
-      h('dl', { class: 'rf-datos' }, ...[['Correo', c.correo ?? 'Sin correo'], ['Usuario', c.usuario ?? 'Sin usuario'], ['Cuenta creada', fecha(c.creada)], ['Último ingreso', fh(c.ultimoIngreso)], ['Último cambio de contraseña', fh(c.ultimoCambioClave)]].map(([t, v]) => h('div', {}, h('dt', {}, t), h('dd', {}, v)))),
+      h('header', { class: 'acc-cab' },
+        h('span', { class: 'acc-avatar', 'aria-hidden': 'true' }, iniciales(c.nombre)),
+        h('div', { class: 'acc-quien' }, h('h3', {}, c.nombre), h('p', { class: 'hint' }, [c.rol, c.posicion].filter(Boolean).join(', '))),
+        h('span', { class: `chip ${c.activa ? 'ok' : 'alerta'}` }, c.estado),
+        puede ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => restablecer(c) }, 'Restablecer contraseña') : null),
+      h('dl', { class: 'acc-datos' }, ...[['Correo', correoCorte(c.correo) ?? 'Sin correo'], ['Usuario', c.usuario ?? 'Sin usuario'], ['Cuenta creada', fecha(c.creada)], ['Último ingreso', fh(c.ultimoIngreso)], ['Último cambio de contraseña', fh(c.ultimoCambioClave)]]
+        .map(([t, v]) => h('div', { class: 'acc-dato' }, h('dt', {}, t), h('dd', {}, v)))),
       c.diagnostico.length ? h('div', { class: 'aviso acc-diag', role: 'note' }, h('strong', {}, 'Qué encontramos'), h('ul', {}, c.diagnostico.map((d) => h('li', {}, d)))) : null,
-      h('h4', {}, 'Últimos intentos de entrada'), tablaIntentos(c.intentos),
-      puede ? h('div', { class: 'acciones' }, h('button', { class: 'btn-sec', type: 'button', onclick: () => restablecer(c) }, 'Restablecer contraseña')) : null);
+      h('h4', {}, 'Últimos intentos de entrada'), tablaIntentos(c.intentos));
     async function revisar(login = inp.value) {
       if (!String(login).trim()) { inp.focus(); return; }
       inp.value = login; res.replaceChildren(h('p', { class: 'cargando' }, 'Revisando…')); b.disabled = true;
