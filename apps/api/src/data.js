@@ -40,7 +40,7 @@ export const COLECCIONES = {
   closeupReportes: { tabla: 'closeup_reportes', campos: ['medicoId', 'mes', 'items', 'nota', 'cargadoPor', 'enviadoAt', 'enviadoPor', 'envios'], json: ['items'] },
   closeupCargas: { tabla: 'closeup_cargas', campos: ['mes', 'geografia', 'periodo', 'archivo', 'estado', 'resumen', 'cargadoPor', 'aplicadaPor', 'aplicadaAt'], json: ['resumen'] },
   closeupDatos: { tabla: 'closeup_datos', campos: ['cargaId', 'datos'], json: ['datos'] },
-  closeupMercados: { tabla: 'closeup_mercados', campos: ['mercado', 'medicamentoId'] },
+  closeupMercados: { tabla: 'closeup_mercados', campos: ['mercado', 'medicamentoId', 'aplica'], json: [] },
   aporteConfigs: { tabla: 'aporte_configs', campos: ['tipo', 'version', 'config', 'nota', 'creadoPor'], json: ['config'] },
   aporteParticipaciones: { tabla: 'aporte_participaciones', campos: ['medicoId', 'tipo', 'fechaAceptacion', 'fechaInicio', 'fechaActivacion', 'montoMensual', 'metaMeses', 'medicamentos', 'estadoManual', 'motivo', 'creadoPor', 'actualizadoPor', 'corteMes', 'corteMotivo', 'cortePor', 'corteAt', 'diaPago', 'acuerdosCiclo'], json: ['medicamentos', 'acuerdosCiclo'] },
   aportePeriodos: { tabla: 'aporte_periodos', campos: ['participacionId', 'tipo', 'mes', 'configId', 'entrada', 'resultado', 'generado', 'pagable', 'diferido', 'logrado', 'ciclo', 'fuente', 'cerradoPor'], json: ['entrada', 'resultado'] },
@@ -148,7 +148,7 @@ export class PgData {
   async insert(col, obj) { this.version++;
     const c = check(col);
     const keys = c.campos.filter((f) => obj[f] !== undefined);
-    const vals = keys.map((f) => (c.json.includes(f) ? JSON.stringify(obj[f]) : obj[f]));
+    const vals = keys.map((f) => ((c.json ?? []).includes(f) ? JSON.stringify(obj[f]) : obj[f]));
     const sql = `INSERT INTO ${c.tabla} (${keys.map(snake).join(',')}) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING *`;
     const { rows } = await this.pool.query(sql, vals);
     return this.#row(col, rows[0]);
@@ -164,7 +164,7 @@ export class PgData {
     if (!UUID.test(String(id))) return null;
     const keys = c.campos.filter((f) => patch[f] !== undefined);
     if (!keys.length) return this.get(col, id);
-    const vals = keys.map((f) => (c.json.includes(f) ? JSON.stringify(patch[f]) : patch[f]));
+    const vals = keys.map((f) => ((c.json ?? []).includes(f) ? JSON.stringify(patch[f]) : patch[f]));
     const sql = `UPDATE ${c.tabla} SET ${keys.map((f, i) => `${snake(f)} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`;
     const { rows } = await this.pool.query(sql, [id, ...vals]);
     return this.#row(col, rows[0]);

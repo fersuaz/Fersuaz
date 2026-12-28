@@ -195,6 +195,13 @@ export function juntarRegistros(listas) {
   return [...out.values()];
 }
 
+/**
+ * Los archivos de Close-Up traen la Ñ como "#" ("PI#A", "MU#OZ"). Entre dos letras, "#" es siempre Ñ: se arregla al
+ * mostrar (28/12/2026). Los datos guardados no cambian.
+ */
+export const arreglarEnie = (t) => (typeof t === 'string' && t.includes('#') ? t.replace(/(?<=\p{L})#(?=\p{L})/gu, (m, i, x) => (x[i - 1] === x[i - 1].toLowerCase() && x[i + 1] === x[i + 1].toLowerCase() ? 'ñ' : 'Ñ')) : t);
+const conEnie = (v) => (Array.isArray(v) ? v.map(conEnie) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, conEnie(x)])) : arreglarEnie(v));
+
 export function createCloseUpCarga({ data, audit = async () => {} }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   const permitir = (ok, m) => { if (!ok) throw new HttpError(403, m); };
@@ -216,7 +223,7 @@ export function createCloseUpCarga({ data, audit = async () => {} }) {
     if (cache.has(llave)) return cache.get(llave);
     const docs = (await Promise.all(del.map((c) => datosDe(c.id)))).filter(Boolean);
     if (!docs.length) return null;
-    const v = { carga: { ...del.at(-1), geografia: [...new Set(del.map((c) => c.geografia).filter(Boolean))].join(' + ') || null }, registros: juntarRegistros(docs.map((d) => d.registros)) };
+    const v = { carga: { ...del.at(-1), geografia: [...new Set(del.map((c) => c.geografia).filter(Boolean))].join(' + ') || null }, registros: conEnie(juntarRegistros(docs.map((d) => d.registros))) };
     cache.clear(); cache.set(llave, v); return v;
   }
 

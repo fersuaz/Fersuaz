@@ -46,6 +46,8 @@ test('API: instituciones y prescriptores tras aplicar; el monto bloqueado solo l
     const ana = await data.insert('medicos', { nombre: 'Ana Ejemplo Pérez', estado: 'validado' });
     const luis = await data.insert('medicos', { nombre: 'Luis Ejemplo Gómez', estado: 'validado' });
     await data.insert('aporteParticipaciones', { medicoId: luis.id, tipo: 'mensual', medicamentos: [] });
+    // Nombres comerciales de FERSUAZ en el catálogo: los mercados "M UNO" y "M DOS" son nuestros.
+    await data.insert('medicamentos', { nombre: 'Uno Ejemplo 500 mg', activo: true }); await data.insert('medicamentos', { nombre: 'Dos Ejemplo', activo: true });
 
     assert.equal((await call('GET', '/api/instituciones', null, adm)).body.sinDatos, true, 'sin archivo aplicado: vacío');
     const v = await call('POST', '/api/closeup/cargas', { archivo: archivo().toString('base64') }, adm);
@@ -88,4 +90,21 @@ test('API: instituciones y prescriptores tras aplicar; el monto bloqueado solo l
     const mm = await call('GET', '/api/closeup/mercados', null, adm);
     assert.deepEqual(mm.body.items.map((x) => [x.mercado, Boolean(x.medicamentoId)]), [['M DOS', false], ['M UNO', true]]);
   } finally { server.close(); }
+});
+
+test('Close-Up: solo cuentan los mercados con nombre comercial de FERSUAZ; la gestión puede cambiarlo', async () => {
+  const { esMercadoFersuaz, soloFersuaz, marcaDe } = await import('../src/closeup-vistas.js');
+  const marcas = new Set(['Ketoflax 400 mg', 'Acetafer 500', 'Zitrosay 500 mg'].map(marcaDe));
+  assert.equal(esMercadoFersuaz('M KETOFLAX G01A1', null, marcas), true);
+  assert.equal(esMercadoFersuaz('M ACETAFER COMPRIMIDOS', null, marcas), true);
+  assert.equal(esMercadoFersuaz('M AZITROMICINA', null, marcas), false, 'molécula: no aplica');
+  assert.equal(esMercadoFersuaz('M AZITROMICINA', { aplica: true }, marcas), true, 'la gestión lo marcó');
+  assert.equal(esMercadoFersuaz('M KETOFLAX G01A1', { aplica: false }, marcas), false);
+  assert.equal(esMercadoFersuaz('M TIODEX R05D1', { medicamentoId: 'x', aplica: null }, marcas), true, 'ligado al catálogo');
+  const regs = soloFersuaz([
+    { tipo: 'medico', prescribe: true, mercados: { 'M KETOFLAX G01A1': [1, 0.2], 'M AZITROMICINA': [1, 0.3] }, lugares: [{ k: 'a', m: { 'M AZITROMICINA': [1, 0.3], 'M KETOFLAX G01A1': [1, 0.2] } }] },
+    { tipo: 'medico', prescribe: true, mercados: { 'M AZITROMICINA': [2, 0.5] }, lugares: [] },
+  ], (m) => esMercadoFersuaz(m, null, marcas));
+  assert.deepEqual(Object.keys(regs[0].mercados), ['M KETOFLAX G01A1']); assert.deepEqual(Object.keys(regs[0].lugares[0].m), ['M KETOFLAX G01A1']);
+  assert.equal(regs[1].prescribe, false, 'solo molécula: deja de ser prescriptor');
 });

@@ -23,7 +23,47 @@ export function nombreMercado(m) {
   return s.replace(/^\p{L}/u, (c) => c.toUpperCase()).replace(/\b([a-z]\d+[a-z]?\d*|g\d+[a-z]?)\b/gi, (x) => x.toUpperCase());
 }
 
+/**
+ * ¿El mercado de Close-Up es de un producto FERSUAZ? (28/12/2026) Solo cuentan los de nombre comercial; los que Close-Up
+ * nombra por molécula no aplican. Orden: lo que decidió la gestión (aplica sí/no), si está ligado a un medicamento del
+ * catálogo, o si su primera palabra es la de un medicamento del catálogo ("M KETOFLAX G01A1" ↔ "Ketoflax 400 mg").
+ */
+const sinTildeMin = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const marcaDe = (t) => sinTildeMin(t).replace(/^m\s+/, '').match(/[a-zñ]{3,}/)?.[0] ?? null;
+export function esMercadoFersuaz(mercado, fila, marcasCatalogo) {
+  if (fila?.aplica === true || fila?.aplica === false) return fila.aplica;
+  if (fila?.medicamentoId) return true;
+  const m = marcaDe(mercado);
+  return Boolean(m && marcasCatalogo.has(m));
+}
+/** Quita de los registros los mercados que no son FERSUAZ; un médico sin ninguno deja de ser prescriptor. */
+export function soloFersuaz(registros, aplica) {
+  const f = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => aplica(k)));
+  return registros.map((r) => {
+    const mercados = f(r.mercados);
+    return { ...r, mercados, prescribe: Boolean(r.prescribe && Object.keys(mercados).length), lugares: (r.lugares ?? []).map((l) => ({ ...l, m: f(l.m) })) };
+  });
+}
+
 /** Índice de lugares: clave de domicilio → registros de médicos con su % en ese lugar. */
+/** Localidad de Close-Up ("DIST NAC", "SAN PEDRO DE MACORIS") en letras normales para mostrar. */
+export function nombreLocalidad(l) {
+  const t = String(l ?? '').trim(); if (!t) return null;
+  if (/^dist(\.|rito)?\s*nac/i.test(t)) return 'Distrito Nacional';
+  const chicas = new Set(['de', 'del', 'la', 'las', 'los', 'y']);
+  return t.toLowerCase().split(/\s+/).map((w, i) => (i && chicas.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+}
+
+/** Dónde receta un médico (28/12/2026): centro (institución, o su domicilio) y provincia o localidad, para la lista. */
+export function dondeReceta(r, insts, ficha = null) {
+  const ls = r.lugares ?? [];
+  const conInst = ls.find((l) => l.k && insts.get(l.k));
+  const inst = conInst ? insts.get(conInst.k) : null;
+  const centro = inst?.nombre ?? ls.find((l) => l.d)?.d ?? ficha?.centro ?? null;
+  const localidad = nombreLocalidad(conInst?.l ?? inst?.l ?? ls.find((l) => l.l)?.l) ?? (ficha?.provincia && ficha.provincia !== 'Por confirmar' ? ficha.provincia : null);
+  return { centro, provincia: localidad, mas: Math.max(0, new Set(ls.map((l) => l.k || l.d).filter(Boolean)).size - 1) };
+}
+
 export function indiceLugares(registros) {
   const idx = new Map();
   for (const r of registros) {
@@ -88,11 +128,15 @@ export function createCloseUpVistas({ data, vigente }) {
     const nombreMed = new Map(meds.map((m) => [m.id, m.nombre]));
     const porMerc = new Map(mapa.map((x) => [x.mercado, x.medicamentoId ? nombreMed.get(x.medicamentoId) : null]));
     const nombreDe = (merc) => porMerc.get(merc) || nombreMercado(merc);
+    const filaDe = new Map(mapa.map((x) => [x.mercado, x]));
+    const marcas = new Set(meds.filter((m) => m.activo !== false).map((m) => marcaDe(m.nombre)).filter(Boolean));
+    const aplica = (merc) => esMercadoFersuaz(merc, filaDe.get(merc), marcas);
+    const registros = soloFersuaz(v.registros, aplica);
     const tipos = new Map();
     for (const p of parts) if (!cerrada(p)) tipos.set(p.medicoId, [...(tipos.get(p.medicoId) ?? []), p.tipo]);
     const TXT = { anual: 'Aporte anual', mensual: 'Aporte mensual', rango: 'Aporte por rango' };
     const tipoDe = (medicoId, prescribe) => (medicoId && tipos.has(medicoId) ? tipos.get(medicoId).map((t) => TXT[t] ?? t).join(', ') : prescribe ? 'Médico prescriptor' : 'Sin aporte');
-    return { ...v, nombreDe, tipoDe, conAporte: (id) => Boolean(id && tipos.has(id)), idx: indiceLugares(v.registros) };
+    return { ...v, registros, nombreDe, tipoDe, conAporte: (id) => Boolean(id && tipos.has(id)), idx: indiceLugares(registros) };
   }
   const sinDatos = { items: [], mes: null, sinDatos: true };
 
@@ -119,9 +163,14 @@ export function createCloseUpVistas({ data, vigente }) {
     const b = await base(); if (!b) return sinDatos;
     const cats = (await data.list('aporteConfigs', { tipo: 'anual' })).sort((x, y) => Number(y.version) - Number(x.version))[0]?.config?.categorias ?? [];
     const montos = VEN_MONTOS.includes(actor.role);
+    // Centro y provincia de cada médico: de su institución en Close-Up (o su domicilio) y, si no, de su ficha.
+    const insts = new Map();
+    for (const x of b.registros) if (x.tipo === 'institucion') for (const l of x.lugares ?? []) if (l.k) insts.set(l.k, { nombre: x.nombre, l: l.l ?? null });
+    const fichas = new Map((await data.list('medicos')).map((m) => [m.id, m]));
     const items = b.registros.filter((r) => r.tipo === 'medico' && r.prescribe && !b.conAporte(r.medicoId)).map((r) => {
       const ref = montoReferencia(r.mercados, cats, b.nombreDe);
-      return { id: r.id ?? r.matricula, nombre: r.nombre, matricula: r.matricula, esp: r.esp1, lugar: r.lugares?.find((l) => l.l)?.l ?? null, conFicha: Boolean(r.medicoId),
+      const donde = dondeReceta(r, insts, r.medicoId ? fichas.get(r.medicoId) : null);
+      return { id: r.id ?? r.matricula, nombre: r.nombre, matricula: r.matricula, esp: r.esp1, centro: donde.centro, provincia: donde.provincia, otrosLugares: donde.mas, conFicha: Boolean(r.medicoId),
         medicamentos: ref.meds.length, mejorCat: ref.meds[0]?.cat ?? null, ...(montos ? { montoReferencia: ref.total } : {}) };
     }).sort((a, b2) => (a.mejorCat ?? 99) - (b2.mejorCat ?? 99) || b2.medicamentos - a.medicamentos || a.nombre.localeCompare(b2.nombre, 'es'));
     return { items, mes: b.carga.mes, geografia: b.carga.geografia, conMontos: montos };
@@ -136,12 +185,13 @@ export function createCloseUpVistas({ data, vigente }) {
     const montos = VEN_MONTOS.includes(actor.role);
     const ref = montoReferencia(r.mercados, cats, b.nombreDe);
     const insts = new Map();
-    for (const x of b.registros) if (x.tipo === 'institucion') for (const l of x.lugares ?? []) if (l.k) insts.set(l.k, { id: x.id ?? x.matricula, nombre: x.nombre });
+    for (const x of b.registros) if (x.tipo === 'institucion') for (const l of x.lugares ?? []) if (l.k) insts.set(l.k, { id: x.id ?? x.matricula, nombre: x.nombre, l: l.l ?? null });
     const medico = r.medicoId ? await data.get('medicos', r.medicoId) : null;
-    const lugares = (r.lugares ?? []).map((l) => ({ domicilio: l.d, localidad: l.l, institucion: (l.k && insts.get(l.k)) || null,
+    const donde = dondeReceta(r, insts, medico);
+    const lugares = (r.lugares ?? []).map((l) => ({ domicilio: l.d, localidad: nombreLocalidad(l.l ?? (l.k && insts.get(l.k)?.l)), institucion: (l.k && insts.get(l.k)) ? { id: insts.get(l.k).id, nombre: insts.get(l.k).nombre } : null,
       receta: Object.entries(l.m ?? {}).map(([merc, [cat, pct]]) => ({ nombre: b.nombreDe(merc), cat, pct })) }));
     const conAporte = b.conAporte(r.medicoId);
-    return { item: { id: r.id ?? r.matricula, nombre: r.nombre, matricula: r.matriculaCloseUp ?? null, esp: r.esp1, esp2: r.esp2,
+    return { item: { id: r.id ?? r.matricula, nombre: r.nombre, matricula: r.matriculaCloseUp ?? null, esp: r.esp1, esp2: r.esp2, centro: donde.centro, provincia: donde.provincia,
       medico: medico ? { id: medico.id, nombre: medico.nombre, especialidad: medico.especialidad ?? null, provincia: medico.provincia ?? null } : null,
       tipo: b.tipoDe(r.medicoId ?? null, r.prescribe), prescriptor: r.prescribe && !conAporte, bloqueado: !conAporte,
       meds: ref.meds.map((m) => (montos ? m : { ...m, monto: undefined })), ...(montos ? { totalReferencia: ref.total } : {}), lugares,
@@ -156,18 +206,23 @@ export function createCloseUpVistas({ data, vigente }) {
     const enArchivo = v ? [...new Set(v.registros.flatMap((r) => Object.keys(r.mercados ?? {})))] : [];
     const todos = [...new Set([...enArchivo, ...mapa.map((x) => x.mercado)])].sort();
     const porMerc = new Map(mapa.map((x) => [x.mercado, x]));
-    return { items: todos.map((m) => ({ mercado: m, sugerido: nombreMercado(m), medicamentoId: porMerc.get(m)?.medicamentoId ?? null })),
+    const marcas = new Set(meds.filter((m) => m.activo !== false).map((m) => marcaDe(m.nombre)).filter(Boolean));
+    return { items: todos.map((m) => ({ mercado: m, sugerido: nombreMercado(m), medicamentoId: porMerc.get(m)?.medicamentoId ?? null,
+      aplicaManual: porMerc.get(m)?.aplica ?? null, aplica: esMercadoFersuaz(m, porMerc.get(m), marcas), aplicaAuto: esMercadoFersuaz(m, porMerc.get(m) ? { ...porMerc.get(m), aplica: null } : null, marcas) })),
       medicamentos: meds.filter((m) => m.activo !== false && m.estado !== 'inactivo' && m.estado !== 'rechazado').map((m) => ({ id: m.id, nombre: m.nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')) };
   }
 
-  async function guardarMercado(actor, { mercado, medicamentoId } = {}) {
+  async function guardarMercado(actor, { mercado, medicamentoId, aplica } = {}) {
     permitir(activo(actor) && EDITAN.includes(actor.role), 'Solo la administración o la gerencia configuran los mercados.');
     const m = String(mercado ?? '').trim().slice(0, 120);
     if (!m) throw new HttpError(422, 'Falta el mercado.');
     const medId = medicamentoId ? String(medicamentoId) : null;
     if (medId && !(await data.get('medicamentos', medId))) throw new HttpError(422, 'Ese medicamento no existe.', { medicamentoId: 'Elige un medicamento de la lista.' });
     const [ya] = await data.list('closeupMercados', { mercado: m });
-    const item = ya ? await data.update('closeupMercados', ya.id, { medicamentoId: medId }) : await data.insert('closeupMercados', { mercado: m, medicamentoId: medId });
+    // aplica: true / false / null (automático). Si no viene, se deja como estaba.
+    const ap = aplica === undefined ? (ya?.aplica ?? null) : aplica === true || aplica === false ? aplica : null;
+    const medFinal = medicamentoId === undefined && ya ? ya.medicamentoId : medId;
+    const item = ya ? await data.update('closeupMercados', ya.id, { medicamentoId: medFinal, aplica: ap }) : await data.insert('closeupMercados', { mercado: m, medicamentoId: medId, aplica: ap });
     return { item };
   }
 
