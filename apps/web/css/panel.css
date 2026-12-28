@@ -3321,3 +3321,26 @@ dialog .pe-roles { grid-template-columns: 1fr; }
 dialog .pe-rol { align-items: flex-start; padding: .7rem .9rem; }
 dialog .pe-rol input[type="radio"] { appearance: auto; -webkit-appearance: radio; flex: none; width: 18px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; margin: .15rem 0 0 !important; border: 0; box-shadow: none; }
 dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
+/* Reporte de transferencias sin distorsiones (28/12/2026): fechas en una línea, columnas con ancho mínimo,
+   estado y botón "Pagar" apilados y alineados, y las cajas plegadas del final con el mismo tamaño. */
+.fr-tabla .tabla td, .fr-tabla .tabla th { vertical-align: middle; }
+.fr-tabla td.fr-c-elegir { width: 1%; text-align: center; }
+.fr-tabla td.fr-c-tipo { min-width: 9rem; }
+.fr-tabla td.fr-c-periodo { min-width: 16rem; max-width: 20rem; }
+.fr-tabla td.fr-c-fecha { white-space: nowrap; }
+.fr-tabla td.fr-c-titular { min-width: 11rem; }
+.fr-tabla td.num { white-space: nowrap; }
+.fr-tabla td:has(> .celda > .fr-benef) { min-width: 13rem; }
+.fr-tabla .fr-benef { display: inline; padding: 0; line-height: 1.35; }
+.fr-tabla td.fr-c-pagado { white-space: nowrap; }
+.fr-tabla td.fr-c-pagado > .celda { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .4rem; }
+.fr-tabla td.fr-c-pagado .chip { margin: 0; }
+.fr-tabla .fr-pagar { margin-top: 0; min-height: 36px; min-width: 5.5rem; padding: .35rem 1.1rem; align-items: center; justify-content: center; border-radius: 999px; }
+.fr-tabla .fr-sin { white-space: nowrap; }
+.fr-tabla > .hint { margin: 1rem 0 0; max-width: 75ch; line-height: 1.55; }
+.fr-tabla .paginas { margin-top: 1rem; }
+.fr-excluidos.fr-plegable > summary { color: var(--marino); }
+.fr-mas > .fr-plegable { margin: 0; }
+@media (max-width: 760px) {
+  .fr-tabla td.fr-c-periodo, .fr-tabla td.fr-c-titular, .fr-tabla td.fr-c-tipo, .fr-tabla td:has(> .celda > .fr-benef) { min-width: 0; }
+}
