@@ -3382,3 +3382,16 @@ dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
 .cu-prog.error .cu-prog-relleno { background: #C0462C; }
 .cu-prog.error .cu-prog-paso { color: #C0462C; }
 @media (prefers-reduced-motion: reduce) { .cu-prog-relleno { transition: none; } }
+/* «¿La prescribió otro médico?» y «Agregar médico» (29/12/2026): campos a todo el ancho y apilados cuando
+   la caja es estrecha; antes quedaban tres cajitas cortadas («E…»). */
+.med-otro { padding: .75rem 1rem; border-radius: 14px; background: #fff; }
+.med-otro > summary { display: flex; align-items: center; gap: .5rem; min-height: 40px; line-height: 1.35; }
+.med-otro > summary:focus-visible { outline: 3px solid #246C8E; outline-offset: 2px; border-radius: 6px; }
+.med-otro[open] > summary { margin-bottom: .75rem; padding-bottom: .6rem; border-bottom: 1px solid #C7D6E3; }
+.med-elegir, .med-nuevo label { min-width: 0; }
+.med-elegir select, .med-nuevo input, .med-nuevo select { width: 100%; max-width: none; min-height: 46px; font-size: 1rem; box-sizing: border-box; text-overflow: ellipsis; }
+.med-elegir > span, .med-nuevo label > span { font-size: .9rem; font-weight: 600; color: #0F2A44; }
+.med-nuevo { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .85rem; padding: 1rem; margin-top: .75rem; border-radius: 12px; }
+.visor-panel .med-nuevo { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+.visor-panel .med-nuevo label:nth-child(3) { grid-column: auto; }
+.med-nuevo .hint { font-size: .88rem; line-height: 1.45; }
