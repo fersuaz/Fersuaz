@@ -63,7 +63,7 @@ export function esPrimerDiaLaboral(dia) {
   return n === 1 || (sem === 1 && (n === 2 || n === 3));
 }
 
-export function createRecordatorios({ data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, envioLote = null, correoPendiente = null, salud = null }) {
+export function createRecordatorios({ closeUpAuto = null, data, users, notificar, notificarRoles = async () => {}, hoy, ahora = () => new Date(), calendario = null, cumpleanos = null, inventario = null, cierres = null, vouchers = null, pagos = null, envioLote = null, correoPendiente = null, salud = null }) {
   const activo = (u) => u?.status === STATUS.ACTIVO;
   async function ultima(clave) { const [c] = await data.list('configuracion', { clave }); return c ?? null; }
   async function marcar(clave, valor) {
@@ -226,6 +226,12 @@ export function createRecordatorios({ data, users, notificar, notificarRoles = a
       // Directivos: el PDF y el Excel del lote (completos y pendientes de cuenta), si hay correos en la lista.
       const env = envioLote && r.n ? await envioLote().catch((e) => ({ enviados: 0, error: e.message })) : null;
       corrio.push(['lotePagos', { pagos: r.n, total: r.total, ...(env ? { directivos: env.enviados } : {}) }]);
+    }
+    // Día 20 de cada mes (Close-Up se actualiza el 18): con el último archivo aplicado se llena el Close Up de cada
+    // médico del programa, buscándolo por su matrícula. Queda guardado sin enviar y la gestión recibe un aviso.
+    if (closeUpAuto?.llenar && diaMes === 20 && (await ultima('closeup_llenado_dia20'))?.valor?.fecha !== h) {
+      await marcar('closeup_llenado_dia20', h);
+      corrio.push(['closeupDia20', await closeUpAuto.llenar(null, { avisar: true }).catch((e) => ({ error: e.message }))]);
     }
     // Día 1 de cada mes: los vouchers pendientes fuera de su período se rechazan solos (antes era un botón).
     // La gestión recibe un aviso con cuántos fueron. Desactivar: VOUCHERS_AUTO=off en el servidor.

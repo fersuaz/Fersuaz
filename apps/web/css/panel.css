@@ -3493,3 +3493,5 @@ td.mr-c-arch { min-width: 10rem; }
 .mr-f input:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; border-color: var(--celeste); }
 .rp-usados { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .6rem 0 0; font-size: .9rem; }
 .rp-usados strong { color: var(--marino); }
+.cu-auto { margin: 1rem 0 0; padding: .9rem 1rem; border: 1px solid var(--linea); border-radius: 14px; background: #F5F8FB; display: grid; gap: .6rem; }
+.cu-auto .hint { margin: 0; }

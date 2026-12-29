@@ -73,6 +73,7 @@ import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCloseUpCarga } from './closeup-carga.js';
 import { createCloseUpVistas } from './closeup-vistas.js';
+import { createCloseUpAuto } from './closeup-auto.js';
 import { createBancoImportar } from './banco-importar.js';
 import { createCalendario } from './calendario.js';
 
@@ -1189,7 +1190,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   const cumpleanos = createCumpleanos({ data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m) => n.notificarRoles(r, m), audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()) });
   ruta('GET', '/api/cumpleanos', async ({ me, q }) => cumpleanos.listar(me, { dias: q.get('dias') || undefined }));
   ruta('POST', /^\/api\/cumpleanos\/([\w-]+)\/obsequio$/, async ({ me, p, body }) => cumpleanos.registrarObsequio(me, p[1], body ?? {}));
-  const recordatorios = createRecordatorios({ inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, envioLote: () => reporteLote.enviar('lote'), salud, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
+  const closeUpAutoRef = {};
+  const recordatorios = createRecordatorios({ closeUpAuto: closeUpAutoRef, inventario: invZona, cumpleanos, calendario, cierres: crTrab, vouchers: process.env.VOUCHERS_AUTO === 'off' ? null : c.vouchers, pagos: finanzas, envioLote: () => reporteLote.enviar('lote'), salud, correoPendiente: (u) => verifCorreo.pendiente(u), data, users: store, notificar: (id, m, o) => n.notificar(id, m, o), notificarRoles: (r, m, o) => n.notificarRoles(r, m, o), hoy: () => hoyRD(now ? now() : new Date()), ahora: now ?? (() => new Date()) });
   const soloAdmin = (me) => { if (!['administrador', 'gerencia'].includes(me.role)) throw new AuthError(403, 'Solo la administración o la gerencia ven el estado del correo.'); };
   ruta('GET', '/api/correo/estado', async ({ me }) => { soloAdmin(me); return n.estado(); });
   ruta('POST', '/api/correo/prueba', async ({ me }) => { soloAdmin(me); if (!correo?.activo) throw new AuthError(409, 'El correo todavía no está configurado (faltan las claves de Amazon SES).'); if (!me.email) throw new AuthError(409, 'Tu cuenta no tiene correo.'); try { await correo.enviar({ para: me.email, ...(() => { const pl = plantilla({ nombre: me.fullName.split(' ')[0], titulo: 'Correo de prueba', texto: 'Si lees esto, Amazon SES ya envía los correos de FERSUAZ.NET.', enlace: null, sitio }); return { asunto: 'FERSUAZ · Correo de prueba', texto: pl.texto, html: pl.html }; })() }); } catch (e) { throw new AuthError(409, explicarSes(e.message, me.email)); } return { enviado: true, para: me.email }; });
@@ -1207,9 +1209,19 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   ruta('POST', '/api/closeup/cargas', async ({ me, body }) => closeUpCarga.cargar(me, body ?? {}), { limite: 64 * 1024 * 1024 });
   ruta('GET', '/api/closeup/cargas', async ({ me }) => closeUpCarga.historial(me));
   ruta('GET', /^\/api\/closeup\/cargas\/([\w-]+)$/, async ({ me, p }) => closeUpCarga.ver(me, p[1]));
-  ruta('POST', /^\/api\/closeup\/cargas\/([\w-]+)\/aplicar$/, async ({ me, p, body }) => closeUpCarga.aplicar(me, p[1], body ?? {}));
+  ruta('POST', /^\/api\/closeup\/cargas\/([\w-]+)\/aplicar$/, async ({ me, p, body }) => {
+    const r = await closeUpCarga.aplicar(me, p[1], body ?? {});
+    // Al aplicar, el Close Up del mes de cada médico del programa se llena solo (guardado, sin enviar).
+    const llenado = await cuAuto.llenar(me).catch((e) => ({ error: e.message }));
+    return { ...r, llenado };
+  });
   // Instituciones y médicos prescriptores (última carga aplicada). Las instituciones y los prescriptores no reciben aporte.
   const cuVistas = createCloseUpVistas({ data, vigente: () => closeUpCarga.vigente() });
+  // Close Up automático: llena el reporte del mes de cada médico del programa con el último archivo aplicado.
+  const cuAuto = createCloseUpAuto({ data, vigente: () => closeUpCarga.vigente(), audit: (e) => store.addAudit(e), notificarRoles: (r, m) => n.notificarRoles(r, m),
+    configAnual: async () => (await data.list('aporteConfigs', { tipo: 'anual' })).sort((x, y) => Number(y.version) - Number(x.version))[0] ?? null });
+  closeUpAutoRef.llenar = (actor, o) => cuAuto.llenar(actor, o);
+  ruta('POST', '/api/closeup/llenar-desde-archivo', async ({ me }) => cuAuto.llenar(me));
   ruta('GET', '/api/instituciones', async ({ me }) => cuVistas.instituciones(me));
   ruta('GET', /^\/api\/instituciones\/([\w:%.-]+)$/, async ({ me, p }) => cuVistas.institucion(me, decodeURIComponent(p[1])));
   ruta('GET', '/api/prescriptores', async ({ me }) => cuVistas.prescriptores(me));
