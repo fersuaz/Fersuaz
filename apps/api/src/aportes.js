@@ -201,6 +201,11 @@ export function createAportes({ data, audit = async () => {}, hoy, notificar = n
     }
     const recetas = await recetasDe(p.medicoId, mes);
     const actividad = actividadDe(recetas);
+    // Close Up del mes (29/12/2026): el % de prescripción de cada medicamento sale del reporte de Close Up del médico
+    // (llenado desde el archivo). Lo que la gestión ajuste a mano en el cierre manda sobre Close Up.
+    const [cu] = await data.list('closeupReportes', { medicoId: p.medicoId, mes });
+    const deCloseUp = {}; for (const i of cu?.items ?? []) if (i.medicamentoId && Number.isFinite(Number(i.pct))) deCloseUp[i.medicamentoId] = Number(i.pct);
+    ajustes = { ...deCloseUp, ...(ajustes ?? {}) };
     if (p.tipo === 'anual') {
       const meta = p.metaMeses ?? cfg.config.metaMeses ?? 12;
       const ciclo = cicloDe(mes, mesInicial(p), meta);

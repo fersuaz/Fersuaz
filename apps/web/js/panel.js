@@ -11287,6 +11287,26 @@ function postConProgreso(path, body, { alSubir, tiempo, msgTiempo }) {
   });
 }
 const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+// Close Up automático (29/12/2026): con el último archivo aplicado se llena el reporte del mes de cada médico del
+// programa (anual, mensual y por rango), por su ficha o su matrícula. Corre al aplicar el archivo y cada día 20.
+function cajaLlenarCloseUp(hist) {
+  const ult = hist.filter((c) => c.estado === 'aplicada').map((c) => c.mes).sort().at(-1);
+  const res = h('div', { 'aria-live': 'polite' });
+  const b = h('button', { type: 'button', class: 'btn-sec', disabled: !ult || undefined, onclick: async () => {
+    b.disabled = true; b.textContent = 'Llenando…';
+    try {
+      const r = await sinAviso(() => api('POST', '/api/closeup/llenar-desde-archivo', {}));
+      res.replaceChildren(h('p', { class: 'aviso ok' }, `Close Up de ${nombreMesLargo(r.mes)}: ${fmtN.format(r.llenados)} médico(s) llenados (guardados, sin enviar).`,
+        r.yaEnviados ? ` ${fmtN.format(r.yaEnviados)} ya estaban enviados y no se tocaron.` : '', r.sinDatos ? ` ${fmtN.format(r.sinDatos)} del programa no aparecen en el archivo.` : '',
+        r.mercadosSinLigar?.length ? ` Mercados de FERSUAZ sin medicamento ligado: ${r.mercadosSinLigar.join(', ')}. Lígalos en «Mercados de Close-Up».` : '',
+        ' ', h('a', { href: `#closeUp?mes=${r.mes}` }, 'Ver y enviar')));
+    } catch (e) { res.replaceChildren(h('p', { class: 'aviso error' }, e.message)); }
+    finally { b.disabled = false; b.textContent = 'Llenar Close Up desde el archivo'; }
+  } }, 'Llenar Close Up desde el archivo');
+  return h('div', { class: 'cu-auto' },
+    h('p', { class: 'hint' }, ult ? `Automático: al aplicar un archivo y cada día 20, el Close Up de cada médico del programa (anual, mensual y por rango) se llena con el último archivo (${nombreMesLargo(ult)}), buscándolo por su ficha o su matrícula. Queda guardado sin enviar para que lo revises. El % de Close Up es el que usa el cálculo del aporte.` : 'Cuando apliques un archivo, el Close Up de cada médico del programa se llenará solo.'),
+    h('div', { class: 'acciones', style: 'margin:0' }, b), res);
+}
 async function cajaArchivoCloseUp() {
   let hist = [];
   try { hist = (await api('GET', '/api/closeup/cargas')).items; } catch { hist = []; }
@@ -11335,7 +11355,7 @@ async function cajaArchivoCloseUp() {
     h('h2', {}, 'Archivo completo de Close-Up'),
     h('p', { class: 'hint' }, 'En Close-Up, exporta «Médicos Prescriptores por Mercado» con «Todo el reporte con Drill Actual» (marca «Domicilios de médicos») y súbelo tal como sale (.xls). Aquí ves primero qué médicos se encontraron; las matrículas se guardan solo cuando confirmas.'),
     h('div', { class: 'acciones', style: 'align-items:center' }, h('label', { class: 'sr-only', for: 'cu-archivo' }, 'Archivo de Close-Up'), input, boton),
-    progreso, estado,
+    progreso, estado, cajaLlenarCloseUp(hist),
     hist.length ? h('div', {}, h('h3', { style: 'font-size:1rem;margin:1rem 0 .4rem' }, 'Cargas anteriores'),
       h('ul', { class: 'cu-hist' }, ...hist.slice(0, 6).map((c) => h('li', {},
         h('a', { href: `#closeUpCarga?id=${c.id}` }, `${nombreMesLargo(c.mes)} · ${c.geografia ?? 'Close-Up'}`),
@@ -11402,7 +11422,7 @@ V.closeUpCarga = async () => {
     aplicar.disabled = true;
     try {
       const r = await sinAviso(() => api('POST', `/api/closeup/cargas/${carga.id}/aplicar`, { decisiones }));
-      aviso(`Listo: ${fmtN.format(r.carga.resumen.unidos)} médicos unidos y ${fmtN.format(r.carga.resumen.matriculasNuevas)} matrículas nuevas.${r.omitidas.length ? ` ${fmtN.format(r.omitidas.length)} no se cambiaron porque la ficha ya tenía otra matrícula.` : ''}`);
+      aviso(`Listo: ${fmtN.format(r.carga.resumen.unidos)} médicos unidos y ${fmtN.format(r.carga.resumen.matriculasNuevas)} matrículas nuevas.${r.omitidas.length ? ` ${fmtN.format(r.omitidas.length)} no se cambiaron porque la ficha ya tenía otra matrícula.` : ''}${r.llenado?.llenados != null ? ` Close Up de ${fmtN.format(r.llenado.llenados)} médico(s) del programa llenado (guardado, sin enviar).` : ''}${r.llenado?.mercadosSinLigar?.length ? ` ${r.llenado.mercadosSinLigar.length} mercado(s) de FERSUAZ sin medicamento ligado.` : ''}`);
       router();
     } catch (e) { aviso(e.message, 'error'); aplicar.disabled = false; }
   } }, 'Guardar matrículas');
