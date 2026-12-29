@@ -485,6 +485,86 @@ async function prepararFoto(file) {
     return { tipo: 'image/jpeg', nombre: file.name.replace(/\.[^.]+$/, '') + '.jpg', base64: await archivoB64(blob) };
   } catch { return { tipo: file.type, nombre: file.name, base64: await archivoB64(file) }; }
 }
+// ---------------------------------------------------------------- modo trabajo (29/12/2026)
+// Médicos (Cargar recetas) y dependientes (Cargar vouchers): con el modo encendido la sesión dura 7 días en ese
+// teléfono y cada foto se envía sola, sin pulsar «Enviar». Sin señal, las fotos esperan en el teléfono (IndexedDB)
+// y se envían al volver la conexión. En la revisión todo sigue igual.
+const MT_DB = 'fz-modo-trabajo';
+const mtDB = () => new Promise((ok, ko) => { const r = indexedDB.open(MT_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('fotos', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+async function mtOp(modo, fn) { const db = await mtDB(); return new Promise((ok, ko) => { const tx = db.transaction('fotos', modo); const req = fn(tx.objectStore('fotos')); tx.oncomplete = () => ok(req?.result); tx.onerror = () => ko(tx.error); }); }
+const mtTodas = async () => ((await mtOp('readonly', (st) => st.getAll())) ?? []).filter((x) => x.usuario === yo.id);
+function guardarToken(t) { try { localStorage.setItem('fersuaz.token', t); sessionStorage.removeItem('fersuaz.token'); } catch { /* sin almacenamiento */ } }
+/** Tarjeta del modo trabajo. tipo: 'receta' | 'voucher'. enviar(file, fecha) sube una foto. normal: lo que se oculta con el modo encendido. */
+async function modoTrabajoUI({ tipo, enviar, normal }) {
+  let estado = { puede: false, activo: false };
+  try { estado = await api('GET', '/api/modo-trabajo'); } catch { /* sin modo trabajo */ }
+  if (!estado.puede) return null;
+  const nom = tipo === 'receta' ? 'receta' : 'voucher'; const Nom = nom[0].toUpperCase() + nom.slice(1);
+  const sw = h('button', { type: 'button', class: 'mt-sw', role: 'switch', 'aria-checked': String(estado.activo), 'aria-label': 'Modo trabajo' });
+  const txt = h('small', {});
+  const red = h('p', { class: 'mt-red' });
+  const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true, id: 'mt-foto', class: 'sr-only' });
+  const cam = h('label', { class: 'mt-camara', for: 'mt-foto', tabindex: 0 }, h('span', { class: 'mt-cam-ico', 'aria-hidden': 'true' }), h('strong', {}, `Tomar foto ${tipo === 'receta' ? 'de la receta' : 'del voucher'}`), h('span', {}, 'Se envía sola, sin tocar «Enviar»'), input);
+  cam.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  const cHoy = h('b', {}, '0'); const cOk = h('b', {}, '0'); const cCola = h('b', {}, '0');
+  const lista = h('ul', { class: 'mt-lista', 'aria-live': 'polite' });
+  const vistos = []; let enviadas = 0; let ocupado = false;
+  const trabajo = h('div', { class: 'mt-trabajo' }, red, cam,
+    h('div', { class: 'mt-cuenta' }, h('div', {}, h('small', {}, 'Hoy'), cHoy), h('div', {}, h('small', {}, 'Enviadas'), cOk), h('div', {}, h('small', {}, 'En cola'), cCola)),
+    h('h3', { class: 'mt-sub' }, 'Últimas fotos'), lista);
+  const caja = h('section', { class: 'mt' }, h('div', { class: 'mt-fila' }, h('strong', {}, 'Modo trabajo'), sw), txt, trabajo);
+  const hora = (d) => new Date(d).toLocaleTimeString('es-DO', { hour: 'numeric', minute: '2-digit' });
+  async function pintar() {
+    const on = sw.getAttribute('aria-checked') === 'true';
+    caja.classList.toggle('on', on); trabajo.hidden = !on; if (normal) normal.forEach((n) => { if (n) n.hidden = on; });
+    document.body.classList.toggle('modo-trabajo', on);
+    txt.textContent = on ? `Encendido. Toma la foto y se envía sola. Tu sesión se mantiene 7 días en este teléfono. Apágalo para cargar ${tipo === 'receta' ? 'varias recetas' : 'varios vouchers'} y ${tipo === 'receta' ? 'enviarlas juntas' : 'enviarlos juntos'}.`
+      : `Enciéndelo ${tipo === 'receta' ? 'durante la consulta' : 'en el mostrador'}: tomas la foto y se envía sola. Tu sesión no se cierra en este teléfono aunque lo apagues (hasta 7 días).`;
+    red.className = `mt-red${navigator.onLine ? '' : ' off'}`;
+    red.textContent = navigator.onLine ? 'Conectado. Cada foto se envía al momento.' : 'Sin señal. Las fotos se guardan en el teléfono y se envían solas al volver la conexión.';
+    const cola = await mtTodas().catch(() => []);
+    cHoy.textContent = fmtN.format(enviadas + cola.length); cOk.textContent = fmtN.format(enviadas); cCola.textContent = fmtN.format(cola.length);
+    const filas = [...cola.map((x) => ({ k: `c${x.id}`, n: x.nombre, t: x.creada, st: ocupado ? 'env' : 'cola' })), ...vistos].slice(0, 6);
+    lista.replaceChildren(...filas.map((f) => h('li', {}, h('span', { class: 'mt-mini', 'aria-hidden': 'true' }),
+      h('span', { class: 'mt-txt' }, h('b', {}, `${Nom} de las ${hora(f.t)}`), f.err ? h('small', { class: 'mt-err' }, f.err) : h('small', {}, f.n)),
+      h('span', { class: `mt-st ${f.st}` }, f.st === 'ok' ? 'Enviada' : f.st === 'env' ? 'Enviando…' : f.st === 'mal' ? 'No entró' : 'En cola'))));
+  }
+  async function procesar() {
+    if (ocupado || !navigator.onLine) { pintar(); return; }
+    ocupado = true; pintar();
+    try {
+      for (const x of await mtTodas()) {
+        try {
+          await sinAviso(() => enviar(new File([x.blob], x.nombre, { type: x.blob.type || 'image/jpeg' }), x.fecha));
+          enviadas++; vistos.unshift({ k: `ok${x.id}`, n: x.nombre, t: x.creada, st: 'ok' });
+          await mtOp('readwrite', (st) => st.delete(x.id));
+        } catch (e) {
+          if (!e.status) break; // sin conexión: queda en cola
+          vistos.unshift({ k: `mal${x.id}`, n: x.nombre, t: x.creada, st: 'mal', err: e.fields ? Object.values(e.fields).join(' ') : e.message });
+          await mtOp('readwrite', (st) => st.delete(x.id));
+        }
+        pintar();
+      }
+    } finally { ocupado = false; pintar(); }
+  }
+  input.addEventListener('change', async () => {
+    for (const f of [...input.files]) await mtOp('readwrite', (st) => st.add({ usuario: yo.id, tipo, blob: f, nombre: f.name || `${nom}.jpg`, fecha: hoy(), creada: new Date().toISOString() }));
+    input.value = ''; procesar();
+  });
+  sw.addEventListener('click', async () => {
+    const on = sw.getAttribute('aria-checked') !== 'true'; sw.disabled = true;
+    try {
+      const r = await sinAviso(() => api('POST', '/api/modo-trabajo', { activo: on }));
+      guardarToken(r.token); sw.setAttribute('aria-checked', String(r.activo));
+      aviso(r.activo ? 'Modo trabajo encendido: tu sesión se mantiene 7 días en este teléfono.' : 'Modo normal: carga varias y envíalas juntas.', 'ok');
+      pintar(); if (r.activo) procesar();
+    } catch (e) { aviso(e.message, 'error'); } finally { sw.disabled = false; }
+  });
+  window.addEventListener('online', procesar); window.addEventListener('offline', pintar);
+  queueMicrotask(() => { pintar(); procesar(); });
+  return caja;
+}
+
 /**
  * cfg: { meds, conPrecio, etiquetaCant, porcentaje?, extras?(fila) → { nodos, valores(), valido() }, enviar(fila) → Promise, nombre: 'voucher' | 'receta', arriba? }
  */
@@ -1255,7 +1335,10 @@ V.voucher = async () => {
       ...(extras?.medico ? { medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined } : {}) }),
   });
   const rcV = yo.role === 'dependiente' ? resumenCargas('voucher', (await api('GET', '/api/vouchers').catch(() => ({ items: [] }))).items ?? []) : null;
-  return vista('Cargar vouchers', yo.role === 'dependiente' ? 'Toma las fotos y envíalas. La fecha ya viene en hoy; si son de otro día, cámbiala. Quedan en revisión hasta que se aprueben.' : `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, yo.role === 'dependiente' && !esEncargado() ? elegirCargaFarmacia() : null, segCarga, ...(rcV ? [rcV.cuentas] : []), cm.el, ...(rcV?.ultimas ? [rcV.ultimas] : []));
+  const mtV = yo.role === 'dependiente' && !esEncargado() ? await modoTrabajoUI({ tipo: 'voucher', normal: [cm.el],
+    enviar: async (file, f) => { const [foto, huella, dhash] = await Promise.all([prepararFoto(file), huellaArchivo(file), dhashArchivo(file)]);
+      return api('POST', '/api/vouchers', { fecha: f, items: [], foto, fotoHuella: huella, fotoDhash: dhash }); } }) : null;
+  return vista('Cargar vouchers', yo.role === 'dependiente' ? 'Toma las fotos y envíalas. La fecha ya viene en hoy; si son de otro día, cámbiala. Quedan en revisión hasta que se aprueben.' : `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, yo.role === 'dependiente' && !esEncargado() ? elegirCargaFarmacia() : null, segCarga, ...(rcV ? [rcV.cuentas] : []), mtV, cm.el, ...(rcV?.ultimas ? [rcV.ultimas] : []));
 };
 // Filtros de una lista ya cargada: se aplican en el momento y la tabla vuelve a la página 1.
 // campos: [{ id, etiqueta, tipo: 'buscar' | 'opciones' | 'desde' | 'hasta' | 'minimo', opciones, valor(fila) }]
@@ -3505,7 +3588,7 @@ async function recetaMedico() {
     };
   };
   const cm = cargaMasiva({
-    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true, fechaMin: `${hoy().slice(0, 7)}-01`, // solo del mes en curso
+    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
     fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
     notaOpcional: false,
     // Centro (su primer lugar, se puede cambiar) y médico (él) ya puestos; las reglas, plegadas.
@@ -3515,7 +3598,10 @@ async function recetaMedico() {
     enviar: async ({ items, foto, huella, dhash, fecha: f, extras: x }) => api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId || undefined, fecha: f, medicoId: (await x.medico.valor()) || undefined, ...(x.paciente ? { paciente: x.paciente } : {}), items, adjunto: foto, fotoHuella: huella, fotoDhash: dhash }),
   });
   const rc = resumenCargas('receta', mias.items ?? []);
-  return vista('Cargar recetas', 'Toma la foto y envíala. El centro y el médico ya están puestos; FERSUAZ revisa los medicamentos. Tu sesión queda abierta hasta 25 horas en este equipo: puedes enviar recetas durante el día sin volver a entrar.', rc.cuentas, cm.el, tarjetaInstalar('Instala la app FERSUAZ: entras con un toque y cargas tus recetas más fácil, directo con la cámara.'), rc.ultimas);
+  const mt = await modoTrabajoUI({ tipo: 'receta', normal: [cm.el],
+    enviar: async (file, f) => { const [foto, huella, dhash] = await Promise.all([prepararFoto(file), huellaArchivo(file), dhashArchivo(file)]);
+      return api('POST', '/api/recetas', { establecimientoId: lugarElegido().establecimientoId || undefined, fecha: f, items: [], adjunto: foto, fotoHuella: huella, fotoDhash: dhash }); } });
+  return vista('Cargar recetas', 'Toma la foto y envíala. El centro y el médico ya están puestos; FERSUAZ revisa los medicamentos. Tu sesión queda abierta hasta 25 horas en este equipo (7 días con el modo trabajo).', rc.cuentas, mt, cm.el, tarjetaInstalar('Instala la app FERSUAZ: entras con un toque y cargas tus recetas más fácil, directo con la cámara.'), rc.ultimas);
 }
 const ESTADO_RECETA = { pendiente: 'En revisión', aprobada: 'Aprobada', rechazada: 'Declinada' };
 

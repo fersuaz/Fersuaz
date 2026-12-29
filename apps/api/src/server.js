@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { gzip } from 'node:zlib';
 import { SinRevisionDominio, crearRevisorDominios, revisarCorreo } from './correo-dominio.js';
@@ -311,7 +312,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   async function currentUser(req) {
     const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const s = verifySession(token, sessionSecret);
-    return s ? store.findUserById(s.sub) : null;
+    if (!s) return null;
+    // Modo trabajo: la sesión larga solo vale mientras el modo siga encendido en ese teléfono.
+    if (s.mt) { const [c] = await data.list('configuracion', { clave: `modo_trabajo:${s.sub}` }); if (c?.valor?.jti !== s.mt) return null; }
+    return store.findUserById(s.sub);
   }
 
   const salud = createSalud({ data, ahora: now ?? (() => new Date()) });
@@ -323,6 +327,23 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Los demás, 8 horas. Cualquiera puede cerrar la sesión cuando quiera.
   const HORAS_SESION = (role) => (role === 'medico' ? 25 : 8);
   const sesion = async (u) => ({ user: { ...publico(u), verificarCorreo: false, confirmarCorreo: await verifCorreo.pendiente(u) }, token: signSession({ sub: u.id, role: u.role }, sessionSecret, HORAS_SESION(u.role) * 3600) });
+  // Modo trabajo (29/12/2026): médicos y dependientes que cargan vouchers. La sesión dura 7 días en ese teléfono y
+  // cada foto se envía sola. Al apagarlo, la sesión larga deja de valer y vuelve la normal.
+  const DIAS_MODO_TRABAJO = 7;
+  const puedeModoTrabajo = (u) => u?.status === 'activo' && (u.role === 'medico' || (u.role === 'dependiente' && u.position !== 'Encargado'));
+  async function modoTrabajo(u, activo) {
+    if (!puedeModoTrabajo(u)) throw new AuthError(403, 'El modo trabajo es para médicos y dependientes que cargan vouchers.');
+    const clave = `modo_trabajo:${u.id}`; const [c] = await data.list('configuracion', { clave });
+    if (activo) {
+      const jti = randomUUID(); const hasta = new Date(Date.now() + DIAS_MODO_TRABAJO * 864e5).toISOString();
+      if (c) await data.update('configuracion', c.id, { valor: { jti, hasta } }); else await data.insert('configuracion', { clave, valor: { jti, hasta } });
+      await store.addAudit({ actorId: u.id, action: 'modo_trabajo_encendido', entity: 'user', entityId: u.id, after: { hasta } });
+      return { activo: true, hasta, token: signSession({ sub: u.id, role: u.role, mt: jti }, sessionSecret, DIAS_MODO_TRABAJO * 86400) };
+    }
+    if (c?.valor?.jti) await data.update('configuracion', c.id, { valor: { jti: null, hasta: null } });
+    await store.addAudit({ actorId: u.id, action: 'modo_trabajo_apagado', entity: 'user', entityId: u.id });
+    return { activo: false, hasta: null, token: (await sesion(u)).token };
+  }
   // [método, patrón, manejador(ctx), { auth, limite }]
   const R = [];
   const ruta = (m, p, h, o = {}) => R.push([m, typeof p === 'string' ? new RegExp(`^${p}$`) : p, h, { auth: true, ...o }]);
@@ -554,6 +575,8 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Panel de inicio por rol
   ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
+  ruta('GET', '/api/modo-trabajo', async ({ me }) => { const [c] = await data.list('configuracion', { clave: `modo_trabajo:${me.id}` }); return { puede: puedeModoTrabajo(me), activo: Boolean(c?.valor?.jti), hasta: c?.valor?.hasta ?? null }; });
+  ruta('POST', '/api/modo-trabajo', async ({ me, body }) => modoTrabajo(me, body?.activo === true));
   ruta('POST', '/api/mi-cargo/encargado', async ({ me }) => ({ item: await inicio.hacermeEncargado(me, { audit: (e) => store.addAudit(e), notificarRoles: (r, m) => n.notificarRoles(r, m) }) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/cargo$/, async ({ me, p, body }) => ({ item: await inicio.cambiarCargo(me, p[1], String(body?.cargo ?? ''), { audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m) }) }));
   // Editar los datos de una dependiente o encargado (28/12/2026): nombre, correo, teléfono y sexo. Solo administración y gerencia.
