@@ -30,12 +30,30 @@ const APORTE_EXPLICA = {
   mensual: 'Aporte mensual: un monto fijo por cada mes en que cumples las condiciones.',
   rango: 'Aporte por rango: depende de la cantidad de recetas válidas que tengas cada mes.',
 };
-form.addEventListener('change', (e) => {
-  if (e.target.name !== 'aporteTipo') return;
-  const caja = document.getElementById('aporte-confirma'); const seguro = document.getElementById('aporteSeguro');
-  document.getElementById('aporte-confirma-texto').textContent = `${APORTE_EXPLICA[e.target.value] ?? ''} ¿Es este tu tipo de aporte?`;
-  seguro.checked = false; caja.hidden = false;
-});
+// La caja «Sí, estoy seguro» se crea aquí si la página guardada en el teléfono no la trae (29/12/2026: en iPhone
+// quedaba oculta con el tipo ya marcado y el médico no podía seguir).
+function cajaConfirma() {
+  let caja = document.getElementById('aporte-confirma');
+  if (!caja) {
+    caja = document.createElement('div'); caja.className = 'aporte-confirma'; caja.id = 'aporte-confirma'; caja.hidden = true;
+    caja.innerHTML = '<p id="aporte-confirma-texto" aria-live="polite"></p><label class="check"><input type="checkbox" id="aporteSeguro"><span>Sí, estoy seguro: este es mi tipo de aporte.</span></label>';
+    const fs = form.querySelector('fieldset.aporte-tipo'); const err = document.getElementById('aporteTipo-error');
+    if (err && err.parentNode === fs) fs.insertBefore(caja, err); else fs?.appendChild(caja);
+  }
+  return caja;
+}
+function mostrarConfirma({ limpiar = false } = {}) {
+  const marcado = form.querySelector('input[name="aporteTipo"]:checked');
+  const caja = cajaConfirma();
+  if (!marcado) { caja.hidden = true; caja.style.display = 'none'; return; }
+  document.getElementById('aporte-confirma-texto').textContent = `${APORTE_EXPLICA[marcado.value] ?? ''} ¿Es este tu tipo de aporte?`;
+  if (limpiar) document.getElementById('aporteSeguro').checked = false;
+  caja.hidden = false; caja.style.display = 'grid';
+}
+form.addEventListener('change', (e) => { if (e.target.name === 'aporteTipo') mostrarConfirma({ limpiar: true }); });
+form.addEventListener('click', (e) => { if (e.target.closest?.('.aporte-op')) setTimeout(() => mostrarConfirma(), 0); });
+window.addEventListener('pageshow', () => mostrarConfirma());
+mostrarConfirma();
 syncRoleFields();
 
 // ---- Dependiente: provincia, municipio y farmacia del catálogo
@@ -363,7 +381,7 @@ function localValidate(d) {
   if (d.role === 'medico' && !provs.size) e.zona = 'Toca al menos una provincia donde trabajas.';
   if (d.role === 'medico' && !d.lugares.length) e.lugares = mNoEsta.checked ? 'Escribe el nombre del lugar donde trabajas, o toca uno de la lista.' : 'Elige al menos una clínica u hospital donde trabajas. Si no está, marca "No está mi lugar" y escribe su nombre.';
   if (d.role === 'medico' && !d.aporteTipo) e.aporteTipo = 'Elige el tipo de aporte: anual, mensual o por rango.';
-  else if (d.role === 'medico' && !document.getElementById('aporteSeguro')?.checked) e.aporteTipo = 'Lee la explicación y marca que estás seguro de tu tipo de aporte.';
+  else if (d.role === 'medico' && (mostrarConfirma(), !document.getElementById('aporteSeguro')?.checked)) e.aporteTipo = 'Lee la explicación y marca que estás seguro de tu tipo de aporte.';
   if (d.password.length < 10) e.password = 'La contraseña necesita al menos 10 caracteres.';
   else if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(d.password) || !/\d/.test(d.password)) e.password = 'La contraseña debe combinar letras y números.';
   if (!d.acceptsPrivacy) e.acceptsPrivacy = 'Debes aceptar la política de privacidad para continuar.';

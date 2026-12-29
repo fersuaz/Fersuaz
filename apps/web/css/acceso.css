@@ -304,3 +304,4 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .acceso .aporte-confirma p { margin: 0; color: var(--tinta, #0F2A44); line-height: 1.5; }
 .acceso .aporte-confirma .check { display: flex; gap: .6rem; align-items: flex-start; font-weight: 600; color: var(--marino, #003463); }
 .acceso .aporte-confirma .check input { width: 20px; height: 20px; flex: none; margin-top: 2px; accent-color: var(--marino, #003463); }
+.acceso .aporte-confirma[hidden] { display: none; }
