@@ -499,7 +499,7 @@ function selectorMedico(catalogo, { requerido = false, ubicacion = () => ({}), p
   const sel = h('select', { 'aria-label': 'Médico que prescribió', 'data-medicos': '1' });
   const llenar = () => {
     const v = sel.value;
-    sel.replaceChildren(h('option', { value: '' }, textoYo ?? vacio ?? (requerido ? 'Elige el médico' : 'Elige el médico (opcional)')), h('option', { value: NUEVO_MED }, '+ No está en la lista: agregar médico'), ...ordenados().map((m) => h('option', { value: m.id }, etiq(m))));
+    sel.replaceChildren(h('option', { value: '' }, textoYo ?? vacio ?? (requerido ? 'Elige el médico' : 'Elige el médico (opcional)')), h('option', { value: NUEVO_MED }, '+ Agregar médico nuevo'), ...ordenados().map((m) => h('option', { value: m.id }, etiq(m))));
     sel.value = v;
   };
   llenar();
