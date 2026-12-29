@@ -773,8 +773,17 @@ async function descargarAdjunto(clave, nombre) {
   try { const a = await cargarAdjunto(clave); const el = h('a', { href: a.url, download: nombre || 'reporte' }); document.body.append(el); el.click(); el.remove(); }
   catch (e) { aviso(e.message, 'error'); }
 }
-const verPaginas = (r) => (r.paginas.length && r.paginas.every((p) => ES_HOJA_TIPO.test(p.tipo ?? '')) ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => descargarAdjunto(r.paginas[0].clave, r.paginas[0].nombre) }, 'Descargar el archivo')
-  : r.paginas.length ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => { const ps = r.paginas.filter((p) => p.clave); verAdjunto(ps[0].clave, ps.map((p, i) => ({ clave: p.clave, nombre: `Página ${i + 1} de ${ps.length}`, detalle: `${r.farmacia}: ${periodoTxt(r)}` }))); } }, `Ver ${r.paginas.length === 1 ? 'la página' : `${r.paginas.length} páginas`}`) : null);
+// Archivos del reporte (29/12/2026: puede traer varios). Hoja de cálculo → se descarga; PDF o foto → se ve.
+const verUnArchivo = (r, p, etq) => (ES_HOJA_TIPO.test(p.tipo ?? '')
+  ? h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => descargarAdjunto(p.clave, p.nombre) }, etq ?? 'Descargar el archivo')
+  : h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => verAdjunto(p.clave, [{ clave: p.clave, nombre: p.nombre ?? 'Archivo', detalle: `${r.farmacia ?? ''}${r.farmacia ? ': ' : ''}${periodoTxt(r)}` }]) }, etq ?? 'Ver el archivo'));
+const verPaginas = (r) => {
+  const ps = (r.paginas ?? []).filter((p) => p.clave);
+  if (!ps.length) return null;
+  if (ps.length === 1) return verUnArchivo(r, ps[0]);
+  if (ps.some((p) => p.nombre)) return h('div', { class: 'rp-ver' }, ...ps.map((p, i) => verUnArchivo(r, p, `${ES_HOJA_TIPO.test(p.tipo ?? '') ? 'Descargar' : 'Ver'} ${p.nombre ?? `archivo ${i + 1}`}`)));
+  return h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => verAdjunto(ps[0].clave, ps.map((p, i) => ({ clave: p.clave, nombre: `Página ${i + 1} de ${ps.length}`, detalle: `${r.farmacia}: ${periodoTxt(r)}` }))) }, `Ver ${ps.length} páginas`);
+};
 
 /** Cuenta de banco de la farmacia: la registra la farmacia o finanzas, gerencia y administración. */
 async function editarBancoFarmacia(farmaciaId, nombre) {
@@ -11994,22 +12003,39 @@ function aplicarBusquedaGeneral(cont) {
 const esEncargado = () => yo.role === 'dependiente' && yo.position === 'Encargado';
 async function columnasMisReportes() {
   return [
-    { t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
-    { t: 'Monto del reporte', num: true, v: (r) => montoRep(r) },
+    { clase: 'mr-c-per', t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
+    { t: 'Monto del reporte', num: true, clase: 'mr-c-monto', v: (r) => (r.montoDeclarado == null ? h('span', { class: 'chip pendiente' }, 'Sin monto') : RD(r.montoDeclarado)) },
     { t: 'Monto aprobado', num: true, v: (r) => (r.estado === 'aprobado' ? [RD(r.montoAprobado), r.ajustado && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Ajustado: ${r.motivo}`) : null] : '—') },
     { t: 'Estado', v: (r) => [chipReporte(r), r.estado === 'rechazado' && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] },
     { t: 'Pago a la farmacia', v: (r) => pagoReporte(r) },
-    { t: '', v: (r) => verPaginas(r) },
+    { t: 'Archivos', clase: 'mr-c-arch', exportar: false, v: (r) => verPaginas(r) },
   ];
 }
-V.misReportes = async () => {
-  let items;
-  try { items = (await api('GET', '/api/reportes-farmacia')).items; }
-  catch (e) { return vista('Mis reportes', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No pudimos cargar tus reportes'), e.message)); }
-  return vista('Mis reportes', 'Los reportes de ventas de tu farmacia y su estado: en revisión, aprobado o rechazado con su motivo. Un reporte aprobado no se borra.',
-    h('p', {}, h('a', { class: 'btn', href: '#reporte' }, 'Cargar un reporte nuevo')),
-    tabla(await columnasMisReportes(), items, ['Tu farmacia todavía no ha cargado reportes', 'Usa «Cargar reporte» para subir el primero.']));
-};
+// Mis reportes (29/12/2026): búsqueda, filtros, rango de fechas y 10 por página. Vive como sección «Mis reportes»
+// de Cargar reporte; el menú lleva ahí.
+async function listaMisReportes(items) {
+  const cols = await columnasMisReportes();
+  const desde = h('input', { type: 'date', id: 'mr-desde' });
+  const hasta = h('input', { type: 'date', id: 'mr-hasta' });
+  const limpiar = h('button', { type: 'button', class: 'btn-enlace', hidden: true }, 'Quitar fechas');
+  const cont = h('div');
+  const ESTADO = { pendiente: 'En revisión', aprobado: 'Aprobado', rechazado: 'Rechazado' };
+  const pintar = () => {
+    const d = desde.value; const a = hasta.value;
+    const lista = items.filter((r) => (!d || r.hasta >= d) && (!a || r.desde <= a));
+    limpiar.hidden = !d && !a;
+    cont.replaceChildren(tabla(cols, lista, d || a ? ['Ningún reporte en esas fechas', 'Cambia o quita las fechas.'] : ['Tu farmacia todavía no ha cargado reportes', 'Usa «Cargar reporte» para subir el primero.'],
+      { porPagina: 10, buscar: 'Buscar por período, monto o estado…', filtros: [['Estado', (r) => ESTADO[r.estado] ?? r.estado], ['Pago', (r) => (r.pagado ? 'Pagado' : r.estado === 'aprobado' ? 'Pendiente de pago' : 'Sin pago')]],
+        exportar: { nombre: 'mis-reportes', titulo: 'Mis reportes' } }));
+  };
+  [desde, hasta].forEach((x) => x.addEventListener('change', pintar));
+  limpiar.addEventListener('click', () => { desde.value = ''; hasta.value = ''; pintar(); });
+  pintar();
+  return [h('div', { class: 'mr-fechas', role: 'group', 'aria-label': 'Fechas del reporte' }, h('span', { class: 'mr-fechas-t' }, 'Fechas del reporte'),
+    h('span', { class: 'mr-f' }, h('label', { for: 'mr-desde' }, 'Desde'), desde), h('span', { class: 'mr-f' }, h('label', { for: 'mr-hasta' }, 'Hasta'), hasta), limpiar), cont];
+}
+V.misReportes = async () => { irA('reporte', { sec: 'mis' }); return vista('Mis reportes', null); };
+
 V.bancoFarmacia = async () => {
   let b;
   try { b = await api('GET', '/api/farmacia/banco'); }
@@ -12029,8 +12055,6 @@ V.reporte = async () => {
   const rc = resumenCargas('reporte', mios);
   // Cuatro pasos (29/12/2026): período → archivos (los que necesite) → monto y nota (opcionales) → enviar.
   const MAX_UNO = 10 * 1024 * 1024; const MAX_TOTAL = 28 * 1024 * 1024;
-  const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const hoyD = new Date(`${hoy()}T12:00:00`);
   const desde = h('input', { type: 'date', id: 're-desde', value: `${hoy().slice(0, 8)}01`, max: hoy(), required: true });
   const hasta = h('input', { type: 'date', id: 're-hasta', value: hoy(), max: hoy(), required: true });
   const monto = h('input', { id: 're-monto', inputmode: 'decimal', autocomplete: 'off' });
@@ -12052,15 +12076,7 @@ V.reporte = async () => {
   const resumen = h('div', { class: 'rp-resumen' });
   const enviarB = h('button', { class: 'btn', type: 'button' }, 'Enviar a revisión');
 
-  const atajo = (txt, fn) => h('button', { type: 'button', class: 'chip-sug', 'aria-pressed': 'false', onclick: (e) => {
-    const [a, b] = fn(); desde.value = isoD(a); hasta.value = isoD(b);
-    e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === e.currentTarget))); pintar();
-  } }, txt);
-  const atajos = h('div', { class: 'rp-atajos', role: 'group', 'aria-label': 'Atajos de período' },
-    atajo('Este mes', () => [new Date(hoyD.getFullYear(), hoyD.getMonth(), 1), hoyD]),
-    atajo('Mes pasado', () => [new Date(hoyD.getFullYear(), hoyD.getMonth() - 1, 1), new Date(hoyD.getFullYear(), hoyD.getMonth(), 0)]),
-    atajo('Última quincena', () => [new Date(hoyD.getFullYear(), hoyD.getMonth(), hoyD.getDate() > 15 ? 16 : 1), hoyD]));
-  [desde, hasta].forEach((x) => x.addEventListener('input', () => { atajos.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false')); pintar(); }));
+  [desde, hasta].forEach((x) => { x.addEventListener('input', pintar); x.addEventListener('change', pintar); });
 
   const zona = h('label', { class: 'cm-zona rp-zona', for: 're-archivo', tabindex: 0 }, h('span', { class: 'cm-zona-ico', 'aria-hidden': 'true' }), h('strong', {}, 'Elegir o arrastrar archivos'), h('span', {}, 'Excel (.xlsx, .xls), CSV o PDF. Puedes elegir varios a la vez y seguir agregando.'), input);
   zona.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
@@ -12097,7 +12113,7 @@ V.reporte = async () => {
         h('button', { type: 'button', class: 'btn-enlace rp-quitar', 'aria-label': `Quitar ${a.file.name}`, onclick: () => { archivos.splice(i, 1); dibujar(); pintar(); } }, 'Quitar'));
     }));
   }
-  const p1 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, '¿De qué período es el reporte?'), h('p', { class: 'hint' }, 'Elige un atajo o pon las fechas.'), atajos,
+  const p1 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, '¿De qué período es el reporte?'), h('p', { class: 'hint' }, 'Pon la fecha en que empieza y la fecha en que termina el reporte.'),
     h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 're-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 're-hasta' }, 'Hasta'), hasta)),
     h('div', { class: 'rp-acciones' }, h('span'), sig1));
   const p2 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, 'Sube los archivos del reporte'), h('p', { class: 'hint' }, 'Todos los que necesites, hasta 10 MB cada uno. Un archivo ya cargado antes se rechaza.'), zona, listaEl,
@@ -12115,7 +12131,7 @@ V.reporte = async () => {
       h('div', {}, h('small', {}, 'Período'), h('b', {}, `${fecha(desde.value)} al ${fecha(hasta.value)}`)),
       h('div', {}, h('small', {}, 'Archivos'), h('b', {}, `${fmtN.format(archivos.length)} archivo(s)`)),
       h('div', {}, h('small', {}, 'Monto'), h('b', {}, m ? RD(m) : leidoTotal() ? `${RD(leidoTotal())} (leído)` : 'Lo pone quien revisa'))),
-      nota.value.trim() ? h('p', { class: 'hint' }, `Nota: ${nota.value.trim()}`) : null);
+      ...(nota.value.trim() ? [h('p', { class: 'hint' }, `Nota: ${nota.value.trim()}`)] : []));
   }
   function pintar() {
     const listos = archivos.filter((a) => a.estado === 'ok').length;
@@ -12142,10 +12158,12 @@ V.reporte = async () => {
     finally { enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
   });
   const fin = h('section', { class: 'tarjeta rp-fin', hidden: true }, h('div', { class: 'rp-check', 'aria-hidden': 'true' }, '✓'), h('h2', { tabindex: -1 }, '¡Reporte enviado!'),
-    h('p', {}, 'La gerencia lo revisa y te avisa cuando esté aprobado.'), h('div', { class: 'acciones', style: 'justify-content:center' }, h('a', { class: 'btn', href: '#misReportes' }, 'Ver mis reportes'), h('button', { class: 'btn-sec', type: 'button', onclick: () => router() }, 'Cargar otro reporte')));
+    h('p', {}, 'La gerencia lo revisa y te avisa cuando esté aprobado.'), h('div', { class: 'acciones', style: 'justify-content:center' }, h('a', { class: 'btn', href: '#reporte?sec=mis' }, 'Ver mis reportes'), h('button', { class: 'btn-sec', type: 'button', onclick: () => irA('reporte', { sec: 'cargar', n: Date.now() }) }, 'Cargar otro reporte')));
   pintar();
-  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia. El sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
-    rc.cuentas, h('div', { class: 'cm-st rp-st' }, h('ol', { class: 'cm-st-lista' }, ...lis), barra, estado), ...pasosPan, fin, rc.ultimas);
+  return vistaS('reporte', ['cargar', 'mis'], 'Cargar reporte', 'Sube el reporte de ventas de la farmacia. El sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
+    rc.cuentas,
+    S('cargar', 'Cargar reporte', h('div', { class: 'cm-st rp-st' }, h('ol', { class: 'cm-st-lista' }, ...lis), barra, estado), ...pasosPan, fin),
+    S('mis', `Mis reportes (${fmtN.format(mios.length)})`, ...(await listaMisReportes(mios))));
 };
 
 async function inicioEncargado() {
