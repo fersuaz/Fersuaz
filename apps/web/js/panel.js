@@ -182,7 +182,7 @@ async function enviarCorreo(form, boton, cuerpo) {
   const ok = await confirmar('Revisa tu correo', m, { okTexto: 'Mi correo está bien' });
   return ok ? enviar(form, boton, () => api('POST', '/api/auth/mis-datos', { ...cuerpo, correoConfirmado: true })) : null;
 }
-function confirmar(titulo, cuerpo, { okTexto = 'Confirmar', pedirMotivo = false, etiquetaMotivo = 'Motivo', sugerencias = null, corregir = null, casilla = null, campos = null } = {}) {
+function confirmar(titulo, cuerpo, { okTexto = 'Confirmar', cancelarTexto = 'Cancelar', lista = null, pedirMotivo = false, etiquetaMotivo = 'Motivo', sugerencias = null, corregir = null, casilla = null, campos = null } = {}) {
   const d = $('#dialogo');
   $('#dialogo-titulo').textContent = titulo;
   const c = $('#dialogo-cuerpo'); c.replaceChildren(h('p', {}, cuerpo));
@@ -210,6 +210,8 @@ function confirmar(titulo, cuerpo, { okTexto = 'Confirmar', pedirMotivo = false,
   const entradas = (campos ?? []).map((x) => { const el = x.opciones ? h('select', { id: `dlg-${x.name}`, name: x.name }, ...x.opciones.map(([v, l]) => h('option', { value: v, selected: String(x.value ?? '') === v }, l)))
     : h('input', { id: `dlg-${x.name}`, name: x.name, type: x.type ?? 'text', value: x.value ?? '', autocomplete: 'off', ...(x.inputmode ? { inputmode: x.inputmode } : {}) }); c.append(h('div', { class: 'field' }, h('label', { for: `dlg-${x.name}` }, x.label), el)); return el; });
   $('#dialogo-ok').textContent = okTexto;
+  const cancelarB = $('#dialogo .dialogo-botones button[value=cancelar]'); if (cancelarB) cancelarB.textContent = cancelarTexto;
+  if (lista?.length) c.append(h('ul', { class: 'dialogo-lista' }, ...lista.map((x) => h('li', {}, x))));
   d.showModal();
   const soloVer = ['Cerrar', 'Listo', 'Entendido'].includes(okTexto);
   return new Promise((res) => d.addEventListener('close', () => {
@@ -759,6 +761,8 @@ function cargaMasiva(cfg) {
 // La farmacia (su dependiente) sube el reporte de un período con el monto total. La revisión lo aprueba (con el
 // monto del reporte o uno corregido, con motivo) o lo rechaza. FERSUAZ paga el monto aprobado a la farmacia.
 const periodoTxt = (r) => (r.desde === r.hasta ? fecha(r.desde) : `${fecha(r.desde)} al ${fecha(r.hasta)}`);
+// Reporte que llegó sin monto (es opcional desde 29/12/2026): quien revisa lo escribe al aprobar.
+const montoRep = (r) => (r.montoDeclarado == null ? 'Sin monto: lo pone quien revisa' : RD(r.montoDeclarado));
 const montoRD = (v) => { const t = String(v ?? '').replace(/RD\$|\s|,/gi, ''); return /^\d+(\.\d{1,2})?$/.test(t) && Number(t) > 0 ? Number(t) : null; };
 const chipReporte = (r) => (r.estado === 'pendiente' ? h('span', { class: 'chip pendiente' }, 'Por revisar')
   : r.estado === 'rechazado' ? h('span', { class: 'chip rechazado' }, 'Rechazado')
@@ -930,7 +934,7 @@ async function reporteFarmacia(seg) {
   irPaso(0);
   const mis = tabla([
     { t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
-    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) },
+    { t: 'Monto del reporte', num: true, v: (r) => montoRep(r) },
     { t: 'Monto aprobado', num: true, v: (r) => (r.estado === 'aprobado' ? [RD(r.montoAprobado), r.ajustado && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Ajustado: ${r.motivo}`) : null] : '—') },
     { t: 'Estado', v: (r) => [chipReporte(r), r.estado === 'rechazado' && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] },
     { t: 'Pago a la farmacia', v: (r) => pagoReporte(r) },
@@ -974,7 +978,7 @@ async function pagarReporte(r) {
  * medicamentos que movió (los lee del PDF si tiene texto), suma contra el monto del reporte, monto aprobado y motivo.
  */
 function panelReporte(r, meds = [], { alDecidir = () => {} } = {}) {
-  const monto = h('input', { inputmode: 'decimal', value: Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }), disabled: true, 'aria-label': `Monto aprobado de ${r.farmacia}` });
+  const monto = h('input', { inputmode: 'decimal', value: r.montoDeclarado == null ? '' : Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }), disabled: r.montoDeclarado != null, placeholder: r.montoDeclarado == null ? 'Escribe el monto aprobado' : '', 'aria-label': `Monto aprobado de ${r.farmacia}` });
   const motivo = h('textarea', { rows: 2, maxlength: 500, 'aria-label': 'Motivo o nota' });
   const err = h('div', { role: 'alert' }); const estado = h('p', { class: 'hint rev-estado', 'aria-live': 'polite' });
   const bEditar = h('button', { class: 'btn-sec btn-peq', type: 'button' }, 'Editar monto');
@@ -996,7 +1000,7 @@ function panelReporte(r, meds = [], { alDecidir = () => {} } = {}) {
   const itemsValidos = () => lm.valores().filter((i) => i.medicamentoId);
   bEditar.addEventListener('click', () => {
     monto.disabled = !monto.disabled;
-    if (monto.disabled) { monto.value = Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }); bEditar.textContent = 'Editar monto'; } else { monto.focus(); monto.select(); bEditar.textContent = 'Volver al monto de la farmacia'; }
+    if (monto.disabled) { monto.value = r.montoDeclarado == null ? '' : Number(r.montoDeclarado).toLocaleString('en-US', { minimumFractionDigits: 2 }); bEditar.textContent = 'Editar monto'; } else { monto.focus(); monto.select(); bEditar.textContent = 'Volver al monto de la farmacia'; }
     sincronizarUsar();
   });
   bUsar.addEventListener('click', () => { monto.disabled = false; bEditar.textContent = 'Volver al monto de la farmacia'; monto.value = total.toLocaleString('en-US', { minimumFractionDigits: 2 }); sincronizarUsar(); });
@@ -1021,7 +1025,7 @@ function panelReporte(r, meds = [], { alDecidir = () => {} } = {}) {
     err.replaceChildren();
     const m = montoRD(monto.value); const cambia = aprobar && m !== Number(r.montoDeclarado);
     if (aprobar && !m) { mostrarError({ message: 'Escribe el monto aprobado.' }); return null; }
-    if (!(await confirmar(aprobar ? 'Aprobar reporte' : 'Rechazar reporte', aprobar ? `${r.farmacia}, ${periodoTxt(r)}: se aprueba por ${RD(m)}${cambia ? ` (la farmacia puso ${RD(r.montoDeclarado)})` : ''}${itemsValidos().length ? `, con ${itemsValidos().length} medicamento(s)` : ', sin medicamentos'}, y queda pendiente de pago a la farmacia.` : `Se rechaza el reporte de ${r.farmacia}. La farmacia verá el motivo.`, { okTexto: aprobar ? 'Aprobar' : 'Rechazar' }))) return null;
+    if (!(await confirmar(aprobar ? 'Aprobar reporte' : 'Rechazar reporte', aprobar ? `${r.farmacia}, ${periodoTxt(r)}: se aprueba por ${RD(m)}${cambia ? ` (la farmacia puso ${montoRep(r)})` : ''}${itemsValidos().length ? `, con ${itemsValidos().length} medicamento(s)` : ', sin medicamentos'}, y queda pendiente de pago a la farmacia.` : `Se rechaza el reporte de ${r.farmacia}. La farmacia verá el motivo.`, { okTexto: aprobar ? 'Aprobar' : 'Rechazar' }))) return null;
     try {
       accionPendiente = aprobar ? 'aprobar reporte' : 'rechazar reporte';
       await api('POST', `/api/reportes-farmacia/${r.id}/${aprobar ? 'aprobar' : 'rechazar'}`, aprobar ? { monto: String(m), motivo: motivo.value, items: itemsValidos() } : { motivo: motivo.value });
@@ -1029,12 +1033,12 @@ function panelReporte(r, meds = [], { alDecidir = () => {} } = {}) {
     } catch (e) { mostrarError(e); return null; } finally { accionPendiente = null; }
   };
   const panel = h('div', { class: 'rev-panel rf-meds' },
-    h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, `${r.farmacia}. ${periodoTxt(r)}. La farmacia puso ${RD(r.montoDeclarado)}.`),
+    h('h2', {}, 'Datos para aprobar'), h('p', { class: 'hint' }, `${r.farmacia}. ${periodoTxt(r)}. La farmacia puso ${montoRep(r)}.`),
     avisosReporte(r.avisos),
     h('h3', {}, 'Medicamentos que movió la farmacia'),
     h('p', { class: 'hint' }, 'Compáralos con la página. Así suman a los rankings y al inventario de la farmacia cuando apruebes.'),
     caja, h('div', { class: 'acciones', style: 'margin:.5rem 0' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => lm.agregar() }, 'Agregar medicamento'), bGuardar, hayPdf ? bLeer : null), estado,
-    h('p', { class: 'rf-comparar' }, 'Suma de los medicamentos: ', suma, '. Monto del reporte: ', h('strong', {}, RD(r.montoDeclarado)), '. ', dif), h('div', { class: 'acciones', style: 'margin:0' }, bUsar),
+    h('p', { class: 'rf-comparar' }, 'Suma de los medicamentos: ', suma, '. Monto del reporte: ', h('strong', {}, montoRep(r)), '. ', dif), h('div', { class: 'acciones', style: 'margin:0' }, bUsar),
     h('div', { class: 'rf-decidir' }, h('label', { class: 'field rf-monto' }, h('span', {}, 'Monto aprobado RD$'), monto), bEditar),
     h('label', { class: 'field' }, h('span', {}, 'Motivo o nota', h('span', { class: 'hint' }, ' (opcional; la farmacia lo verá)')), motivo), err);
   comparar(total);
@@ -1064,7 +1068,7 @@ function tarjetaRevisarReporte(r, meds = []) {
   const pdf = r.paginas.some((p) => p.tipo === 'application/pdf');
   return h('article', { class: 'tarjeta rf-revisar' },
     h('header', { class: 'rf-rev-cab' }, h('div', {}, h('h2', {}, r.farmacia), h('p', { class: 'hint' }, [r.municipio, r.provincia].filter(Boolean).join(', ')))),
-    h('dl', { class: 'rf-datos' }, dato('Período', periodoTxt(r)), dato('Cargado por', `${r.cargadoPorNombre}, ${fecha(r.createdAt)}`), dato('Monto que puso la farmacia', RD(r.montoDeclarado)),
+    h('dl', { class: 'rf-datos' }, dato('Período', periodoTxt(r)), dato('Cargado por', `${r.cargadoPorNombre}, ${fecha(r.createdAt)}`), dato('Monto que puso la farmacia', montoRep(r)),
       dato('Medicamentos', (r.items ?? []).length ? `${r.items.length} agregado(s), ${RD(r.itemsTotal ?? 0)}` : pdf ? 'Se leen del PDF al abrirlo' : 'Por agregar'), r.nota ? dato('Nota de la farmacia', r.nota) : null),
     conPaginas ? avisosReporte(r.avisos) : null, // sin páginas, los avisos salen en el panel de abajo
     conPaginas ? h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: () => revisarEnPaginas(r, meds) }, `Revisar en ${r.paginas.length === 1 ? 'la página' : `las ${r.paginas.length} páginas`}`))
@@ -1090,7 +1094,7 @@ function listaReportesRevisar(pend, meds) {
       h('div', { class: 'rf-fila-main' },
         h('div', { class: 'rf-fila-quien' }, h('h3', {}, r.farmacia), h('p', {}, [r.municipio, r.provincia].filter(Boolean).join(', '))),
         h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Período'), h('strong', {}, periodoTxt(r))),
-        h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Monto'), h('strong', {}, RD(r.montoDeclarado))),
+        h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Monto'), h('strong', {}, montoRep(r))),
         h('div', { class: 'rf-fila-dato' }, h('span', {}, 'Cargó'), h('strong', {}, r.cargadoPorNombre ?? '—'), h('small', {}, fecha(r.createdAt))),
         h('div', { class: 'rf-fila-estado' }, h('span', { class: `chip ${falta ? 'pendiente' : 'ok-suave'}` }, meds_), conPaginas ? h('small', {}, `${r.paginas.length} página(s)`) : null),
         h('div', { class: 'rf-fila-accion' }, btn)),
@@ -1120,14 +1124,14 @@ V.reportesFarmacia = async () => {
   const pagan = ['finanzas', 'administrador'].includes(yo.role);
   const tablaPagar = tabla([
     { t: 'Farmacia', v: (r) => [r.farmacia, h('small', { style: 'display:block;color:var(--texto-2)' }, [r.municipio, r.provincia].filter(Boolean).join(', '))] },
-    { t: 'Período', v: (r) => periodoTxt(r) }, { t: 'Aprobado', num: true, v: (r) => [RD(r.montoAprobado), r.ajustado ? h('small', { style: 'display:block;color:var(--texto-2)' }, `La farmacia puso ${RD(r.montoDeclarado)}`) : null] },
+    { t: 'Período', v: (r) => periodoTxt(r) }, { t: 'Aprobado', num: true, v: (r) => [RD(r.montoAprobado), r.ajustado ? h('small', { style: 'display:block;color:var(--texto-2)' }, `La farmacia puso ${montoRep(r)}`) : null] },
     { t: 'Comisión a pagar', num: true, v: (r) => (r.comision != null ? [h('strong', {}, RD(r.comision)), h('small', { style: 'display:block;color:var(--texto-2)' }, `${fmtN.format(r.comisionPct)} %`)] : '—') },
     { t: 'Aprobado el', v: (r) => fecha(r.decididoAt) },
     { t: '', v: (r) => h('span', { class: 'acciones-fila' }, verPaginas(r), pagan ? h('button', { class: 'btn btn-peq', type: 'button', onclick: async () => { if (await pagarReporte(r)) router(); } }, 'Pagar') : null) },
   ], porPagar, ['No hay reportes por pagar', 'Los reportes aprobados aparecen aquí hasta que se registra su pago.'], { exportar: { nombre: 'reportes-por-pagar', titulo: 'Reportes por pagar' } });
   const todos = tabla([
     { t: 'Farmacia', v: (r) => r.farmacia }, { t: 'Período', v: (r) => periodoTxt(r) },
-    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) }, { t: 'Monto aprobado', num: true, v: (r) => (r.montoAprobado != null ? RD(r.montoAprobado) : '—') }, { t: 'Comisión a pagar', num: true, v: (r) => (r.comision != null ? [h('strong', {}, RD(r.comision)), h('small', { style: 'display:block;color:var(--texto-2)' }, `${fmtN.format(r.comisionPct)} %`)] : '—') },
+    { t: 'Monto del reporte', num: true, v: (r) => montoRep(r) }, { t: 'Monto aprobado', num: true, v: (r) => (r.montoAprobado != null ? RD(r.montoAprobado) : '—') }, { t: 'Comisión a pagar', num: true, v: (r) => (r.comision != null ? [h('strong', {}, RD(r.comision)), h('small', { style: 'display:block;color:var(--texto-2)' }, `${fmtN.format(r.comisionPct)} %`)] : '—') },
     { t: 'Medicamentos', v: (r) => ((r.items ?? []).length ? [`${r.items.length} medicamento(s)`, h('small', { style: 'display:block;color:var(--texto-2)' }, r.items.map((i) => `${i.medicamento}: ${cantLinea(i)}`).join('; '))] : h('span', { style: 'color:var(--texto-2)' }, 'Sin detalle')) },
     { t: 'Estado', v: (r) => [chipReporte(r), r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] }, { t: 'Pago', v: (r) => pagoReporte(r) }, { t: '', v: (r) => verPaginas(r) },
   ], items, ['Todavía no hay reportes', 'Aparecen cuando una farmacia carga su primer reporte.'], { exportar: { nombre: 'reportes-farmacia', titulo: 'Reportes de farmacia' } });
@@ -1168,6 +1172,25 @@ async function avisoComisionCuenta(enviados) {
   if (await espera) irA('banco');
 }
 
+// Dependiente (29/12/2026): elige qué carga. Si va al reporte de ventas, confirma que es el encargado y su cuenta
+// cambia en ese momento (muchas se registraron como dependiente antes de que existiera el cargo).
+async function hacermeEncargado() {
+  const ok = await confirmar('¿Eres el encargado de esta farmacia?', 'El reporte de ventas lo carga el encargado. Si lo eres, tu cuenta cambia ahora a Encargado de farmacia:', {
+    okTexto: 'Sí, soy el encargado', cancelarTexto: 'No, soy dependiente',
+    lista: ['Solo verás «Cargar reporte» (Excel, CSV o PDF).', 'Ya no cargarás vouchers.', 'La gerencia recibe un aviso del cambio.'] });
+  if (!ok) return;
+  try {
+    await sinAviso(() => api('POST', '/api/mi-cargo/encargado', {}));
+    aviso('Listo: ahora eres encargado de la farmacia.', 'ok');
+    location.hash = '#reporte'; location.reload();
+  } catch (e) { aviso(e.message, 'error'); }
+}
+const cfIco = (d) => { const sp = h('span', { class: 'cf-ico', 'aria-hidden': 'true' }); sp.innerHTML = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return sp; };
+const elegirCargaFarmacia = () => h('section', { class: 'cf-elige', 'aria-label': '¿Qué vas a cargar?' },
+  h('a', { class: 'cf-op activa', href: '#voucher', 'aria-current': 'page' },
+    cfIco('<path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/>'), h('span', {}, h('strong', {}, 'Mis vouchers'), h('small', {}, 'Foto de cada voucher de venta con medicamentos FERSUAZ.'))),
+  h('button', { class: 'cf-op', type: 'button', onclick: () => hacermeEncargado() },
+    cfIco('<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>'), h('span', {}, h('strong', {}, 'Reporte de ventas de la farmacia'), h('small', {}, 'Para el encargado: todo lo que vendió la farmacia, en Excel, CSV o PDF.'))));
 V.voucher = async () => {
   // La dependiente elige: vouchers uno por uno, o el reporte de ventas de su farmacia.
   // Los reportes los carga solo el encargado, en PDF o Excel (Cargar reporte); aquí solo vouchers.
@@ -1223,7 +1246,7 @@ V.voucher = async () => {
       ...(extras?.medico ? { medicoId: (await extras.medico.valor()) || undefined, establecimientoId: extras.establecimientoId || undefined } : {}) }),
   });
   const rcV = yo.role === 'dependiente' ? resumenCargas('voucher', (await api('GET', '/api/vouchers').catch(() => ({ items: [] }))).items ?? []) : null;
-  return vista('Cargar vouchers', yo.role === 'dependiente' ? 'Toma las fotos y envíalas. La fecha ya viene en hoy; si son de otro día, cámbiala. Quedan en revisión hasta que se aprueben.' : `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, segCarga, ...(rcV ? [rcV.cuentas] : []), cm.el, ...(rcV?.ultimas ? [rcV.ultimas] : []));
+  return vista('Cargar vouchers', yo.role === 'dependiente' ? 'Toma las fotos y envíalas. La fecha ya viene en hoy; si son de otro día, cámbiala. Quedan en revisión hasta que se aprueben.' : `${carga ? 'Carga los vouchers a nombre de la dependiente de la farmacia: la comisión es de ella y queda constancia de que los cargaste tú. ' : ''}Primero elige la fecha de los vouchers; después sube todas las fotos de una vez. En cada foto elige los medicamentos de FERSUAZ que tiene; si un voucher tiene varios, usa "Agregar medicamento". La cantidad solo cambia si hay varias unidades del mismo medicamento. Quedan en revisión hasta que la supervisión o finanzas los aprueben.`, yo.role === 'dependiente' && !esEncargado() ? elegirCargaFarmacia() : null, segCarga, ...(rcV ? [rcV.cuentas] : []), cm.el, ...(rcV?.ultimas ? [rcV.ultimas] : []));
 };
 // Filtros de una lista ya cargada: se aplican en el momento y la tabla vuelve a la página 1.
 // campos: [{ id, etiqueta, tipo: 'buscar' | 'opciones' | 'desde' | 'hasta' | 'minimo', opciones, valor(fila) }]
@@ -11972,7 +11995,7 @@ const esEncargado = () => yo.role === 'dependiente' && yo.position === 'Encargad
 async function columnasMisReportes() {
   return [
     { t: 'Período', v: (r) => [periodoTxt(r), h('small', { style: 'display:block;color:var(--texto-2)' }, `Cargado el ${fecha(r.createdAt)} por ${r.cargadoPorNombre}`)] },
-    { t: 'Monto del reporte', num: true, v: (r) => RD(r.montoDeclarado) },
+    { t: 'Monto del reporte', num: true, v: (r) => montoRep(r) },
     { t: 'Monto aprobado', num: true, v: (r) => (r.estado === 'aprobado' ? [RD(r.montoAprobado), r.ajustado && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, `Ajustado: ${r.motivo}`) : null] : '—') },
     { t: 'Estado', v: (r) => [chipReporte(r), r.estado === 'rechazado' && r.motivo ? h('small', { style: 'display:block;color:var(--texto-2)' }, r.motivo) : null] },
     { t: 'Pago a la farmacia', v: (r) => pagoReporte(r) },
@@ -12004,57 +12027,125 @@ V.reporte = async () => {
   catch (e) { return vista('Cargar reporte', null, h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'Todavía no puedes cargar reportes'), e.message)); }
   const mios = await api('GET', '/api/reportes-farmacia').then((r) => r.items).catch(() => []);
   const rc = resumenCargas('reporte', mios);
-  const ini = `${hoy().slice(0, 8)}01`;
-  const desde = h('input', { type: 'date', id: 're-desde', value: ini, max: hoy(), required: true });
+  // Cuatro pasos (29/12/2026): período → archivos (los que necesite) → monto y nota (opcionales) → enviar.
+  const MAX_UNO = 10 * 1024 * 1024; const MAX_TOTAL = 28 * 1024 * 1024;
+  const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const hoyD = new Date(`${hoy()}T12:00:00`);
+  const desde = h('input', { type: 'date', id: 're-desde', value: `${hoy().slice(0, 8)}01`, max: hoy(), required: true });
   const hasta = h('input', { type: 'date', id: 're-hasta', value: hoy(), max: hoy(), required: true });
-  const input = h('input', { type: 'file', id: 're-archivo', accept: '.xlsx,.xls,.csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
-  const monto = h('input', { id: 're-monto', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' });
-  const nota = h('textarea', { id: 're-nota', rows: 2, maxlength: 500 });
-  const lectura = h('div', { 'aria-live': 'polite' });
+  const monto = h('input', { id: 're-monto', inputmode: 'decimal', autocomplete: 'off' });
+  const nota = h('textarea', { id: 're-nota', rows: 3, maxlength: 500, placeholder: 'Ejemplo: el PDF tiene dos páginas; la segunda son las devoluciones.' });
+  const input = h('input', { type: 'file', id: 're-archivo', multiple: true, class: 'sr-only', accept: '.xlsx,.xls,.csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
+  const listaEl = h('ul', { class: 'rp-archivos', 'aria-live': 'polite' });
   const err = h('div', { role: 'alert' });
-  const enviarB = h('button', { class: 'btn', type: 'button', disabled: true }, 'Enviar a revisión');
-  let archivo = null; let leido = null;
-  input.addEventListener('change', async () => {
-    const file = input.files[0]; err.replaceChildren(); archivo = null; leido = null; enviarB.disabled = true;
-    if (!file) { lectura.replaceChildren(); return; }
-    if (file.size > 10 * 1024 * 1024) { lectura.replaceChildren(h('p', { class: 'aviso error' }, 'El archivo no puede pasar de 10 MB.')); return; }
-    lectura.replaceChildren(h('p', { class: 'cargando' }, `Leyendo ${file.name}…`));
-    try {
-      archivo = { nombre: file.name, base64: await leerBase64(file) };
-      leido = await api('POST', '/api/reportes-farmacia/leer-archivo', { archivo });
-      if (leido.items.length) {
-        monto.value = leido.total ? String(leido.total) : '';
-        lectura.replaceChildren(h('p', {}, h('strong', {}, `Leímos ${fmtN.format(leido.items.length)} medicamento(s) FERSUAZ.`), ' Revisa que estén bien; quien revisa el reporte puede corregirlos.'),
-          tabla([{ t: 'Medicamento', v: (x) => x.medicamento }, { t: 'Cantidad', num: true, v: (x) => fmtN.format(x.cantidad) }, { t: 'Precio', num: true, v: (x) => (x.precio != null ? RD(x.precio) : '—') }, { t: 'Importe', num: true, v: (x) => (x.importe != null ? RD(x.importe) : x.precio != null ? RD(x.precio * x.cantidad) : '—') }],
-            leido.items, ['', ''], { porPagina: 100 }),
-          h('p', { class: 'hint' }, `Total leído: ${RD(leido.total)}.`));
-      } else {
-        monto.value = '';
-        lectura.replaceChildren(h('p', { class: 'aviso' }, leido.conTexto ? 'No encontramos medicamentos FERSUAZ en el archivo. Revisa que sea el reporte correcto; si lo es, escribe el monto total y envíalo: quien revisa marcará los medicamentos.' : 'El archivo no tiene texto que podamos leer (puede ser un PDF escaneado). Escribe el monto total y envíalo: quien revisa marcará los medicamentos.'));
-      }
-      enviarB.disabled = false;
-    } catch (e) { archivo = null; lectura.replaceChildren(h('p', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
-  });
+  const archivos = []; let paso = 1; let enviado = false;
+  const PASOS = [['Período'], ['Archivos'], ['Monto y nota', 'Opcional'], ['Enviar']];
+  const lis = PASOS.map(([t, sub], i) => h('li', { class: 'cm-st-paso' }, h('span', { class: 'cm-st-num', 'aria-hidden': 'true' }, String(i + 1)), h('span', { class: 'cm-st-txt' }, t, sub ? h('small', {}, sub) : null)));
+  const relleno = h('span', { class: 'cm-st-relleno' });
+  const barra = h('div', { class: 'cm-st-barra', role: 'progressbar', 'aria-label': 'Progreso del reporte', 'aria-valuemin': '0', 'aria-valuemax': '100' }, relleno);
+  const estado = h('p', { class: 'cm-st-estado', 'aria-live': 'polite' });
+  const periodoOk = () => !!desde.value && !!hasta.value && desde.value <= hasta.value && hasta.value <= hoy();
+  const leidoTotal = () => archivos.reduce((t, a) => t + (a.leido?.total || 0), 0);
+  const sig1 = h('button', { class: 'btn', type: 'button', onclick: () => ir(2) }, 'Siguiente');
+  const sig2 = h('button', { class: 'btn', type: 'button', onclick: () => ir(3) }, 'Siguiente');
+  const atras = (n) => h('button', { class: 'btn-sec', type: 'button', onclick: () => ir(n) }, 'Atrás');
+  const resumen = h('div', { class: 'rp-resumen' });
+  const enviarB = h('button', { class: 'btn', type: 'button' }, 'Enviar a revisión');
+
+  const atajo = (txt, fn) => h('button', { type: 'button', class: 'chip-sug', 'aria-pressed': 'false', onclick: (e) => {
+    const [a, b] = fn(); desde.value = isoD(a); hasta.value = isoD(b);
+    e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === e.currentTarget))); pintar();
+  } }, txt);
+  const atajos = h('div', { class: 'rp-atajos', role: 'group', 'aria-label': 'Atajos de período' },
+    atajo('Este mes', () => [new Date(hoyD.getFullYear(), hoyD.getMonth(), 1), hoyD]),
+    atajo('Mes pasado', () => [new Date(hoyD.getFullYear(), hoyD.getMonth() - 1, 1), new Date(hoyD.getFullYear(), hoyD.getMonth(), 0)]),
+    atajo('Última quincena', () => [new Date(hoyD.getFullYear(), hoyD.getMonth(), hoyD.getDate() > 15 ? 16 : 1), hoyD]));
+  [desde, hasta].forEach((x) => x.addEventListener('input', () => { atajos.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false')); pintar(); }));
+
+  const zona = h('label', { class: 'cm-zona rp-zona', for: 're-archivo', tabindex: 0 }, h('span', { class: 'cm-zona-ico', 'aria-hidden': 'true' }), h('strong', {}, 'Elegir o arrastrar archivos'), h('span', {}, 'Excel (.xlsx, .xls), CSV o PDF. Puedes elegir varios a la vez y seguir agregando.'), input);
+  zona.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  ['dragenter', 'dragover'].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add('activa'); }));
+  ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, () => zona.classList.remove('activa')));
+  zona.addEventListener('drop', (e) => { e.preventDefault(); agregar([...e.dataTransfer.files]); });
+  input.addEventListener('change', () => { agregar([...input.files]); input.value = ''; });
+  const tamTxt = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  async function agregar(files) {
+    err.replaceChildren();
+    for (const file of files) {
+      if (!/\.(xlsx|xls|csv|pdf)$/i.test(file.name)) { err.append(h('div', { class: 'aviso error' }, `«${file.name}» no es Excel, CSV ni PDF.`)); continue; }
+      if (file.size > MAX_UNO) { err.append(h('div', { class: 'aviso error' }, `«${file.name}» pasa de 10 MB.`)); continue; }
+      if (archivos.some((a) => a.file.name === file.name && a.file.size === file.size)) continue;
+      if (archivos.reduce((t, a) => t + a.file.size, 0) + file.size > MAX_TOTAL) { err.append(h('div', { class: 'aviso error' }, 'Llegaste al máximo de 28 MB por envío. Envía este reporte y carga el resto en otro.')); break; }
+      const a = { file, estado: 'leyendo', leido: null, base64: null }; archivos.push(a); dibujar(); pintar();
+      try {
+        a.base64 = await leerBase64(file);
+        a.leido = await sinAviso(() => api('POST', '/api/reportes-farmacia/leer-archivo', { archivo: { nombre: file.name, base64: a.base64 } }));
+        a.estado = 'ok';
+      } catch (e) { a.estado = 'error'; a.error = e.fields ? Object.values(e.fields).join(' ') : e.message; }
+      dibujar(); pintar();
+    }
+  }
+  function dibujar() {
+    listaEl.replaceChildren(...archivos.map((a, i) => {
+      const ext = (a.file.name.split('.').pop() || '').toUpperCase();
+      const det = a.estado === 'leyendo' ? 'Leyendo…' : a.estado === 'error' ? a.error
+        : a.leido.items.length ? `Leímos ${fmtN.format(a.leido.items.length)} medicamento(s) FERSUAZ${a.leido.total ? ` por ${RD(a.leido.total)}` : ''}.`
+        : 'No encontramos medicamentos FERSUAZ: quien revisa los marcará.';
+      return h('li', { class: a.estado === 'error' ? 'con-error' : '' },
+        h('span', { class: `rp-tipo ${ext === 'PDF' ? 'pdf' : ext === 'CSV' ? 'csv' : ''}`, 'aria-hidden': 'true' }, ext),
+        h('span', { class: 'rp-nom' }, h('b', {}, a.file.name), h('small', {}, `${tamTxt(a.file.size)} · ${det}`)),
+        h('button', { type: 'button', class: 'btn-enlace rp-quitar', 'aria-label': `Quitar ${a.file.name}`, onclick: () => { archivos.splice(i, 1); dibujar(); pintar(); } }, 'Quitar'));
+    }));
+  }
+  const p1 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, '¿De qué período es el reporte?'), h('p', { class: 'hint' }, 'Elige un atajo o pon las fechas.'), atajos,
+    h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 're-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 're-hasta' }, 'Hasta'), hasta)),
+    h('div', { class: 'rp-acciones' }, h('span'), sig1));
+  const p2 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, 'Sube los archivos del reporte'), h('p', { class: 'hint' }, 'Todos los que necesites, hasta 10 MB cada uno. Un archivo ya cargado antes se rechaza.'), zona, listaEl,
+    h('div', { class: 'rp-acciones' }, atras(1), sig2));
+  const p3 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, 'Monto y nota'), h('p', { class: 'hint' }, 'Los dos son opcionales. Si dejas el monto en blanco, se usa el total leído de los archivos o lo pone quien revisa.'),
+    h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 're-monto' }, 'Monto total RD$ ', h('span', { class: 'hint' }, '(opcional)')), monto)),
+    h('div', { class: 'field' }, h('label', { for: 're-nota' }, 'Nota para quien revisa ', h('span', { class: 'hint' }, '(opcional)')), nota),
+    h('div', { class: 'rp-acciones' }, atras(2), h('button', { class: 'btn', type: 'button', onclick: () => ir(4) }, 'Siguiente')));
+  const p4 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, 'Revisa y envía'), resumen, err, h('div', { class: 'rp-acciones' }, atras(3), enviarB));
+  const pasosPan = [p1, p2, p3, p4];
+  function ir(n) { err.replaceChildren(); paso = n; if (n === 4) llenarResumen(); pintar(); pasosPan[n - 1].querySelector('h2')?.focus?.(); }
+  function llenarResumen() {
+    const m = montoRD(monto.value);
+    resumen.replaceChildren(h('div', { class: 'rp-res' },
+      h('div', {}, h('small', {}, 'Período'), h('b', {}, `${fecha(desde.value)} al ${fecha(hasta.value)}`)),
+      h('div', {}, h('small', {}, 'Archivos'), h('b', {}, `${fmtN.format(archivos.length)} archivo(s)`)),
+      h('div', {}, h('small', {}, 'Monto'), h('b', {}, m ? RD(m) : leidoTotal() ? `${RD(leidoTotal())} (leído)` : 'Lo pone quien revisa'))),
+      nota.value.trim() ? h('p', { class: 'hint' }, `Nota: ${nota.value.trim()}`) : null);
+  }
+  function pintar() {
+    const listos = archivos.filter((a) => a.estado === 'ok').length;
+    const hecho = [periodoOk(), listos > 0 && archivos.every((a) => a.estado === 'ok'), paso > 3 || enviado, enviado];
+    lis.forEach((li, i) => {
+      const ok = enviado || (hecho[i] && i + 1 < paso); li.classList.toggle('hecho', ok); li.classList.toggle('actual', !enviado && i + 1 === paso);
+      if (!enviado && i + 1 === paso) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    });
+    const n = enviado ? 4 : paso - 1; relleno.style.width = `${n * 25}%`; barra.setAttribute('aria-valuenow', String(n * 25));
+    estado.textContent = enviado ? '¡Listo! El reporte está en revisión.' : paso === 1 ? 'Paso 1 de 4: elige el período del reporte.'
+      : paso === 2 ? `Paso 2 de 4: sube los archivos (${fmtN.format(archivos.length)} cargado(s)).` : paso === 3 ? 'Paso 3 de 4: monto y nota, si quieres. Puedes seguir sin ellos.' : 'Paso 4 de 4: revisa y pulsa «Enviar a revisión».';
+    pasosPan.forEach((pn, i) => { pn.hidden = enviado || i + 1 !== paso; });
+    sig1.disabled = !periodoOk(); sig2.disabled = !hecho[1];
+    monto.placeholder = leidoTotal() ? `Leído: ${leidoTotal().toFixed(2)}` : 'Ejemplo: 45,250.00';
+  }
   enviarB.addEventListener('click', async () => {
     err.replaceChildren();
-    if (!desde.value || !hasta.value) return err.append(h('div', { class: 'aviso error' }, 'Elige desde y hasta.'));
-    if (!archivo) return err.append(h('div', { class: 'aviso error' }, 'Sube el reporte en Excel o PDF.'));
-    if (!leido?.items.length && !montoRD(monto.value)) return err.append(h('div', { class: 'aviso error' }, 'Escribe el monto total del reporte.'));
+    if (monto.value.trim() && !montoRD(monto.value)) { err.append(h('div', { class: 'aviso error' }, 'El monto debe ser un número mayor que cero, o déjalo en blanco.')); return; }
     enviarB.disabled = true; enviarB.textContent = 'Enviando…';
     try {
-      await sinAviso(() => api('POST', '/api/reportes-farmacia', { desde: desde.value, hasta: hasta.value, archivo, ...(montoRD(monto.value) ? { monto: String(montoRD(monto.value)) } : {}), nota: nota.value }));
-      aviso('Listo: el reporte se envió a revisión. Te avisamos cuando lo aprueben.', 'ok');
-      location.hash = '#misReportes';
-    } catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
+      await sinAviso(() => api('POST', '/api/reportes-farmacia', { desde: desde.value, hasta: hasta.value, archivos: archivos.map((a) => ({ nombre: a.file.name, base64: a.base64 })), ...(montoRD(monto.value) ? { monto: String(montoRD(monto.value)) } : {}), nota: nota.value }));
+      enviado = true; pintar(); fin.hidden = false; fin.querySelector('h2').focus();
+    } catch (e) { err.append(h('div', { class: 'aviso error' }, e.fields ? Object.values(e.fields).join(' ') : e.message)); }
+    finally { enviarB.disabled = false; enviarB.textContent = 'Enviar a revisión'; }
   });
-  const f = (id, etq, el, ayuda) => h('div', { class: 'field' }, h('label', { for: id }, etq), el, ayuda ? h('p', { class: 'hint' }, ayuda) : null);
-  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia en Excel o PDF y envíalo. El período ya viene puesto en este mes; el sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
-    rc.cuentas,
-    h('section', { class: 'tarjeta' }, h('h2', {}, '1. Período del reporte'), h('div', { class: 'rf-fechas' }, f('re-desde', 'Desde', desde), f('re-hasta', 'Hasta', hasta))),
-    h('section', { class: 'tarjeta' }, h('h2', {}, '2. El archivo'), f('re-archivo', 'Reporte en Excel (.xlsx, .xls), CSV o PDF', input, 'Un solo archivo, hasta 10 MB. Un archivo ya cargado antes se rechaza.'), lectura),
-    h('section', { class: 'tarjeta' }, h('h2', {}, '3. Revisa y envía'), f('re-monto', 'Monto total RD$', monto, 'Sale de lo leído. Cámbialo solo si el reporte dice otro total de medicamentos FERSUAZ.'),
-      f('re-nota', 'Nota para quien revisa (opcional)', nota), err, enviarB),
-    rc.ultimas);
+  const fin = h('section', { class: 'tarjeta rp-fin', hidden: true }, h('div', { class: 'rp-check', 'aria-hidden': 'true' }, '✓'), h('h2', { tabindex: -1 }, '¡Reporte enviado!'),
+    h('p', {}, 'La gerencia lo revisa y te avisa cuando esté aprobado.'), h('div', { class: 'acciones', style: 'justify-content:center' }, h('a', { class: 'btn', href: '#misReportes' }, 'Ver mis reportes'), h('button', { class: 'btn-sec', type: 'button', onclick: () => router() }, 'Cargar otro reporte')));
+  pintar();
+  return vista('Cargar reporte', 'Sube el reporte de ventas de la farmacia. El sistema lee los medicamentos FERSUAZ, las cantidades y los precios.',
+    rc.cuentas, h('div', { class: 'cm-st rp-st' }, h('ol', { class: 'cm-st-lista' }, ...lis), barra, estado), ...pasosPan, fin, rc.ultimas);
 };
 
 async function inicioEncargado() {
@@ -12591,7 +12682,7 @@ $('#salir').addEventListener('click', salir);
   $('#avatar').textContent = yo.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
   $('#perfil').setAttribute('aria-label', `Tu cuenta: ${yo.fullName}`);
   iniciarMenu();
-  $('#usuario-rol').textContent = `${ROLES[yo.role]}${yo.position ? `, ${yo.position}` : ''}`;
+  $('#usuario-rol').textContent = yo.role === 'dependiente' ? (yo.position === 'Encargado' ? 'Encargado de farmacia' : 'Dependiente de farmacia') : `${ROLES[yo.role]}${yo.position ? `, ${yo.position}` : ''}`;
   if (yo.debeCambiarClave) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaCambioClave()); return; }
   if (yo.verificarCorreo) { $('#menu').replaceChildren(); $('#menu-pie').hidden = true; $('#campana-caja').hidden = true; $('#vista').replaceChildren(...vistaVerificarCorreo()); return; }
   if (yo.role === 'medico') { try { const r = await api('GET', '/api/aportes/mios'); yo.aportes = r.items; yo.aporteElegido = r.elegido ?? null; yo.aporteSolicitud = r.solicitud ?? null; } catch { yo.aportes = []; } }

@@ -553,6 +553,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Panel de inicio por rol
   ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
+  ruta('POST', '/api/mi-cargo/encargado', async ({ me }) => ({ item: await inicio.hacermeEncargado(me, { audit: (e) => store.addAudit(e), notificarRoles: (r, m) => n.notificarRoles(r, m) }) }));
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/cargo$/, async ({ me, p, body }) => ({ item: await inicio.cambiarCargo(me, p[1], String(body?.cargo ?? ''), { audit: (e) => store.addAudit(e), notificar: (id, m) => n.notificar(id, m) }) }));
   // Editar los datos de una dependiente o encargado (28/12/2026): nombre, correo, teléfono y sexo. Solo administración y gerencia.
   ruta('POST', /^\/api\/usuarios\/([\w-]+)\/datos$/, async ({ me, p, body }) => {
