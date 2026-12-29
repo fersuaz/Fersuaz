@@ -264,7 +264,9 @@ function tabla(cols, filas, vacio, { porPagina = 10, exportar = null, buscar = n
   // Una celda solo con botones o enlaces de acción se muestra como grupo alineado y espaciado.
   const esAccion = (x) => x instanceof Element && /\b(btn|btn-sec|btn-enlace)\b/.test(x.className);
   const celda = (v) => {
-    const xs = (Array.isArray(v) ? v : [v]).flat().filter((x) => x != null && x !== '' && x !== false);
+    let xs = (Array.isArray(v) ? v : [v]).flat().filter((x) => x != null && x !== '' && x !== false);
+    // Un grupo <span class="acciones"> con solo botones también se trata como celda de acciones (cuadrícula en el celular).
+    if (xs.length === 1 && xs[0] instanceof Element && xs[0].classList.contains('acciones') && xs[0].children.length && [...xs[0].children].every(esAccion)) xs = [...xs[0].children];
     return xs.length && xs.every(esAccion) ? h('span', { class: 'celda acciones-celda' }, xs) : h('span', { class: 'celda' }, v);
   };
   const fila = (f) => h('tr', {}, cols.map((c) => { const v = c.v(f); const cel = celda(v); return h('td', { 'data-label': c.etiqueta ?? (typeof c.t === 'string' ? c.t : ''), class: [c.num ? 'num' : null, c.clase ?? null, cel.classList.contains('acciones-celda') ? 'td-acciones' : null].filter(Boolean).join(' ') || null }, cel); }));
