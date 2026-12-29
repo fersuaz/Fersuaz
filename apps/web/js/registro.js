@@ -162,6 +162,11 @@ function cajaMarcas(lista, nombre, singular, plural, { vacioTexto = `Elige ${plu
   envoltura.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !caja.hidden) { e.preventDefault(); abrir(false); boton.focus(); } });
   document.addEventListener('click', (e) => { if (!caja.hidden && !envoltura.contains(e.target)) abrir(false); });
   filtro.addEventListener('input', aplicar); lista.addEventListener('change', aplicar);
+  // Al marcar una opción el desglose se cierra solo (29/12/2026); para elegir otra se vuelve a abrir.
+  lista.addEventListener('change', (e) => {
+    if (!e.target.checked) return;
+    filtro.value = ''; aplicar(); abrir(false); boton.focus({ preventScroll: true });
+  });
   new MutationObserver(aplicar).observe(lista, { childList: true });
   aplicar(); return aplicar;
 }
@@ -478,7 +483,7 @@ const cajas = {};
   cajas.medEsp.append(bloque('medico-esp', '¿Cuál es tu especialidad?', 'Elígela de la lista; puedes escribir para buscarla.', espField));
   const zonaFila = mProv.closest('.row2'); const zonaAyuda = zonaFila.previousElementSibling?.matches('.hint') ? zonaFila.previousElementSibling : null; zonaAyuda?.remove();
   const zonaErr = document.createElement('p'); zonaErr.className = 'error'; zonaErr.id = 'zona-error'; zonaErr.setAttribute('role', 'alert');
-  cajas.medZona.append(bloque('medico-zona', '¿En qué zona trabajas?', 'Toca tus provincias y luego tus municipios. Si trabajas en varios lugares, toca todos.', zonaFila, zonaErr));
+  cajas.medZona.append(bloque('medico-zona', '¿En qué zona trabajas?', 'Elige tu provincia y luego tu municipio. Si trabajas en varios lugares, vuelve a abrir la lista y elige otro.', zonaFila, zonaErr));
   fs.classList.add('medico-lugares'); fs.querySelector('legend').textContent = 'Clínicas u hospitales donde trabajas';
   const barra = document.createElement('div'); barra.className = 'pasos-barra';
   // Cabecera "Paso 1 de 5 · 20 %", el nombre del paso y una barra en tramos (uno por paso).
