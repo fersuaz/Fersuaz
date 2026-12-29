@@ -305,3 +305,18 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .acceso .aporte-confirma .check { display: flex; gap: .6rem; align-items: flex-start; font-weight: 600; color: var(--marino, #003463); }
 .acceso .aporte-confirma .check input { width: 20px; height: 20px; flex: none; margin-top: 2px; accent-color: var(--marino, #003463); }
 .acceso .aporte-confirma[hidden] { display: none; }
+/* Tipo de aporte en filas anchas, también en computadora (29/12/2026): en 3 columnas el texto quedaba
+   vertical y la confirmación se metía en la primera columna. */
+.aporte-tipo { grid-template-columns: 1fr; gap: .65rem; }
+.aporte-tipo > * { grid-column: 1 / -1; }
+.aporte-op { flex-direction: row; align-items: center; gap: .9rem; padding: .95rem 1.15rem; height: auto; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.aporte-op:has(input:checked) { box-shadow: 0 6px 18px -10px rgba(0, 52, 99, .45); }
+.aporte-op input { margin-top: 0; width: 1.25rem; height: 1.25rem; }
+.aporte-op > span { display: grid; gap: .15rem; min-width: 0; }
+.aporte-op strong { font: 600 1.02rem/1.3 var(--serif, Poppins, sans-serif); }
+.aporte-op small { font-size: .92rem; line-height: 1.45; }
+.acceso .aporte-confirma { margin-top: .25rem; border-left: 4px solid var(--marino, #003463); border-radius: 12px; padding: 1rem 1.15rem; }
+.acceso .aporte-confirma .check { align-items: center; cursor: pointer; }
+.acceso .aporte-confirma .check input { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .aporte-op { transition: none; } }
+.acceso .aporte-confirma .check span { color: var(--marino, #003463); font-weight: 600; }
