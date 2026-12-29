@@ -566,7 +566,7 @@ function cargaMasiva(cfg) {
     fechaComun.setAttribute('aria-describedby', 'cm-fecha-nota');
     const listo = () => !!fechaComun.value && fechaComun.value <= hoy();
     const aplicar = () => {
-      zona.hidden = !listo(); pasoFecha.classList.toggle('hecho', listo());
+      zona.hidden = !listo(); pasoFecha.classList.toggle('hecho', listo()); queueMicrotask(() => pintarPasos());
       if (listo()) for (const f of filas) if (f.fecha && !f.fechaPropia && f.estado !== 'ok') f.fecha.value = fechaComun.value;
     };
     fechaComun.addEventListener('change', aplicar); fechaComun.addEventListener('input', aplicar);
@@ -579,6 +579,34 @@ function cargaMasiva(cfg) {
   const totalEl = h('strong', {}); const comEl = h('strong', {}); const cuenta = h('span', {});
   const enviarBtn = h('button', { class: 'btn', type: 'button' });
   const barra = h('div', { class: 'cm-barra', hidden: true }, h('div', { class: 'cm-cifras' }, cuenta, cfg.conPrecio ? h('span', {}, 'Total ', totalEl) : null, cfg.conPrecio && cfg.porcentaje ? h('span', {}, 'Comisión estimada ', comEl) : null), enviarBtn);
+  // Barra de pasos (29/12/2026): fecha → fotos → medicamentos (opcional) → enviar. Avanza sola según lo que se hace.
+  let enviadoOk = false;
+  const PASOS = [['fecha', 'Fecha'], ['fotos', 'Fotos'], ['meds', 'Medicamentos'], ['enviar', 'Enviar']];
+  const pasosEls = PASOS.map(([k, t], i) => h('li', { class: 'cm-st-paso', 'data-paso': k }, h('span', { class: 'cm-st-num', 'aria-hidden': 'true' }, String(i + 1)), h('span', { class: 'cm-st-txt' }, t, k === 'meds' ? h('small', {}, 'Opcional') : null)));
+  const stTexto = h('p', { class: 'cm-st-estado', 'aria-live': 'polite' }); const stRelleno = h('span', { class: 'cm-st-relleno' });
+  const stBarra = h('div', { class: 'cm-st-barra', role: 'progressbar', 'aria-label': 'Progreso de la carga', 'aria-valuemin': '0', 'aria-valuemax': '100' }, stRelleno);
+  const pasosEl = cfg.fechaComun ? h('div', { class: 'cm-st' }, h('ol', { class: 'cm-st-lista' }, ...pasosEls), stBarra, stTexto) : null;
+  function pintarPasos() {
+    if (!pasosEl) return;
+    const vivas = filas.filter((f) => f.estado !== 'ok');
+    const hecho = {
+      fecha: !!fechaComun?.value && fechaComun.value <= hoy(),
+      fotos: vivas.length > 0 || enviadoOk,
+      meds: enviadoOk || (vivas.length > 0 && vivas.every((f) => f.lineas.some((l) => l.sel.value))),
+      enviar: enviadoOk && !vivas.length,
+    };
+    // Medicamentos es opcional: con fotos ya se puede enviar, así que el paso actual pasa a «Enviar».
+    const actual = !hecho.fecha ? 'fecha' : !hecho.fotos ? 'fotos' : !hecho.enviar ? (hecho.meds ? 'enviar' : 'meds') : null;
+    const n = PASOS.filter(([k]) => hecho[k]).length;
+    pasosEls.forEach((li, i) => { const k = PASOS[i][0]; li.classList.toggle('hecho', hecho[k]); li.classList.toggle('actual', k === actual); if (k === actual) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
+    const pct = Math.round((n / PASOS.length) * 100);
+    stRelleno.style.width = `${pct}%`; stBarra.setAttribute('aria-valuenow', String(pct));
+    stTexto.textContent = actual === 'fecha' ? 'Paso 1 de 4: elige la fecha de los vouchers.'
+      : actual === 'fotos' ? 'Paso 2 de 4: toma o elige las fotos de los vouchers.'
+      : actual === 'meds' ? `Paso 3 de 4: agrega los medicamentos (opcional) o pulsa «Enviar ${fmtN.format(vivas.length)} a revisión».`
+      : actual === 'enviar' ? `Paso 4 de 4: pulsa «Enviar ${fmtN.format(vivas.length)} a revisión».`
+      : '¡Listo! Tus vouchers se enviaron a revisión. Puedes cargar más cuando quieras.';
+  }
 
   function recalcular() {
     const vivas = filas.filter((f) => f.estado !== 'ok');
@@ -595,6 +623,8 @@ function cargaMasiva(cfg) {
     enviarBtn.textContent = `Enviar ${fmtN.format(vivas.length)} a revisión`;
     if (cfg.nombre === 'receta') enviarBtn.textContent = `Guardar ${fmtN.format(vivas.length)} receta(s)`;
     enviarBtn.disabled = !vivas.length; barra.hidden = !filas.length;
+    if (vivas.length) enviadoOk = false;
+    pintarPasos();
   }
   function lineaNueva(f, foco) {
     const sel = h('select', { 'aria-label': 'Medicamento' }, h('option', { value: '' }, 'Elige el medicamento'), ...cfg.meds.map((m) => h('option', { value: m.id }, etiqueta(m))));
@@ -714,14 +744,15 @@ function cargaMasiva(cfg) {
     };
     avisosEnPausa = true;
     try { await Promise.all([trabajar(), trabajar(), trabajar()]); } finally { avisosEnPausa = false; } // tres a la vez
-    recalcular();
+    recalcular(); if (ok && !mal) { enviadoOk = true; pintarPasos(); }
     aviso(mal ? `Listo: ${ok} enviado(s). ${mal} con error: revisa las filas en rojo.` : `Listo: ${ok} ${cfg.nombre === 'receta' ? 'receta(s) guardada(s)' : 'voucher(s) enviado(s) a revisión'}.`, mal ? 'error' : 'ok');
     if (ok && cfg.despues) cfg.despues({ ok, mal });
     // Las que entraron se quitan de la lista después de un momento; quedan solo las que hay que corregir.
     setTimeout(() => { for (const f of filas.filter((x) => x.estado === 'ok')) { URL.revokeObjectURL(f.url); f.el.remove(); } filas.splice(0, filas.length, ...filas.filter((x) => x.estado !== 'ok')); if (!filas.length) { avisoDup.textContent = ''; rechazos.replaceChildren(); } numerar(); recalcular(); }, 2500);
   });
   const notaOpc = cfg.medsOpcional && cfg.notaOpcional !== false ? h('p', { class: 'hint cm-opcional' }, cfg.notaOpcional ? cfg.notaOpcional : cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
-  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
+  pintarPasos();
+  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasosEl, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
 }
 
 // ---------------------------------------------------------------- reportes de ventas de farmacia

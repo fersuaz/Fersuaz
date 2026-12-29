@@ -3395,3 +3395,24 @@ dialog .pe-rol span { flex: 1; min-width: 0; line-height: 1.4; }
 .visor-panel .med-nuevo { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
 .visor-panel .med-nuevo label:nth-child(3) { grid-column: auto; }
 .med-nuevo .hint { font-size: .88rem; line-height: 1.45; }
+/* Barra de pasos de la carga de vouchers (29/12/2026). */
+.cm-st { background: #fff; border: 1px solid var(--linea, #C7D6E3); border-radius: 16px; padding: 1rem 1.15rem; margin: 0 0 1rem; }
+.cm-st-lista { list-style: none; margin: 0 0 .85rem; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
+.cm-st-paso { display: flex; align-items: center; gap: .55rem; min-width: 0; color: #52677A; }
+.cm-st-num { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; font: 600 .9rem var(--serif, Poppins, sans-serif); background: #E9F0F6; color: #52677A; border: 2px solid #C7D6E3; }
+.cm-st-txt { display: grid; line-height: 1.2; font-weight: 600; font-size: .95rem; min-width: 0; }
+.cm-st-txt small { font-weight: 400; font-size: .78rem; color: #52677A; }
+.cm-st-paso.actual { color: #003463; }
+.cm-st-paso.actual .cm-st-num { background: #fff; border-color: #003463; color: #003463; box-shadow: 0 0 0 4px rgba(48, 133, 172, .18); }
+.cm-st-paso.hecho { color: #003463; }
+.cm-st-paso.hecho .cm-st-num { background: #003463; border-color: #003463; color: #fff; font-size: 0; }
+.cm-st-paso.hecho .cm-st-num::before { content: '✓'; font-size: .95rem; }
+.cm-st-barra { height: .5rem; border-radius: 999px; background: #E9F0F6; overflow: hidden; }
+.cm-st-relleno { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #003463, #3085AC); transition: width .35s ease; }
+.cm-st-estado { margin: .6rem 0 0; font-size: .92rem; color: #0F2A44; }
+@media (max-width: 560px) {
+  .cm-st-lista { gap: .25rem; }
+  .cm-st-paso { flex-direction: column; text-align: center; gap: .3rem; }
+  .cm-st-txt { font-size: .8rem; }
+}
+@media (prefers-reduced-motion: reduce) { .cm-st-relleno { transition: none; } }
