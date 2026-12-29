@@ -190,12 +190,14 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
 
     // sin inventario registrado: se dice, no se inventa
     // nada es obligatorio al subir: sin operativo, paciente ni medicamentos se guarda y queda por completar
-    const sinPac = await call('POST', '/api/recetas', { medicoId: med.id, fecha: '2026-10-15' }, t.promo);
+    // Solo del mes en curso: octubre ya no.
+    assert.equal((await call('POST', '/api/recetas', { medicoId: med.id, fecha: '2026-10-15' }, t.promo)).status, 422);
+    const sinPac = await call('POST', '/api/recetas', { medicoId: med.id, fecha: '2026-11-15' }, t.promo); // del mes en curso
     assert.equal(sinPac.status, 201); assert.equal(sinPac.body.paciente, null); assert.equal(sinPac.body.receta.operativoId, null);
     assert.equal(sinPac.body.receta.provincia, o.provincia, 'toma la zona de su último operativo');
     assert.deepEqual(faltanDatosReceta(sinPac.body.receta), ['lugar', 'paciente', 'medicamentos']);
     // después la completa quien la cargó: paciente nuevo y medicamentos (mientras está pendiente)
-    const comp = await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0199', nombre: 'Paciente Ejemplo Tarde' }, items: [{ medicamentoId: tioDex.id, unidades: 1 }] }, t.promo);
+    const comp = await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0199', nombre: 'Paciente Ejemplo Tarde' }, items: [{ medicamentoId: otro.id, unidades: 1 }] }, t.promo); // otro medicamento: no mueve la alerta de Tio-Dex
     assert.equal(comp.status, 200, JSON.stringify(comp.body)); assert.ok(comp.body.item.pacienteId); assert.equal(comp.body.item.items.length, 1);
     assert.deepEqual(faltanDatosReceta(comp.body.item), ['lugar']);
     const compMalo = await call('POST', `/api/recetas/${sinPac.body.receta.id}/completar`, { paciente: { telefono: '809-555-0198' } }, t.promo);
@@ -230,7 +232,7 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     assert.equal((await call('POST', `/api/recetas/${r1.body.receta.id}/aprobar`, {}, t.gerente)).status, 200);
     // 18/25 = 72 % → sin alerta; +1 = 19/25 = 76 % → alerta
     let al = (await call('GET', '/api/alertas', null, t.promo)).body;
-    assert.equal(al.umbral, 0.75); assert.equal(al.items[0].estado, 'ok'); assert.equal(al.items[0].recetado, 18);
+    assert.equal(al.umbral, 0.75); assert.equal(al.items.find((x) => x.medicamentoId === tioDex.id).estado, 'ok'); assert.equal(al.items.find((x) => x.medicamentoId === tioDex.id).recetado, 18);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64');
     const r2 = await call('POST', '/api/recetas', { operativoId: o.id, medicoId: med.id, items: [{ medicamentoId: tioDex.id, unidades: 1 }, { medicamentoId: otro.id, unidades: 2 }], adjunto: { nombre: 'receta.png', tipo: 'image/png', base64: png }, paciente: { telefono: '8095550101', nombre: 'Otro nombre' } }, t.promo);
     assert.equal(r2.status, 201); assert.equal(r2.body.paciente.nuevo, false); assert.equal(r2.body.paciente.nombre, 'Paciente Ejemplo Uno', 'se respeta el paciente ya registrado');
@@ -256,8 +258,8 @@ test('promotoras: operativo, médico, receta con foto y alerta de inventario al 
     // cada promotora ve solo sus recetas; gestión ve todas
     assert.equal((await call('GET', '/api/recetas', null, t.promo2)).body.items.length, 0);
     const delSup = (await call('GET', '/api/recetas?mes=2026-11', null, t.supervisor)).body.items;
-    assert.equal(delSup.length, 2); assert.equal(delSup[0].paciente.telefono, '···-···-0101', 'la supervisión ve el teléfono oculto');
-    assert.equal((await call('GET', '/api/recetas?mes=2026-11', null, t.promo)).body.items[0].paciente.telefono, '809-555-0101');
+    assert.equal(delSup.length, 3, 'las dos con operativo y la completada después, todas de noviembre'); assert.ok(delSup.some((x) => x.paciente?.telefono === '···-···-0101'), 'la supervisión ve el teléfono oculto');
+    assert.ok((await call('GET', '/api/recetas?mes=2026-11', null, t.promo)).body.items.some((x) => x.paciente?.telefono === '809-555-0101'));
 
     // reportes: solo aprobadas (la segunda aún está pendiente) → aprobar en lote
     assert.equal((await call('GET', '/api/reportes/recetas?mes=2026-11&agrupar=medicamento', null, t.gerente)).body.totalRecetas, 1);

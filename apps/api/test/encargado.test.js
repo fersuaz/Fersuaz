@@ -20,7 +20,7 @@ test('registro: cuenta de farmacia como Dependiente o Encargado', () => {
 // Datos de ejemplo.
 test('encargado: sube el reporte en Excel o CSV, el sistema lee medicamentos, cantidades y precios', async () => {
   const store = new MemoryStore(); const data = new MemoryData();
-  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40) })).listen(0);
+  const server = createServer(createApp({ store, data, files: new MemoryFiles(), sessionSecret: 'x'.repeat(40), now: () => new Date('2026-12-15T16:00:00Z') })).listen(0);
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(url + p, { method: m, headers: { 'content-type': 'application/json', ...(t && { authorization: `Bearer ${t}` }) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   try {
@@ -45,14 +45,14 @@ test('encargado: sube el reporte en Excel o CSV, el sistema lee medicamentos, ca
     assert.ok((await call('POST', '/api/reportes-farmacia/leer-archivo', { archivo: { nombre: 'foto.txt', base64: Buffer.from('hola').toString('base64') } }, te)).body.fields.archivo, 'otro formato no');
 
     // Enviar: el monto sale de lo leído y los medicamentos quedan cargados para la revisión.
-    const r = await call('POST', '/api/reportes-farmacia', { desde: '2026-11-01', hasta: '2026-11-30', archivo }, te);
+    const r = await call('POST', '/api/reportes-farmacia', { desde: '2026-12-01', hasta: '2026-12-10', archivo }, te);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const rep = (await data.list('reportesFarmacia'))[0];
     assert.equal(rep.montoDeclarado, 1500);
     assert.equal(rep.items.length, 2); assert.equal(rep.itemsTotal, 1500);
     assert.equal(rep.paginas[0].adjunto.tipo, 'text/csv');
     // El mismo archivo otra vez: se rechaza.
-    assert.equal((await call('POST', '/api/reportes-farmacia', { desde: '2026-10-01', hasta: '2026-10-31', archivo }, te)).status, 409);
+    assert.equal((await call('POST', '/api/reportes-farmacia', { desde: '2026-12-11', hasta: '2026-12-14', archivo }, te)).status, 409);
     // La revisión vuelve a leerlo igual.
     const leido = (await call('GET', `/api/reportes-farmacia/${rep.id}/leer`, null, ts)).body;
     assert.equal(leido.items.length, 2);

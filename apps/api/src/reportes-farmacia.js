@@ -143,6 +143,8 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     if (!e.desde && !e.hasta) {
       if (input.hasta < input.desde) e.hasta = 'La fecha final no puede ser antes de la inicial.';
       else if (input.hasta > hoy()) e.hasta = 'El reporte no puede terminar en una fecha futura.';
+      // Solo del mes en curso (29/12/2026): los días de un reporte ya cargado no se pueden volver a usar (ver cruce abajo).
+      else if (input.desde < `${hoy().slice(0, 7)}-01`) e.desde = `Solo puedes cargar reportes del mes en curso: desde el ${fechaTxt(`${hoy().slice(0, 7)}-01`)}.`;
       else if (dias(input.desde, input.hasta) > MAX_DIAS) e.hasta = `Un reporte cubre como máximo ${MAX_DIAS} días.`;
     }
     // Encargado: uno o varios archivos (Excel, CSV o PDF) que el sistema lee (29/12/2026: sin límite de cantidad).

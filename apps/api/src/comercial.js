@@ -862,7 +862,8 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         if (input.medicoId) { med = await data.get('medicos', String(input.medicoId)); if (!med || med.estado === 'inactivo') e.medicoId = 'Ese médico no está registrado. Elígelo de la lista o agrégalo.'; }
         const est = await establecimientoDe(e, input.establecimientoId);
         fecha = op?.fecha ?? (input.fecha || hoy());
-        if (!op) { if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha de la receta.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.'; }
+        // Representantes: solo recetas del mes en curso (29/12/2026), igual que los vouchers y los reportes de farmacia.
+        if (!op) { if (!esFechaISO(fecha)) e.fecha = 'Elige la fecha de la receta.'; else if (fecha > hoy()) e.fecha = 'La fecha no puede ser futura.'; else if (fecha < `${hoy().slice(0, 7)}-01`) e.fecha = 'Solo puedes cargar recetas del mes en curso.'; }
         // Ubicación para la zona: el operativo, el establecimiento, su último operativo o su provincia.
         const ultimoOp = op || est ? null : (await data.list('operativos', { promotoraId: actor.id })).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
         const base = op ?? est ?? ultimoOp ?? { provincia: actor.province || 'Por confirmar', municipio: 'Por confirmar' };

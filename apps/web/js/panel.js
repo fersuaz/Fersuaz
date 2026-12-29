@@ -3505,7 +3505,7 @@ async function recetaMedico() {
     };
   };
   const cm = cargaMasiva({
-    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
+    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true, fechaMin: `${hoy().slice(0, 7)}-01`, // solo del mes en curso
     fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
     notaOpcional: false,
     // Centro (su primer lugar, se puede cambiar) y médico (él) ya puestos; las reglas, plegadas.
@@ -12055,8 +12055,17 @@ V.reporte = async () => {
   const rc = resumenCargas('reporte', mios);
   // Cuatro pasos (29/12/2026): período → archivos (los que necesite) → monto y nota (opcionales) → enviar.
   const MAX_UNO = 10 * 1024 * 1024; const MAX_TOTAL = 28 * 1024 * 1024;
-  const desde = h('input', { type: 'date', id: 're-desde', value: `${hoy().slice(0, 8)}01`, max: hoy(), required: true });
-  const hasta = h('input', { type: 'date', id: 're-hasta', value: hoy(), max: hoy(), required: true });
+  // Solo del mes en curso y sin repetir días ya usados por otro reporte de la farmacia (29/12/2026).
+  const inicioMes = `${hoy().slice(0, 8)}01`;
+  const sigDia = (f) => { const d = new Date(`${f}T12:00:00`); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const usados = mios.filter((r) => !['rechazado', 'anulado'].includes(r.estado) && r.hasta >= inicioMes).sort((a, b) => a.desde.localeCompare(b.desde));
+  let libre = inicioMes; for (const r of usados) if (r.desde <= libre && r.hasta >= libre) libre = sigDia(r.hasta);
+  const mesLleno = libre > hoy();
+  const desde = h('input', { type: 'date', id: 're-desde', value: mesLleno ? '' : libre, min: inicioMes, max: hoy(), required: true });
+  const hasta = h('input', { type: 'date', id: 're-hasta', value: mesLleno ? '' : hoy(), min: inicioMes, max: hoy(), required: true });
+  const cruceCon = () => usados.find((r) => desde.value && hasta.value && r.desde <= hasta.value && r.hasta >= desde.value);
+  const avisoPer = h('div', { 'aria-live': 'polite' });
+  const usadosEl = usados.length ? h('div', { class: 'rp-usados' }, h('strong', {}, 'Días ya usados este mes: '), ...usados.map((r) => h('span', { class: 'chip' }, `${periodoTxt(r)} (${r.estado === 'aprobado' ? 'aprobado' : 'en revisión'})`))) : null;
   const monto = h('input', { id: 're-monto', inputmode: 'decimal', autocomplete: 'off' });
   const nota = h('textarea', { id: 're-nota', rows: 3, maxlength: 500, placeholder: 'Ejemplo: el PDF tiene dos páginas; la segunda son las devoluciones.' });
   const input = h('input', { type: 'file', id: 're-archivo', multiple: true, class: 'sr-only', accept: '.xlsx,.xls,.csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
@@ -12068,7 +12077,7 @@ V.reporte = async () => {
   const relleno = h('span', { class: 'cm-st-relleno' });
   const barra = h('div', { class: 'cm-st-barra', role: 'progressbar', 'aria-label': 'Progreso del reporte', 'aria-valuemin': '0', 'aria-valuemax': '100' }, relleno);
   const estado = h('p', { class: 'cm-st-estado', 'aria-live': 'polite' });
-  const periodoOk = () => !!desde.value && !!hasta.value && desde.value <= hasta.value && hasta.value <= hoy();
+  const periodoOk = () => !!desde.value && !!hasta.value && desde.value >= inicioMes && desde.value <= hasta.value && hasta.value <= hoy() && !cruceCon();
   const leidoTotal = () => archivos.reduce((t, a) => t + (a.leido?.total || 0), 0);
   const sig1 = h('button', { class: 'btn', type: 'button', onclick: () => ir(2) }, 'Siguiente');
   const sig2 = h('button', { class: 'btn', type: 'button', onclick: () => ir(3) }, 'Siguiente');
@@ -12113,8 +12122,8 @@ V.reporte = async () => {
         h('button', { type: 'button', class: 'btn-enlace rp-quitar', 'aria-label': `Quitar ${a.file.name}`, onclick: () => { archivos.splice(i, 1); dibujar(); pintar(); } }, 'Quitar'));
     }));
   }
-  const p1 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, '¿De qué período es el reporte?'), h('p', { class: 'hint' }, 'Pon la fecha en que empieza y la fecha en que termina el reporte.'),
-    h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 're-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 're-hasta' }, 'Hasta'), hasta)),
+  const p1 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, '¿De qué período es el reporte?'), h('p', { class: 'hint' }, `Solo días de este mes (del ${fecha(inicioMes)} a hoy) que no estén en otro reporte.`), usadosEl,
+    h('div', { class: 'rf-fechas' }, h('div', { class: 'field' }, h('label', { for: 're-desde' }, 'Desde'), desde), h('div', { class: 'field' }, h('label', { for: 're-hasta' }, 'Hasta'), hasta)), avisoPer,
     h('div', { class: 'rp-acciones' }, h('span'), sig1));
   const p2 = h('section', { class: 'tarjeta rp-paso' }, h('h2', {}, 'Sube los archivos del reporte'), h('p', { class: 'hint' }, 'Todos los que necesites, hasta 10 MB cada uno. Un archivo ya cargado antes se rechaza.'), zona, listaEl,
     h('div', { class: 'rp-acciones' }, atras(1), sig2));
@@ -12145,6 +12154,10 @@ V.reporte = async () => {
       : paso === 2 ? `Paso 2 de 4: sube los archivos (${fmtN.format(archivos.length)} cargado(s)).` : paso === 3 ? 'Paso 3 de 4: monto y nota, si quieres. Puedes seguir sin ellos.' : 'Paso 4 de 4: revisa y pulsa «Enviar a revisión».';
     pasosPan.forEach((pn, i) => { pn.hidden = enviado || i + 1 !== paso; });
     sig1.disabled = !periodoOk(); sig2.disabled = !hecho[1];
+    const cr = cruceCon();
+    avisoPer.replaceChildren(...(mesLleno ? [h('p', { class: 'aviso' }, 'Ya cargaste reportes para todos los días de este mes hasta hoy. Podrás cargar el siguiente a partir de mañana.')]
+      : cr ? [h('p', { class: 'aviso error' }, `Esas fechas se cruzan con tu reporte del ${periodoTxt(cr)}. Empieza el ${fecha(sigDia(cr.hasta))} o después.`)]
+      : desde.value && desde.value < inicioMes ? [h('p', { class: 'aviso error' }, `Solo días de este mes: desde el ${fecha(inicioMes)}.`)] : []));
     monto.placeholder = leidoTotal() ? `Leído: ${leidoTotal().toFixed(2)}` : 'Ejemplo: 45,250.00';
   }
   enviarB.addEventListener('click', async () => {

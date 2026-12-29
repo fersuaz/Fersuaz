@@ -3491,3 +3491,5 @@ td.mr-c-arch { min-width: 10rem; }
 .rp-paso .rf-fechas .field label { display: block; margin-bottom: .35rem; }
 .mr-f input { border: 1.5px solid var(--linea); border-radius: 12px; padding: .55rem .8rem; font: inherit; color: var(--tinta); background: #fff; }
 .mr-f input:focus-visible { outline: 3px solid var(--celeste); outline-offset: 1px; border-color: var(--celeste); }
+.rp-usados { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .6rem 0 0; font-size: .9rem; }
+.rp-usados strong { color: var(--marino); }
