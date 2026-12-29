@@ -191,6 +191,24 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
     return { usuarioId: u.id, cargo };
   }
 
+  /**
+   * La propia dependiente se cambia a Encargado al ir a cargar el reporte de ventas (29/12/2026): muchas se registraron
+   * como dependiente antes de que existiera el cargo. Queda en la auditoría y se avisa a la gerencia y la administración.
+   */
+  async function hacermeEncargado(actor, { audit, notificarRoles }) {
+    if (!(actor?.status === 'activo' && actor.role === 'dependiente')) throw new HttpError(403, 'Solo una cuenta de farmacia puede cambiarse a encargado.');
+    if (actor.position === 'Encargado') return { usuarioId: actor.id, cargo: 'Encargado' };
+    await users.updateUser(actor.id, { position: 'Encargado' });
+    await audit({ actorId: actor.id, action: 'dependiente_cargo_propio', entity: 'user', entityId: actor.id, before: { cargo: 'Dependiente' }, after: { cargo: 'Encargado' } });
+    if (notificarRoles) {
+      const { farmacia } = await farmaciaDe(actor);
+      await notificarRoles(['gerencia', 'administrador'], { tipo: 'cuenta', titulo: 'Nuevo encargado de farmacia',
+        texto: `${actor.fullName} indicó que es el encargado de ${farmacia?.nombre ?? actor.pharmacy ?? 'su farmacia'}. Ahora carga el reporte de ventas en lugar de vouchers. Si no es correcto, cámbialo con «Editar» en la lista de dependientes.`,
+        enlace: '#solicitudes?sec=dependientes' });
+    }
+    return { usuarioId: actor.id, cargo: 'Encargado' };
+  }
+
   async function dependientes(actor) {
     if (!(actor?.status === 'activo' && ['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(actor.role))) throw new HttpError(403, 'No tienes permiso para esta acción.');
     const ds = (await users.listUsers()).filter((u) => u.role === 'dependiente' && u.status === 'activo');
@@ -201,5 +219,5 @@ export function createInicio({ data, users, v, c, t, kpis = null, metas = null, 
     return out.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 
-  return { resumen, ligarFarmacia, cambiarCargo, dependientes };
+  return { resumen, ligarFarmacia, cambiarCargo, hacermeEncargado, dependientes };
 }

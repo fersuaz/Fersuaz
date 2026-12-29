@@ -145,28 +145,42 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       else if (input.hasta > hoy()) e.hasta = 'El reporte no puede terminar en una fecha futura.';
       else if (dias(input.desde, input.hasta) > MAX_DIAS) e.hasta = `Un reporte cubre como máximo ${MAX_DIAS} días.`;
     }
-    // Encargado: un solo archivo (Excel o PDF) que el sistema lee; el monto sale de lo leído si no se escribe.
-    const archivo = input.archivo ? await leerArchivoReporte(input.archivo, e) : null;
-    const monto = leerMonto(input.monto) ?? (archivo?.total > 0 ? archivo.total : null);
-    if (monto == null) e.monto = archivo ? 'No pudimos leer los montos del archivo: escribe el monto total del reporte.' : 'Escribe el monto total del reporte (mayor que cero).';
-    // Solo PDF o Excel: no se aceptan fotos de recetas ni de vouchers como reporte.
+    // Encargado: uno o varios archivos (Excel, CSV o PDF) que el sistema lee (29/12/2026: sin límite de cantidad).
+    // El monto es opcional: si no se escribe sale de lo leído y, si no se leyó nada, lo pone quien revisa al aprobar.
+    const entradas = Array.isArray(input.archivos) ? input.archivos : input.archivo ? [input.archivo] : [];
+    const archivos = [];
+    for (let i = 0; i < entradas.length; i++) {
+      const eA = {}; const a = await leerArchivoReporte(entradas[i], eA);
+      if (!a) { e.archivo = entradas.length > 1 ? `Archivo ${i + 1} (${normalizeName(entradas[i]?.nombre).slice(0, 80) || 'sin nombre'}): ${eA.archivo}` : eA.archivo; break; }
+      archivos.push(a);
+    }
+    const leidoTotal = r2(archivos.reduce((s2, a) => s2 + (a.total || 0), 0));
+    const escrito = input.monto === undefined || input.monto === null || String(input.monto).trim() === '' ? null : leerMonto(input.monto);
+    if (escrito == null && input.monto != null && String(input.monto).trim() !== '') e.monto = 'Escribe el monto en números, mayor que cero (por ejemplo 45,250.00), o déjalo en blanco.';
+    const monto = escrito ?? (leidoTotal > 0 ? leidoTotal : null);
+    // Solo PDF, Excel o CSV: no se aceptan fotos de recetas ni de vouchers como reporte.
     const pags = [];
-    if (!archivo && !e.archivo) e.archivo = Array.isArray(input.paginas) && input.paginas.length ? 'El reporte se sube en PDF o Excel. No se aceptan fotos de recetas ni de vouchers.' : 'Sube el reporte en PDF o Excel (.xlsx, .xls o CSV).';
+    if (!archivos.length && !e.archivo) e.archivo = Array.isArray(input.paginas) && input.paginas.length ? 'El reporte se sube en PDF o Excel. No se aceptan fotos de recetas ni de vouchers.' : 'Sube el reporte en PDF o Excel (.xlsx, .xls o CSV).';
     const nota = normalizeName(input.nota).slice(0, 500) || null;
     if (Object.keys(e).length) invalido(e);
     // Fechas que se cruzan con otro reporte de la misma farmacia: no se aceptan (se pagaría dos veces).
     const cruce = reporteQueSeCruza({ farmaciaId: f.id, desde: input.desde, hasta: input.hasta }, (await data.list('reportesFarmacia')).filter((x) => x.farmaciaId === f.id));
     if (cruce) throw new HttpError(409, textoCruce(cruce), { desde: 'Estas fechas se cruzan con otro reporte de la farmacia.' });
-    // Huellas de cada página, para no aceptar la misma foto dos veces.
-    if (archivo) {
-      const rep = buscarRepetida([...await paginasRegistradas()], { huella: archivo.huella, dhash: null });
-      if (rep) throw new HttpError(409, `Este archivo ya se cargó: ${textoRepetida(rep, 'reporte', actor.id)}`, { archivo: 'Archivo repetido.' });
-      const clave = await files.put(archivo.buf, archivo.tipo, actor.id);
-      const { lineas, total } = archivo.items.length ? await validarItems(archivo.items) : { lineas: [], total: null };
-      const r = await data.insert('reportesFarmacia', { farmaciaId: f.id, cargadoPor: actor.id, desde: input.desde, hasta: input.hasta,
-        paginas: [{ adjunto: { clave, tipo: archivo.tipo, tamano: archivo.buf.length, nombre: archivo.nombre }, huella: archivo.huella, dhash: null }],
+    if (archivos.length) {
+      // Ningún archivo repetido: ni dentro del mismo envío ni contra reportes ya cargados.
+      for (let i = 0; i < archivos.length; i++) for (let j = 0; j < i; j++) if (archivos[i].huella === archivos[j].huella) throw new HttpError(409, `«${archivos[i].nombre}» es el mismo archivo que «${archivos[j].nombre}». Quita uno.`, { archivo: 'Archivo repetido.' });
+      const registradas = await paginasRegistradas();
+      for (const a of archivos) {
+        const rep = buscarRepetida(registradas, { huella: a.huella, dhash: null });
+        if (rep) throw new HttpError(409, `«${a.nombre}» ya se cargó: ${textoRepetida(rep, 'reporte', actor.id)}`, { archivo: 'Archivo repetido.' });
+      }
+      const paginas = [];
+      for (const a of archivos) paginas.push({ adjunto: { clave: await files.put(a.buf, a.tipo, actor.id), tipo: a.tipo, tamano: a.buf.length, nombre: a.nombre }, huella: a.huella, dhash: null });
+      const todos = juntarLineas(archivos.flatMap((a) => a.items)).map((l) => ({ ...l, forma: 'caja' }));
+      const { lineas, total } = todos.length ? await validarItems(todos) : { lineas: [], total: null };
+      const r = await data.insert('reportesFarmacia', { farmaciaId: f.id, cargadoPor: actor.id, desde: input.desde, hasta: input.hasta, paginas,
         montoDeclarado: monto, nota, estado: 'pendiente', ...(lineas.length ? { items: lineas, itemsTotal: total, itemsPor: actor.id } : {}) });
-      await audit({ actorId: actor.id, action: 'reporte_farmacia_cargado', entity: 'reporte_farmacia', entityId: r.id, after: { farmaciaId: f.id, desde: r.desde, hasta: r.hasta, monto, archivo: archivo.nombre, medicamentosLeidos: lineas.length } });
+      await audit({ actorId: actor.id, action: 'reporte_farmacia_cargado', entity: 'reporte_farmacia', entityId: r.id, after: { farmaciaId: f.id, desde: r.desde, hasta: r.hasta, monto, archivos: archivos.map((a) => a.nombre), medicamentosLeidos: lineas.length } });
       return r;
     }
     const huellas = pags.map((p) => {
@@ -218,7 +232,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       const k = r.estado === 'aprobado' ? comisionReporte(r, pctAct) : null;
       out.push({ ...r, paginas: (r.paginas ?? []).map((p) => ({ clave: p.adjunto?.clave ?? null, tipo: p.adjunto?.tipo ?? null, nombre: p.adjunto?.nombre ?? null })),
         farmacia: f?.nombre ?? '', municipio: f?.municipio ?? null, provincia: f?.provincia ?? null, cargadoPorNombre: N.get(r.cargadoPor) ?? '',
-        ajustado: r.estado === 'aprobado' && Number(r.montoAprobado) !== Number(r.montoDeclarado), pagado: Boolean(r.pagadoAt),
+        ajustado: r.estado === 'aprobado' && r.montoDeclarado != null && Number(r.montoAprobado) !== Number(r.montoDeclarado), pagado: Boolean(r.pagadoAt),
         comision: k?.comision ?? null, comisionPct: k?.pct ?? (r.estado === 'pendiente' ? pctAct : null),
         avisos: ve && r.estado === 'pendiente' ? await avisosDe(r, ctx) : [] });
     }
@@ -299,7 +313,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
       const cruce = reporteQueSeCruza(r, (await data.list('reportesFarmacia')).filter((x) => x.farmaciaId === r.farmaciaId && x.estado === 'aprobado'));
       if (cruce) throw new HttpError(409, `${textoCruce(cruce).replace('este reporte debe empezar', 'para aprobarlo, el reporte debería empezar')} Recházalo o pide uno nuevo con las fechas correctas.`);
       const aprobado = monto === undefined || monto === null || monto === '' ? Number(r.montoDeclarado) : leerMonto(monto);
-      if (aprobado == null) invalido({ monto: 'Escribe el monto aprobado (mayor que cero).' });
+      if (aprobado == null || !(aprobado > 0)) invalido({ monto: r.montoDeclarado == null ? 'El reporte llegó sin monto: escribe el monto aprobado (mayor que cero).' : 'Escribe el monto aprobado (mayor que cero).' });
       const cambia = aprobado !== Number(r.montoDeclarado);
       const pct = await pctComision();
       patch = { estado: 'aprobado', montoAprobado: aprobado, motivo: m || null, comisionPct: pct, montoComision: Math.round(aprobado * pct) / 100 };
@@ -311,7 +325,7 @@ export function createReportesFarmacia({ data, users, files, audit = async () =>
     await audit({ actorId: actor.id, action: `reporte_farmacia_${patch.estado}`, entity: 'reporte_farmacia', entityId: r.id, before: { estado: r.estado, montoDeclarado: r.montoDeclarado }, after: { estado: patch.estado, montoAprobado: patch.montoAprobado, comisionPct: patch.comisionPct, montoComision: patch.montoComision, motivo: patch.motivo } });
     const periodo = `del ${r.desde} al ${r.hasta}`;
     avisar(r.cargadoPor, aprobar
-      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)})${m ? `: ${m}` : '.'}` : '.'} La comisión para la farmacia es de ${RD(patch.montoComision)} (${patch.comisionPct} %).`, enlace: '#voucher?modo=reporte&sec=mis' }
+      ? { tipo: 'reporte', titulo: 'Reporte aprobado', texto: `Tu reporte ${periodo} se aprobó por ${RD(patch.montoAprobado)}${r.montoDeclarado != null && patch.montoAprobado !== Number(r.montoDeclarado) ? ` (pusiste ${RD(r.montoDeclarado)})${m ? `: ${m}` : '.'}` : '.'} La comisión para la farmacia es de ${RD(patch.montoComision)} (${patch.comisionPct} %).`, enlace: '#voucher?modo=reporte&sec=mis' }
       : { tipo: 'reporte', titulo: 'Reporte rechazado', texto: `Tu reporte ${periodo} se rechazó: ${m}`, enlace: '#voucher?modo=reporte&sec=mis' });
     return out;
   }
