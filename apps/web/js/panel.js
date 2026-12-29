@@ -527,7 +527,7 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
     const filas = [...cola.map((x) => ({ k: `c${x.id}`, n: x.nombre, t: x.creada, st: ocupado ? 'env' : 'cola' })), ...vistos].slice(0, 6);
     lista.replaceChildren(...filas.map((f) => h('li', {}, h('span', { class: 'mt-mini', 'aria-hidden': 'true' }),
       h('span', { class: 'mt-txt' }, h('b', {}, `${Nom} de las ${hora(f.t)}`), f.err ? h('small', { class: 'mt-err' }, f.err) : h('small', {}, f.n)),
-      h('span', { class: `mt-st ${f.st}` }, f.st === 'ok' ? 'Enviada' : f.st === 'env' ? 'Enviando…' : f.st === 'mal' ? 'No entró' : 'En cola'))));
+      h('span', { class: `mt-st ${f.st}` }, f.st === 'ok' ? (tipo === 'receta' ? 'Enviada' : 'Enviado') : f.st === 'env' ? 'Enviando…' : f.st === 'mal' ? 'No entró' : 'En cola'))));
   }
   async function procesar() {
     if (ocupado || !navigator.onLine) { pintar(); return; }
