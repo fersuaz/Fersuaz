@@ -4,6 +4,7 @@
 import { AuthError as HttpError } from './auth.js';
 import { STATUS } from './roles.js';
 import { normalizeName } from './validation.js';
+import { errorCorreo } from './correo-forma.js';
 
 export const BANCOS = Object.freeze({ bhd: 'BHD', popular: 'Banco Popular', banreservas: 'Banreservas' });
 export const TIPOS_CUENTA = Object.freeze({ ahorro: 'Ahorro', corriente: 'Corriente' });
@@ -11,7 +12,6 @@ export const TIPOS_CUENTA = Object.freeze({ ahorro: 'Ahorro', corriente: 'Corrie
 export const BANCOS_MEDICO = Object.freeze({ ...BANCOS, scotiabank: 'Scotiabank', santacruz: 'Banco Santa Cruz', promerica: 'Banco Promerica', bdi: 'Banco BDI', caribe: 'Banco Caribe',
   banesco: 'Banesco', vimenca: 'Banco Vimenca', lopezdeharo: 'Banco López de Haro', lafise: 'Banco Lafise', ademi: 'Banco Ademi', apap: 'APAP', cibao: 'Asociación Cibao', lanacional: 'Asociación La Nacional', citibank: 'Citibank' });
 const VEN_COMPLETO = ['administrador', 'gerencia', 'finanzas'];
-const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
 /** ····1234: solo los últimos 4 dígitos. */
 export const enmascarar = (numero) => `····${String(numero ?? '').slice(-4)}`;
@@ -50,7 +50,7 @@ export function createBanco({ data, users, audit }) {
     const titular = normalizeName(input.titular) || u.fullName;
     if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
     const correo = String(input.correo ?? '').trim().toLowerCase() || (u.email ?? '');
-    if (!EMAIL.test(correo)) e.correo = 'Escribe un correo válido para el aviso de la transferencia.';
+    if (!correo) e.correo = 'Escribe un correo válido para el aviso de la transferencia.'; else if (errorCorreo(correo)) e.correo = errorCorreo(correo);
     if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);
     const antes = await deUsuario(id);
     const datos = { usuarioId: id, banco: input.banco, tipo: input.tipo, numero, titular: titular.slice(0, 120), correo, actualizadoPor: actor.id };
@@ -91,7 +91,7 @@ export function createBanco({ data, users, audit }) {
     const titular = normalizeName(input.titular) || m.nombre;
     if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
     const correo = String(input.correo ?? '').trim().toLowerCase();
-    if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    if (correo && errorCorreo(correo)) e.correo = errorCorreo(correo);
     const identificacion = String(input.identificacion ?? '').toUpperCase().replace(/[\s-]/g, '');
     if (identificacion && !/^[A-Z0-9]{5,20}$/.test(identificacion)) e.identificacion = 'Escribe la cédula (11 dígitos) o el pasaporte, sin otros signos.';
     else if (/^\d+$/.test(identificacion) && identificacion.length !== 11) e.identificacion = 'La cédula tiene 11 dígitos.';
@@ -128,7 +128,7 @@ export function createBanco({ data, users, audit }) {
     const titular = normalizeName(input.titular) || f.nombre;
     if (titular.length < 3) e.titular = 'Escribe el nombre del titular de la cuenta.';
     const correo = String(input.correo ?? '').trim().toLowerCase();
-    if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    if (correo && errorCorreo(correo)) e.correo = errorCorreo(correo);
     // RNC (9 dígitos) o cédula (11) del titular
     const identificacion = String(input.identificacion ?? '').toUpperCase().replace(/[\s-]/g, '');
     if (identificacion && !/^(\d{9}|\d{11})$/.test(identificacion)) e.identificacion = 'Escribe el RNC (9 dígitos) o la cédula (11 dígitos) del titular.';

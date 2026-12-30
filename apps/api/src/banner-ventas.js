@@ -6,10 +6,10 @@
 import { AuthError as HttpError } from './auth.js';
 import { normalizeName } from './validation.js';
 import { hoyRD } from './periodos.js';
+import { errorCorreo } from './correo-forma.js';
 
 export const GESTION_BANNER = ['administrador', 'gerencia'];
 const CLAVE_CONFIG = 'banner_ventas';
-const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 const MAX_IMAGEN = 5 * 1024 * 1024;
 const MAX_CORREOS = 30;
 const MAX_MONTO = 1e10;
@@ -159,7 +159,7 @@ export function createBannerVentas({ data, users, files, notificaciones, correoA
     for (const c of Array.isArray(body.correos) ? body.correos : []) {
       const email = String(c?.email ?? '').trim().toLowerCase(); const nombre = normalizeName(c?.nombre ?? '').slice(0, 80);
       if (!email) continue;
-      if (!EMAIL_RE.test(email) || email.length > 254) { e.correos = `Revisa el correo ${email}.`; break; }
+      if (!email || errorCorreo(email)) { e.correos = `${email ? errorCorreo(email) : 'Falta un correo.'} (${email || 'vacío'})`; break; }
       if (!lista.some((x) => x.email === email)) lista.push({ nombre: nombre || null, email });
     }
     if (lista.length > MAX_CORREOS) e.correos = `Como máximo ${MAX_CORREOS} correos.`;

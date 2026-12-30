@@ -10,10 +10,10 @@ import { ROLE_LABELS, STATUS } from './roles.js';
 import { usuarioBase, claveTemporal } from './representantes.js';
 import { marco, boton, esc, MARCA_EXTRA_TEXTO } from './correo-marco.js';
 import { explicarSes } from './correo.js';
+import { errorCorreo } from './correo-forma.js';
 
 export const DIAS_INVITACION = 7;
 export const ROLES_PERSONAL = Object.freeze(['supervisor', 'finanzas', 'gerencia', 'administrador']);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Qué roles puede invitar cada quien. La gerencia: supervisores y finanzas. La administración: todos. */
 export function rolesQuePuedeInvitar(actor) {
@@ -76,8 +76,7 @@ export function createInvitaciones({ store, data, correo, secreto, sitio, notifi
     if (nombre.split(' ').filter((x) => x.length > 1).length < 2) e.nombre = 'Escribe nombre y apellido.';
     const sinCorreo = input.sinCorreo === true;
     const email = String(input.email ?? '').trim().toLowerCase();
-    if (!sinCorreo && !EMAIL.test(email)) e.email = 'Escribe un correo válido.';
-    if (sinCorreo && email && !EMAIL.test(email)) e.email = 'Escribe un correo válido o déjalo vacío.';
+    if (!sinCorreo && !email) e.email = 'Escribe un correo válido.'; else if (email && errorCorreo(email)) e.email = errorCorreo(email);
     const tel = String(input.telefono ?? '').replace(/[^\d]/g, '');
     if (tel && !/^(1)?(809|829|849)\d{7}$/.test(tel)) e.telefono = 'Usa un teléfono dominicano de 10 dígitos.';
     if (email && !e.email && (await store.findUserByEmail(email))) e.email = 'Ya existe una cuenta con ese correo.';

@@ -13,13 +13,13 @@
 import { AuthError as HttpError } from './auth.js';
 import { normalizeName } from './validation.js';
 import { pdfCronograma, nombrePdf } from './pdf-cronograma.js';
+import { errorCorreo } from './correo-forma.js';
 
 const GESTION = ['administrador', 'gerencia'];
 const EQUIPO = ['representante', 'supervisor', 'gerencia', 'administrador', 'finanzas'];
 const MAX_FLYER = 5 * 1024 * 1024; const MAX_PDF = 10 * 1024 * 1024;
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 
 const aMin = (hhmm) => { const m = String(hhmm ?? '').match(/^([01]?\d|2[0-3]):([0-5]\d)$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 /** 14:20 → "2:20 p. m." */
@@ -127,7 +127,7 @@ export function validarCronograma(body, { usuarios }) {
   for (const c of Array.isArray(body.correosExtra) ? body.correosExtra : []) {
     const email = String(c?.email ?? '').trim().toLowerCase(); const nombre = normalizeName(c?.nombre).slice(0, 120);
     if (!email && !nombre) continue;
-    if (!EMAIL_RE.test(email) || email.length > 254) { e.correosExtra = `Revisa el correo ${email || `de ${nombre}`}.`; break; }
+    if (!email || errorCorreo(email)) { e.correosExtra = email ? `${errorCorreo(email)} (${email})` : `Revisa el correo de ${nombre}.`; break; }
     if (!out.correosExtra.some((x) => x.email === email)) out.correosExtra.push({ nombre: nombre || null, email });
   }
   if (out.correosExtra.length > 50) e.correosExtra = 'Como máximo 50 correos externos.';

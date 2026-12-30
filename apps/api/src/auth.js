@@ -1,6 +1,7 @@
 import { errorClave, validateRegistration } from './validation.js';
 import { hashPassword, verifyPassword } from './security.js';
 import { STATUS, canApprove } from './roles.js';
+import { errorCorreo } from './correo-forma.js';
 
 export class AuthError extends Error {
   constructor(status, message, fields) { super(message); this.status = status; this.fields = fields; }
@@ -91,7 +92,7 @@ export function createAuthService(store, { preregistro, farmaciaPara, farmaciaNu
       const patch = {}; const e = {};
       const c = String(correo ?? '').trim().toLowerCase();
       if (c || (!u.email && /^Representante temporal\b/.test(u.fullName ?? ''))) {
-        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe tu correo, por ejemplo nombre@gmail.com.';
+        if (!c) e.correo = 'Escribe tu correo, por ejemplo nombre@gmail.com.'; else if (errorCorreo(c)) e.correo = errorCorreo(c);
         else if (c !== String(u.email ?? '').toLowerCase()) { const otro = await store.findUserByEmail(c); if (otro && otro.id !== u.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else patch.email = c; }
       }
       if (/^Representante temporal\b/.test(u.fullName ?? '')) {

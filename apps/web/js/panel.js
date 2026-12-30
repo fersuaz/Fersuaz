@@ -1,5 +1,6 @@
 // Panel de trabajo FERSUAZ. Muestra a cada rol solo lo suyo; el servidor vuelve a comprobar cada permiso.
 import { apiBase } from './api.js';
+import './correo-guardia.js';
 import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
 import { activarGraficas } from './graficas.js';
@@ -5421,7 +5422,7 @@ V.solicitudes = async () => {
   // Cuentas de prueba (solo administración): buscar por correo y eliminarlas sin tocar lo que ya se pagó.
   let pruebaTab = null;
   if (yo.role === 'administrador') {
-    const inp = h('input', { id: 'cp-correo', type: 'email', placeholder: 'correo@ejemplo.com', autocomplete: 'off', value: param('correo') ?? '' });
+    const inp = h('input', { id: 'cp-correo', type: 'email', 'data-correo': 'buscar', placeholder: 'correo@ejemplo.com', autocomplete: 'off', value: param('correo') ?? '' });
     const res = h('div', { 'aria-live': 'polite' });
     const buscarCP = async () => {
       res.replaceChildren(h('p', { class: 'hint' }, 'Buscando…'));

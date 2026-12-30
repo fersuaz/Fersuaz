@@ -49,7 +49,7 @@ test('revisarCorreo: desechable, parecido (y confirmado) y dominio inexistente',
   assert.equal((await revisarCorreo('ejemplo@yopmail.com', rev)).motivo, 'desechable');
   const p = await revisarCorreo('ejemplo@gmial.com', rev);
   assert.equal(p.motivo, 'parecido'); assert.equal(p.sugerencia, 'ejemplo@gmail.com');
-  assert.equal((await revisarCorreo('ejemplo@gmial.com', rev, { confirmado: true })).motivo, 'dominio', 'confirmado igual debe existir');
+  assert.equal((await revisarCorreo('ejemplo@gmial.com', rev, { confirmado: true })).motivo, 'parecido', 'un error típico no se puede confirmar: hay que corregirlo');
   assert.equal((await revisarCorreo('ejemplo@no-existe.do', rev)).motivo, 'dominio');
   assert.equal(await revisarCorreo('ejemplo@ejemplo-real.do', rev), null);
 });
@@ -87,7 +87,7 @@ test('registro y Mi cuenta rechazan dominios que no reciben correo; revisión en
     r = await call('POST', '/api/auth/mis-datos', { correo: 'activo@no-existe.do' }, t);
     assert.equal(r.status, 422); assert.match(r.body.fields.correo, /no existe/);
     r = await call('POST', '/api/auth/mis-datos', { correo: 'activo@gmial.com' }, t);
-    assert.equal(r.status, 422); assert.match(r.body.fields.correo, /^¿Quisiste decir/);
+    assert.equal(r.status, 422); assert.match(r.body.fields.correo, /¿quisiste decir activo@gmail\.com\?/);
     r = await call('POST', '/api/auth/mis-datos', { correo: 'nuevo@ejemplo-real.do' }, t);
     assert.equal(r.status, 200); assert.equal(r.body.item.email, 'nuevo@ejemplo-real.do');
   } finally { server.close(); }

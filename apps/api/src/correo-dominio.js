@@ -3,30 +3,13 @@
 // Lo que sí se revisa: que el dominio exista y reciba correo (registro MX), que no sea un correo
 // desechable y que no sea un error típico al escribir (gmial.com, hotmail.con).
 import { promises as dnsPromises } from 'node:dns';
+import { sugerirCorreo } from './correo-forma.js';
 
-const DOMINIOS = ['gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'live.com', 'msn.com', 'fersuaz.net', 'claro.net.do'];
 const DESECHABLES = new Set(['mailinator.com', 'yopmail.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'temp-mail.org', 'trashmail.com', 'sharklasers.com', 'getnada.com', 'dispostable.com', 'maildrop.cc', 'throwawaymail.com']);
 
-export function distanciaTexto(a, b) {
-  const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) m[0][j] = j;
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return m[a.length][b.length];
-}
+export { distanciaTexto, sugerirCorreo } from './correo-forma.js';
 
 export const dominioDe = (email) => { const s = String(email ?? '').trim().toLowerCase(); const at = s.lastIndexOf('@'); return at > 0 ? s.slice(at + 1) : ''; };
-
-/** Si el dominio parece un error típico (gmial.con), devuelve el correo corregido; si no, null. */
-export function sugerirCorreo(email) {
-  const s = String(email ?? '').trim().toLowerCase(); const at = s.lastIndexOf('@');
-  if (at < 1) return null;
-  const original = s.slice(at + 1);
-  const dom = original.replace(/\.(con|cm|co|om|comm|cpm|xom|vom)$/, '.com');
-  if (DOMINIOS.includes(dom)) return dom === original ? null : `${s.slice(0, at)}@${dom}`;
-  let mejor = null, d = 3;
-  for (const x of DOMINIOS) { const k = distanciaTexto(dom, x); if (k < d) { d = k; mejor = x; } }
-  return mejor && d <= 2 ? `${s.slice(0, at)}@${mejor}` : null;
-}
 
 /** Revisor sin red (pruebas y desarrollo): nunca bloquea por el dominio. */
 export class SinRevisionDominio { async estado() { return 'desconocido'; } }
@@ -81,7 +64,9 @@ export async function revisarCorreo(email, revisor, { confirmado = false } = {})
   const dom = dominioDe(email);
   if (DESECHABLES.has(dom)) return { motivo: 'desechable', mensaje: 'Usa tu correo personal o de trabajo. Los correos temporales no reciben nuestros avisos.' };
   const sugerencia = sugerirCorreo(email);
-  if (sugerencia && !confirmado) return { motivo: 'parecido', sugerencia, mensaje: `¿Quisiste decir ${sugerencia}? Si tu correo está bien escrito, confírmalo.` };
+  // Un error típico (gmial.com, hotmail.con) no se puede "confirmar": hay que corregirlo. `confirmado` queda por compatibilidad.
+  void confirmado;
+  if (sugerencia) return { motivo: 'parecido', sugerencia, mensaje: `Revisa el correo: ¿quisiste decir ${sugerencia}?` };
   const estado = await (revisor ?? new SinRevisionDominio()).estado(dom);
   if (estado === 'no_existe') return { motivo: 'dominio', mensaje: `El dominio «${dom}» no existe o no recibe correos. Revisa lo que escribiste después de la @.` };
   return null;

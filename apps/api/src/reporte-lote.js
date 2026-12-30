@@ -6,6 +6,7 @@ import { AuthError as HttpError } from './auth.js';
 import { pdfLotePagos } from './pdf-pagos.js';
 import { libroXlsx } from './xlsx.js';
 import { hoyRD } from './periodos.js';
+import { errorCorreo } from './correo-forma.js';
 
 const CLAVE = 'reporte_pagos_envio';
 const CUANDO = ['lote', 'lote_y_pago'];
@@ -13,7 +14,7 @@ const EDITAN = ['administrador', 'gerencia', 'finanzas'];
 const RD = (n) => `RD$ ${Number(n || 0).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-const esCorreo = (c) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c);
+const esCorreo = (c) => Boolean(c) && !errorCorreo(c);
 
 /** Qué le falta a la cuenta de un beneficiario para poder pagarle (o null si está completa). */
 export function faltaCuenta(x) {

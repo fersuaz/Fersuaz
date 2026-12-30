@@ -1,13 +1,13 @@
 // Mantenimiento de cuentas desde la consola del servidor (no expuesto en la API pública).
 import { hashPassword } from './security.js';
+import { errorCorreo } from './correo-forma.js';
 
-const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const norm = (c) => String(c ?? '').trim().toLowerCase();
 
 /** Cambia el correo de una cuenta, con auditoría. No crea una cuenta nueva. */
 export async function cambiarCorreo(store, actual, nuevo) {
   const de = norm(actual); const a = norm(nuevo);
-  if (!CORREO.test(a)) throw new Error('El correo nuevo no es válido.');
+  if (!a || errorCorreo(a)) throw new Error(`El correo nuevo no es válido.${a ? ` ${errorCorreo(a)}` : ''}`);
   if (de === a) throw new Error('El correo nuevo es igual al actual.');
   const u = await store.findUserByEmail(de);
   if (!u) throw new Error(`No existe una cuenta con el correo ${de}.`);

@@ -1,6 +1,7 @@
 // Acceso unificado: pestañas, inicio de sesión, recuperar acceso y ver contraseña.
 // El registro (pestaña "Crear cuenta") lo maneja registro.js.
 import { apiBase } from './api.js';
+import './correo-guardia.js';
 import { activarDesplegables } from './desplegable.js';
 import { activarNumeros } from './numeros.js';
 import './registro.js';
