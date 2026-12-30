@@ -1,5 +1,6 @@
 // Invitación al personal de FERSUAZ: la persona elige su contraseña y su cuenta queda activa.
 import { apiBase } from './api.js';
+import './correo-guardia.js';
 
 const q = new URLSearchParams(location.search);
 const i = q.get('i'); const t = q.get('t');

@@ -1,5 +1,6 @@
 // Página del botón "Verificar mi correo" que llega en el correo. El enlace lleva un id y una firma (no el código).
 import { apiBase } from './api.js';
+import './correo-guardia.js';
 
 const q = new URLSearchParams(location.search);
 const titulo = document.getElementById('v-titulo');

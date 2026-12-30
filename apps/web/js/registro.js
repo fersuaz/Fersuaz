@@ -1,7 +1,8 @@
 // Registro por tipo de usuario. La validación aquí ayuda al usuario;
 // la que manda es la del servidor (apps/api/src/validation.js).
 import { apiBase } from './api.js';
-import { activarTelefono, correoValido, sugerirCorreo } from './campos.js';
+import { activarTelefono, correoValido } from './campos.js';
+import { errorCorreo, limpiarCorreo, sugerirCorreo } from './correo-forma.js';
 
 const form = document.getElementById('registro');
 const statusEl = document.getElementById('status');
@@ -275,15 +276,13 @@ function mostrarRevision(r, email) {
   if (r.sugerencia) {
     const usar = document.createElement('button'); usar.type = 'button'; usar.className = 'sugerencia'; usar.textContent = `Usar ${r.sugerencia}`;
     usar.addEventListener('click', () => { emailIn.value = r.sugerencia; correoConfirmado = false; revisado = { email: '', ok: false }; emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); emailIn.focus(); });
-    const bien = document.createElement('button'); bien.type = 'button'; bien.className = 'sugerencia'; bien.textContent = 'Mi correo está bien';
-    bien.addEventListener('click', async () => { correoConfirmado = true; mostrarRevision(await revisarCorreoServidor(email), email); });
-    emailErr.append(' ', usar, ' ', bien);
+    // Un error típico (gmial.com) no se puede dejar así: hay que corregirlo.
+    emailErr.append(' ', usar);
   }
 }
 /** Pregunta al servidor si el dominio existe y recibe correo. Sin conexión, solo la revisión local. */
 async function revisarCorreoServidor(email) {
-  const local = !correoValido(email) ? { ok: false, mensaje: 'Revisa el correo: debe ser como nombre@dominio.com, sin espacios.' }
-    : (!correoConfirmado && sugerirCorreo(email)) ? { ok: false, sugerencia: sugerirCorreo(email), mensaje: `¿Quisiste decir ${sugerirCorreo(email)}? Si tu correo está bien escrito, confírmalo.` } : null;
+  const local = errorCorreo(email) ? { ok: false, sugerencia: sugerirCorreo(email), mensaje: errorCorreo(email) } : null;
   if (local) { revisado = { email, ok: false }; return local; }
   const base = baseApi();
   if (!base) { revisado = { email, ok: true }; return { ok: true }; }
@@ -293,7 +292,7 @@ async function revisarCorreoServidor(email) {
     revisado = { email, ok: Boolean(r.ok) }; return r;
   } catch { revisado = { email, ok: true }; return { ok: true }; }
 }
-emailIn.addEventListener('blur', async () => { const v = emailIn.value.trim().toLowerCase(); if (v) mostrarRevision(await revisarCorreoServidor(v), v); });
+emailIn.addEventListener('blur', async () => { const v = limpiarCorreo(emailIn.value); if (v !== emailIn.value) emailIn.value = v; if (v) mostrarRevision(await revisarCorreoServidor(v), v); });
 emailIn.addEventListener('input', () => { correoConfirmado = false; cod = { ...COD0 }; revisado = { email: '', ok: false }; if (emailErr.textContent) { emailErr.replaceChildren(); emailIn.removeAttribute('aria-invalid'); } });
 
 // ---- Código al correo: prueba que el correo existe y es de la persona antes de crear la cuenta.

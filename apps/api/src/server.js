@@ -77,6 +77,7 @@ import { createCloseUpVistas } from './closeup-vistas.js';
 import { createCloseUpAuto } from './closeup-auto.js';
 import { createBancoImportar } from './banco-importar.js';
 import { createCalendario } from './calendario.js';
+import { errorCorreo, sugerirCorreo } from './correo-forma.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
@@ -354,14 +355,14 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Revisión en vivo del correo del registro (al salir del campo). No dice si el correo ya tiene cuenta.
   ruta('POST', '/api/auth/revisar-correo', async ({ body }) => {
     const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 254);
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return { ok: false, mensaje: 'Escribe un correo válido, por ejemplo nombre@dominio.com.' };
+    if (!email || errorCorreo(email)) return { ok: false, mensaje: errorCorreo(email) ?? 'Escribe un correo válido, por ejemplo nombre@dominio.com.', sugerencia: sugerirCorreo(email) };
     const r = await revisarCorreo(email, dominios, { confirmado: body?.correoConfirmado === true });
     return r ? { ok: false, motivo: r.motivo, mensaje: r.mensaje, sugerencia: r.sugerencia ?? null } : { ok: true };
   }, { auth: false });
   // Registro: código al correo antes de crear la cuenta (prueba que el correo existe y es suyo).
   const correoRegistro = async (body) => {
     const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 254);
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) throw new AuthError(422, 'Escribe un correo válido.', { email: 'Escribe un correo válido, por ejemplo nombre@dominio.com.' });
+    if (!email || errorCorreo(email)) throw new AuthError(422, 'Revisa el correo.', { email: errorCorreo(email) ?? 'Escribe un correo válido, por ejemplo nombre@dominio.com.' });
     return email;
   };
   ruta('POST', '/api/auth/registro/codigo', async ({ body }) => {
@@ -485,7 +486,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     }
     if (body?.correo !== undefined && String(body.correo).trim()) {
       const c = String(body.correo).trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe un correo válido.';
+      if (errorCorreo(c)) e.correo = errorCorreo(c);
       else {
         const otro = await store.findUserByEmail(c);
         const r = otro ? null : c !== String(me.email ?? '').toLowerCase() ? await revisarCorreo(c, dominios, { confirmado: body?.correoConfirmado === true }) : null;
@@ -589,7 +590,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     if (body?.phone !== undefined) { const t = normalizePhone(body.phone); if (t && !/^(\+?1)?(809|829|849)\d{7}$/.test(t)) e.phone = 'Usa un teléfono dominicano de 10 dígitos (809, 829 o 849).'; else if (t) patch.phone = t; }
     if (body?.email !== undefined) {
       const c = String(body.email ?? '').trim().toLowerCase();
-      if (c && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)) e.email = 'Escribe un correo válido.';
+      if (c && errorCorreo(c)) e.email = errorCorreo(c);
       else if (c && c !== String(u.email ?? '').toLowerCase()) { const otro = await store.findUserByEmail(c); if (otro && otro.id !== u.id) e.email = 'Ese correo ya es de otra cuenta.'; else patch.email = c; }
     }
     if (body?.sexo !== undefined && body.sexo !== null && body.sexo !== '') { if (!['F', 'M'].includes(body.sexo)) e.sexo = 'Elige femenino o masculino.'; else patch.sexo = body.sexo; }

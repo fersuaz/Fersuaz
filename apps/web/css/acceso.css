@@ -320,3 +320,7 @@ form .error:empty, form .chips-elegidos:empty { display: none; }
 .acceso .aporte-confirma .check input { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .aporte-op { transition: none; } }
 .acceso .aporte-confirma .check span { color: var(--marino, #003463); font-weight: 600; }
+
+/* Revisión de correos (correo-guardia.js) */
+.correo-aviso { margin: .4rem 0 0; padding: .5rem .7rem; border-radius: 10px; background: #E9F0F6; border-left: 3px solid #C0462C; color: #0F2A44; font-size: .9rem; line-height: 1.45; }
+input[type="email"][aria-invalid="true"] { border-color: #C0462C; }

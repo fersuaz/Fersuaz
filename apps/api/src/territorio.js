@@ -8,6 +8,7 @@ import { claveMed, codigoMed } from './medicamentos-dup.js';
 import { leerHoja } from './hojas.js';
 import { esFechaISO, hoyRD } from './periodos.js';
 import { normalizeName } from './validation.js';
+import { errorCorreo } from './correo-forma.js';
 
 export const TIPOS_ESTABLECIMIENTO = {
   clinica: 'Clínica', hospital: 'Hospital', unap: 'UNAP', cpn: 'Centro de primer nivel', diagnostico: 'Centro diagnóstico', consultorio: 'Consultorio',
@@ -104,7 +105,6 @@ export function tipoEstablecimiento(v) {
   if (/diagnost/.test(k)) return 'diagnostico';
   return null;
 }
-const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const esEjemplo = (fila) => Object.values(fila).some((v) => typeof v === 'string' && /^ejemplo\b/i.test(v.trim()));
 function numero(v) {
@@ -605,7 +605,7 @@ export function createTerritorio({ data, users, audit, now = () => new Date() })
       fila(f, ctx, vistos) {
         const e = [];
         const nombre = normalizeName(f['nombre completo'] ?? f.nombre); if (!nombre || nombre.split(' ').length < 2) e.push('Escribe nombre y apellido.');
-        const email = String(f.correo ?? '').trim().toLowerCase(); if (!CORREO.test(email)) e.push('El correo no es válido.');
+        const email = String(f.correo ?? '').trim().toLowerCase(); if (!email || errorCorreo(email)) e.push(email ? errorCorreo(email) : 'El correo no es válido.');
         const posicion = POSITIONS.find((p) => sinAcentos(p) === sinAcentos(f.cargo)) ?? (sinAcentos(f.cargo) === 'promotor' ? 'Promotora' : null);
         if (!posicion) e.push(`Cargo inválido. Usa: ${POSITIONS.join(', ')}.`);
         const crudas = String(f.provincias ?? '').split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);

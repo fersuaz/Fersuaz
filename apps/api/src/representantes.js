@@ -9,10 +9,10 @@ import { hashPassword } from './security.js';
 import { normalizeName, errorClave } from './validation.js';
 import { provinciaOficial, municipioOficial } from './territorio.js';
 import { leerFilas, clave as claveCol } from './hojas.js';
+import { errorCorreo } from './correo-forma.js';
 
 const sinTilde = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'y']); // Ashley de Jesús → ajesus
-const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
 /** Usuario base: inicial del nombre + primer apellido, sin tildes ni espacios (José Pérez → jperez). */
 export function usuarioBase(nombre, apellido) {
@@ -81,7 +81,7 @@ export function createAltaRepresentantes({ store, t, v, data, notificar }) {
     if (apellido.length < 2) e.apellido = 'Escribe el apellido.';
     if (!POSITIONS.includes(input.posicion)) e.posicion = 'Elige la posición: Visitador, PVC, Vendedor o Promotora.';
     const correo = String(input.correo ?? '').trim().toLowerCase() || null;
-    if (correo && !EMAIL.test(correo)) e.correo = 'Escribe un correo válido o déjalo vacío.';
+    if (correo && errorCorreo(correo)) e.correo = errorCorreo(correo);
     else if (correo && (await store.findUserByEmail(correo))) e.correo = 'Ya existe una cuenta con ese correo.';
     const telefono = String(input.telefono ?? '').replace(/[^\d]/g, '');
     if (telefono && !/^(1)?(809|829|849)\d{7}$/.test(telefono)) e.telefono = 'Usa un teléfono dominicano de 10 dígitos.';
@@ -158,7 +158,7 @@ export function createAltaRepresentantes({ store, t, v, data, notificar }) {
     }
     if (input.correo !== undefined && input.correo !== '') {
       const c = String(input.correo).trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(c)) e.correo = 'Escribe un correo válido.';
+      if (errorCorreo(c)) e.correo = errorCorreo(c);
       else { const otro = await store.findUserByEmail(c); if (otro && otro.id !== u.id) e.correo = 'Ese correo ya lo usa otra cuenta.'; else patch.email = c; }
     }
     if (Object.keys(e).length) throw new HttpError(422, 'Revisa los campos marcados.', e);

@@ -1,7 +1,6 @@
 import { POSITIONS, ROLES, SELF_REGISTERABLE } from './roles.js';
+import { errorCorreo, sugerirCorreo } from './correo-forma.js';
 
-const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
-const EMAIL_MAL = /\.\.|^\.|\.@|@\.|@-|-\./;
 // Teléfonos dominicanos: códigos 809, 829, 849 + 7 dígitos. Acepta +1, espacios y guiones.
 const DO_PHONE_RE = /^(?:\+?1)?(809|829|849)\d{7}$/;
 
@@ -33,7 +32,8 @@ export function validateRegistration(input = {}) {
   if (fullName.length < 3) errors.fullName = 'Escribe tu nombre completo.';
   else if (fullName.length > 120) errors.fullName = 'El nombre no puede pasar de 120 caracteres.';
 
-  if (!EMAIL_RE.test(email) || EMAIL_MAL.test(email) || email.length > 254) errors.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
+  if (!email) errors.email = 'Escribe un correo válido, por ejemplo nombre@fersuaz.net.';
+  else if (errorCorreo(email)) { errors.email = errorCorreo(email); const sug = sugerirCorreo(email); if (sug) errors.emailSugerencia = sug; }
   // "Repite tu correo": atrapa los errores antes de la @ (chritopher en vez de christopher). Formularios viejos no lo envían.
   if (input.emailConfirm !== undefined && !errors.email && String(input.emailConfirm ?? '').trim().toLowerCase() !== email) {
     errors.emailConfirm = 'Los dos correos no son iguales. Escríbelo otra vez con cuidado.';
