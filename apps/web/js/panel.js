@@ -4802,8 +4802,61 @@ async function tarjetaPrescripciones() {
             h('strong', { class: 'presc-pct' }, x.pct == null ? 'Sin dato aún' : pctTxt(x.pct))),
           x.pct == null ? null : h('span', { class: 'presc-barra', role: 'img', 'aria-label': `${x.medicamento}: ${pctTxt(x.pct)} de tus prescripciones`, style: `--p:${Math.max(0, Math.min(100, x.pct))}%` })))));
     }),
-    conCierre.length ? h('p', { class: 'hint presc-nota' }, `* Según tus recetas aprobadas de ${nombreMesLargo(conCierre[0].mes)}, porque no salió en Close Up.`) : null);
+    ...(conCierre.length ? [h('p', { class: 'hint presc-nota' }, `* Según tus recetas aprobadas de ${nombreMesLargo(conCierre[0].mes)}, porque no salió en Close Up.`)] : []));
   return sec;
+}
+
+/** Elegir un centro de trabajo: provincia, municipio y el centro de la lista, o escribirlo si no está. Devuelve lo que se envía a la API, o null. */
+async function elegirLugarTrabajo(titulo, actual = null) {
+  let div; try { div = await api('GET', '/api/publico/division'); } catch (e) { aviso(e.message, 'error'); return null; }
+  const TIP = { hospital: 'Hospital', clinica: 'Clínica', consultorio: 'Consultorio', diagnostico: 'Centro diagnóstico', cpn: 'Primer nivel', unap: 'UNAP' };
+  return new Promise((listo) => {
+    const prov = h('select', { id: 'lt-prov' }, h('option', { value: '' }, 'Elige la provincia…'), ...div.provincias.map((x) => h('option', { value: x, selected: x === actual?.provincia }, x)));
+    const mun = h('select', { id: 'lt-mun' });
+    const buscar = h('input', { id: 'lt-buscar', type: 'search', placeholder: 'Nombre del centro', autocomplete: 'off' });
+    const lista = h('div', { class: 'lt-lista', role: 'radiogroup', 'aria-label': 'Centros' });
+    const nombre = h('input', { id: 'lt-nombre', type: 'text', autocomplete: 'off', maxlength: 120 });
+    const tipo = h('select', { id: 'lt-tipo' }, ...Object.entries(TIP).map(([v, t]) => h('option', { value: v, selected: v === 'consultorio' }, t)));
+    const otro = h('div', { class: 'lt-otro', hidden: true }, h('div', { class: 'field' }, h('label', { for: 'lt-nombre' }, 'Nombre del centro'), nombre), h('div', { class: 'field' }, h('label', { for: 'lt-tipo' }, 'Tipo'), tipo));
+    const err = h('p', { class: 'aviso error', hidden: true, role: 'alert' });
+    let centros = []; let elegido = null;
+    const pintar = () => {
+      const k = sinTilde(buscar.value.trim());
+      const vis = centros.filter((c) => !k || sinTilde(c.nombre).includes(k)).slice(0, 80);
+      lista.replaceChildren(...vis.map((c) => { const r = h('input', { type: 'radio', name: 'lt-centro', value: c.id, checked: elegido === c.id }); r.addEventListener('change', () => { elegido = c.id; otro.hidden = true; err.hidden = true; }); return h('label', { class: 'lt-op' }, r, h('span', {}, h('strong', {}, c.nombre), h('small', {}, TIP[c.tipo] ?? c.tipo))); }),
+        (() => { const r = h('input', { type: 'radio', name: 'lt-centro', value: 'otro', checked: elegido === 'otro' }); r.addEventListener('change', () => { elegido = 'otro'; otro.hidden = false; nombre.value ||= buscar.value.trim(); nombre.focus(); }); return h('label', { class: 'lt-op lt-op-otro' }, r, h('span', {}, h('strong', {}, 'No está en la lista'), h('small', {}, 'Escríbelo y lo agregamos'))); })());
+      if (!vis.length && mun.value) lista.prepend(h('p', { class: 'hint', style: 'margin:0' }, k ? 'No encontramos ese nombre en este municipio.' : 'No hay centros registrados en este municipio.'));
+    };
+    const cargar = async () => {
+      elegido = null; otro.hidden = true; centros = [];
+      if (!prov.value || !mun.value) { lista.replaceChildren(h('p', { class: 'hint', style: 'margin:0' }, 'Elige la provincia y el municipio para ver los centros.')); return; }
+      lista.replaceChildren(h('p', { class: 'hint', style: 'margin:0' }, 'Buscando centros…'));
+      try { centros = (await api('GET', `/api/publico/establecimientos?provincia=${encodeURIComponent(prov.value)}&municipio=${encodeURIComponent(mun.value)}`)).items; } catch { centros = []; }
+      pintar();
+    };
+    const llenarMun = () => { mun.replaceChildren(h('option', { value: '' }, prov.value ? 'Elige el municipio…' : 'Primero la provincia'), ...(div.municipios[prov.value] ?? []).map((x) => h('option', { value: x, selected: x === actual?.municipio }, x))); cargar(); };
+    prov.addEventListener('change', llenarMun); mun.addEventListener('change', cargar); buscar.addEventListener('input', pintar);
+    const d = h('dialog', { class: 'lt-dialogo', 'aria-labelledby': 'lt-tit' });
+    const cerrar = (v) => { d.close(); d.remove(); listo(v); };
+    const ok = h('button', { class: 'btn', type: 'button' }, 'Usar este centro');
+    ok.addEventListener('click', () => {
+      err.hidden = true;
+      if (elegido === 'otro') {
+        if (nombre.value.trim().length < 3) { err.textContent = 'Escribe el nombre del centro.'; err.hidden = false; nombre.focus(); return; }
+        return cerrar({ nombre: nombre.value.trim(), tipo: tipo.value, provincia: prov.value, municipio: mun.value });
+      }
+      if (!elegido) { err.textContent = prov.value && mun.value ? 'Elige un centro de la lista o «No está en la lista».' : 'Elige la provincia y el municipio.'; err.hidden = false; return; }
+      if (actual?.establecimientoId === elegido) { err.textContent = 'Ese es el mismo centro que ya tienes.'; err.hidden = false; return; }
+      cerrar({ establecimientoId: elegido });
+    });
+    d.append(h('div', { class: 'dialogo-marca', 'aria-hidden': 'true' }, h('img', { src: 'assets/brand/fersuaz-logo-color.svg', alt: '' })), h('h2', { id: 'lt-tit' }, titulo),
+      ...(actual ? [h('p', { class: 'hint', style: 'margin:0' }, `Ahora: ${actual.nombre}`)] : []),
+      h('div', { class: 'form-fila' }, h('div', { class: 'field' }, h('label', { for: 'lt-prov' }, 'Provincia'), prov), h('div', { class: 'field' }, h('label', { for: 'lt-mun' }, 'Municipio'), mun)),
+      h('div', { class: 'field' }, h('label', { for: 'lt-buscar' }, 'Buscar centro'), buscar), lista, otro, err,
+      h('div', { class: 'acciones lt-acciones' }, ok, h('button', { class: 'btn-sec', type: 'button', onclick: () => cerrar(null) }, 'Cancelar')));
+    d.addEventListener('cancel', (e) => { e.preventDefault(); cerrar(null); });
+    document.body.append(d); d.showModal(); llenarMun(); prov.focus();
+  });
 }
 
 V.miPerfilMedico = async () => {
@@ -4821,10 +4874,26 @@ V.miPerfilMedico = async () => {
     h('div', { class: 'pm-avatar', 'aria-hidden': 'true' }, iniciales(m.nombre) || 'M'),
     h('div', { class: 'pm-id' }, h('h1', {}, m.nombre), h('p', {}, [real(m.especialidad), real(m.municipio) && real(m.provincia) ? `${m.municipio}, ${m.provincia}` : null].filter(Boolean).join(' · ') || 'Médico del programa de aportes'),
       h('div', { class: 'pm-chips' }, ...(aportes.some((x) => x.estado !== 'cerrado') ? aportes.filter((x) => x.estado !== 'cerrado').map((x) => h('span', { class: 'chip' }, APORTE_NOMBRE[x.tipo])) : (m.aporteConfirmado ?? m.aporteSolicitado) ? [h('span', { class: 'chip' }, `${APORTE_NOMBRE[m.aporteConfirmado ?? m.aporteSolicitado]} (por activar)`)] : []), cuenta?.cuenta ? h('span', { class: 'chip' }, 'Cuenta de banco registrada') : h('span', { class: 'chip' }, 'Falta la cuenta de banco'))));
+  // Lugares de trabajo (01/01/2027): el médico los cambia, agrega o quita solo; nunca queda sin ninguno.
+  const comoEnvio = (l) => (l.establecimientoId ? { establecimientoId: l.establecimientoId } : { nombre: l.nombre, tipo: l.tipo, provincia: l.provincia, municipio: l.municipio });
+  const guardarLugares = async (nuevos, listo) => {
+    try { await api('POST', '/api/medico/perfil', { lugares: nuevos }); aviso(listo); router(); }
+    catch (e) { aviso(e.fields ? Object.values(e.fields).find((v) => typeof v === 'string') ?? e.message : e.message, 'error'); }
+  };
+  const cambiar = async (i) => { const n = await elegirLugarTrabajo('Cambiar el centro', lugares[i]); if (n) await guardarLugares(lugares.map((l, k) => (k === i ? n : comoEnvio(l))), 'Listo. Cambiamos tu centro de trabajo.'); };
+  const quitar = async (i) => {
+    if (lugares.length < 2) { aviso('Debes tener al menos un centro. Toca «Cambiar» para poner otro, o agrega otro centro y luego quita este.', 'error'); return; }
+    if (!(await confirmar('Quitar centro', `Ya no saldrás en ${lugares[i].nombre}. Te quedan ${fmtN.format(lugares.length - 1)} centro(s).`, { okTexto: 'Quitar' }))) return;
+    await guardarLugares(lugares.filter((_, k) => k !== i).map(comoEnvio), 'Listo. Quitamos ese centro.');
+  };
+  const agregar = async () => { const n = await elegirLugarTrabajo('Agregar otro centro'); if (n) await guardarLugares([...lugares.map(comoEnvio), n], 'Listo. Agregamos tu centro de trabajo.'); };
   const trabajo = h('section', { class: 'tarjeta mp-tarjeta' },
     h('h2', {}, 'Dónde trabajas'),
-    lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', ')))))) : h('p', { class: 'hint' }, 'Todavía no hay lugares de trabajo en tu ficha.'),
-    h('p', { class: 'hint mp-nota' }, 'Para cambiar tus lugares de trabajo o tu especialidad, escribe a la gerencia.'));
+    lugares.length ? h('ul', { class: 'mp-lugares' }, ...lugares.map((l, i) => h('li', {}, conIcono(icoLugar), h('div', {}, h('strong', {}, l.nombre), h('span', {}, [real(l.municipio), real(l.provincia)].filter(Boolean).join(', '))),
+      h('div', { class: 'mp-lugar-acc' }, h('button', { class: 'btn-sec btn-peq', type: 'button', onclick: () => cambiar(i), 'aria-label': `Cambiar ${l.nombre}` }, 'Cambiar'),
+        h('button', { class: 'btn-enlace', type: 'button', onclick: () => quitar(i), 'aria-label': `Quitar ${l.nombre}`, 'aria-disabled': lugares.length < 2 ? 'true' : null }, 'Quitar'))))) : h('p', { class: 'hint' }, 'Todavía no tienes centro de trabajo.'),
+    h('div', { class: 'acciones', style: 'margin:.25rem 0 0' }, h('button', { class: 'btn-sec', type: 'button', onclick: agregar }, lugares.length ? '+ Agregar otro centro' : '+ Agregar mi centro')),
+    h('p', { class: 'hint mp-nota' }, 'Siempre debes tener al menos un centro. Para cambiar tu especialidad, escribe a la gerencia.'));
   // Tipo de aporte: el que está abierto; si aún no hay, el que eligió al registrarse.
   const abierto = aportes.find((x) => x.estado !== 'cerrado');
   const tipoAporte = abierto?.tipo ?? m.aporteConfirmado ?? m.aporteSolicitado ?? yo.aporteElegido ?? null;

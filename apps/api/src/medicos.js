@@ -360,9 +360,15 @@ export function createMedicos({ data, audit, lector, users }) {
     permitir(activo(actor) && actor.role === 'medico', 'Solo el médico cambia su perfil.');
     const m = await deCuenta(actor.id);
     if (!m) throw new HttpError(404, 'No encontramos tu ficha de médico.');
-    const r = await validarRegistro({ especialidad: input.especialidad ?? m.especialidad, lugares: input.lugares ?? m.lugares, aporteTipo: 'rango' });
+    // Si solo cambia sus lugares, una especialidad "Por confirmar" no lo frena: se queda como estaba.
+    const valida = (x) => ESPECIALIDADES.some((y) => y !== POR_CONFIRMAR && y.toLowerCase() === String(x ?? '').trim().toLowerCase());
+    const conservarEsp = input.especialidad === undefined && !valida(m.especialidad);
+    const r = await validarRegistro({ especialidad: conservarEsp ? ESPECIALIDADES.find((y) => y !== POR_CONFIRMAR) : (input.especialidad ?? m.especialidad), lugares: input.lugares ?? m.lugares, aporteTipo: 'rango' });
     // El tipo de aporte no se cambia aquí (eso es una solicitud a la gerencia): solo especialidad, lugares y Dr./Dra.
+    // Nunca sin lugar de trabajo (01/01/2027): para quitar el único, primero agrega otro o cámbialo.
+    if (r.errores?.lugares) r.errores.lugares = 'Debes tener al menos un centro donde trabajas. Agrega otro o cámbialo antes de quitar este.';
     if (r.errores) invalido(r.errores);
+    if (conservarEsp) r.datos.especialidad = m.especialidad;
     const finales = [];
     for (const l of r.datos.lugares) {
       if (!l.nuevo) { finales.push(l); continue; }
@@ -371,7 +377,7 @@ export function createMedicos({ data, audit, lector, users }) {
     }
     if (input.tratamiento !== undefined && !['Dr.', 'Dra.'].includes(input.tratamiento)) invalido({ tratamiento: 'Elige Dr. o Dra.' });
     const out = await data.update('medicos', m.id, { ...(input.tratamiento !== undefined ? { tratamiento: input.tratamiento } : {}), especialidad: r.datos.especialidad, lugares: finales, establecimientoId: finales[0].establecimientoId, centro: finales[0].nombre, provincia: finales[0].provincia, municipio: finales[0].municipio });
-    await audit({ actorId: actor.id, action: 'medico_perfil', entity: 'medico', entityId: m.id, after: { especialidad: out.especialidad, lugares: finales.length } });
+    await audit({ actorId: actor.id, action: 'medico_perfil', entity: 'medico', entityId: m.id, before: { lugares: (m.lugares ?? []).map((l) => l.nombre) }, after: { especialidad: out.especialidad, lugares: finales.map((l) => l.nombre) } });
     return out;
   }
 
