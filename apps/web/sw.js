@@ -10,9 +10,23 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('fersuaz-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
+// Android: fotos compartidas desde WhatsApp (menú Compartir → FERSUAZ). Se guardan en el teléfono y el panel
+// las sube a la Bandeja de WhatsApp con la sesión de la persona (aquí no se usa ninguna credencial).
+async function recibirCompartidas(req) {
+  try {
+    const fd = await req.formData();
+    const fotos = fd.getAll('fotos').filter((f) => f && typeof f === 'object' && f.size);
+    if (fotos.length) {
+      const db = await new Promise((ok, ko) => { const r = indexedDB.open('fz-compartir', 1); r.onupgradeneeded = () => r.result.createObjectStore('fotos', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+      await new Promise((ok, ko) => { const tx = db.transaction('fotos', 'readwrite'); const st = tx.objectStore('fotos'); for (const f of fotos) st.add({ blob: f, nombre: f.name, tipo: f.type }); tx.oncomplete = ok; tx.onerror = () => ko(tx.error); });
+    }
+  } catch { /* si falla, la bandeja se abre igual y se pueden agregar desde la galería */ }
+  return Response.redirect('./panel.html#bandeja?sec=fotos', 303);
+}
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/compartir')) { e.respondWith(recibirCompartidas(req)); return; }
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.endsWith('/version.txt')) return;
   e.respondWith((async () => {
     try {

@@ -37,6 +37,7 @@ export const COLECCIONES = {
   preciosMedicamento: { tabla: 'precios_medicamento', campos: ['medicamentoId', 'precio', 'vigenteDesde', 'fuente', 'registradoPor'], json: [] },
   nochesFuera: { tabla: 'noches_fuera', campos: ['representanteId', 'fecha', 'provincia', 'municipio', 'hotelId', 'nota', 'creadoPor'], json: [] },
   calendario: { tabla: 'calendario_eventos', campos: ['codigo', 'titulo', 'categoria', 'fechaOriginal', 'fecha', 'fechaEfectiva', 'fechaFinal', 'recurrencia', 'descripcion', 'contenido', 'puntos', 'total', 'campana', 'area', 'producto', 'familia', 'feriado', 'interno', 'estado', 'responsableId', 'plazo', 'publicacion', 'fuente', 'verificacion', 'verificado', 'aprobadoMedicoPor', 'historia', 'alertas', 'comentarios', 'historial'], json: ['contenido', 'puntos', 'alertas', 'comentarios', 'historial'] },
+  bandeja: { tabla: 'bandeja_recetas', campos: ['usuarioId', 'adjunto', 'huella', 'origen', 'remitente', 'mensajeId', 'estado', 'recetaId', 'motivo'], json: ['adjunto'] },
   closeupReportes: { tabla: 'closeup_reportes', campos: ['medicoId', 'mes', 'items', 'nota', 'cargadoPor', 'enviadoAt', 'enviadoPor', 'envios'], json: ['items'] },
   closeupCargas: { tabla: 'closeup_cargas', campos: ['mes', 'geografia', 'periodo', 'archivo', 'estado', 'resumen', 'cargadoPor', 'aplicadaPor', 'aplicadaAt'], json: ['resumen'] },
   closeupDatos: { tabla: 'closeup_datos', campos: ['cargaId', 'datos'], json: ['datos'] },
