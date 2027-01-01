@@ -3539,3 +3539,30 @@ td.mr-c-arch { min-width: 10rem; }
 .correo-aviso .sugerencia:hover { background: var(--panel); }
 .correo-aviso .sugerencia:focus-visible { outline: 3px solid var(--celeste); outline-offset: 2px; }
 input[type="email"][aria-invalid="true"] { border-color: #C0462C; }
+
+/* Bandeja de WhatsApp (fotos compartidas que esperan a cargarse como recetas) */
+.bj-barra { display: grid; grid-template-columns: minmax(12rem, 16rem) auto 1fr; gap: .75rem 1rem; align-items: end; }
+.bj-todas { display: inline-flex; gap: .45rem; align-items: center; min-height: 44px; font-weight: 600; }
+.bj-rejilla { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .75rem; }
+.bj-foto label { position: relative; display: block; cursor: pointer; }
+.bj-foto input[type="checkbox"] { position: absolute; top: .5rem; left: .5rem; z-index: 1; width: 1.35rem; height: 1.35rem; accent-color: var(--marino); }
+.bj-img { display: block; aspect-ratio: 3 / 4; border-radius: 12px; overflow: hidden; background: var(--panel); border: 2px solid var(--linea); }
+.bj-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bj-foto input:checked ~ .bj-img { border-color: var(--marino); }
+.bj-off .bj-img { opacity: .45; }
+.bj-pdf { display: grid; place-items: center; height: 100%; font: 600 1.1rem var(--display, inherit); color: var(--marino); }
+.bj-et { position: absolute; bottom: .5rem; left: .5rem; padding: .15rem .55rem; border-radius: 999px; background: #fff; color: var(--marino); font-size: .78rem; font-weight: 600; border: 1px solid var(--linea); }
+.bj-et-mal { color: #C0462C; border-color: #C0462C; }
+.bj-rep .bj-img { opacity: .55; }
+.bj-mot { display: block; margin-top: .3rem; color: var(--texto-2); font-size: .8rem; line-height: 1.35; }
+.bj-visor { max-width: min(92vw, 60rem); padding: .75rem; border: 0; border-radius: 16px; }
+.bj-visor img { display: block; max-width: 100%; max-height: 78vh; margin: 0 auto .75rem; }
+.bj-visor::backdrop { background: rgba(15, 42, 68, .7); }
+.bj-conectar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1rem; }
+.bj-conectar .tarjeta { display: grid; gap: .6rem; align-content: start; }
+.bj-conectar h2 { margin: 0; }
+.bj-pasos { margin: 0; padding-left: 1.3rem; display: grid; gap: .4rem; }
+.bj-codigo { display: grid; gap: .5rem; padding: .75rem; border-radius: 12px; background: var(--panel); }
+.bj-codigo code { display: block; padding: .5rem .65rem; border-radius: 8px; background: #fff; border: 1px solid var(--linea); font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
+.bj-vacio p { max-width: 34rem; margin: .4rem auto; }
+@media (max-width: 700px) { .bj-barra { grid-template-columns: 1fr; } .bj-rejilla { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

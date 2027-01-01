@@ -48,7 +48,8 @@ test('panel de finanzas: por pagar de médicos y farmacias, tareas de hoy, pagos
     const p3 = (await call('GET', '/api/finanzas/panel', null, fin.t)).body;
     assert.equal(p3.porPagar.length, 1);
     assert.deepEqual(p3.pagos.map((x) => [x.tipo, x.neto, x.referencia]).sort(), [['farmacia', 2190, 'TRF-2'], ['medico', 4500, 'TRF-1']]);
-    assert.equal(p3.totales.pagadoMes, 6690);
+    // El pago del aporte queda con la fecha real del servidor (no con el reloj de la prueba): se suma lo del mes del panel.
+    assert.equal(p3.totales.pagadoMes, p3.pagos.filter((x) => String(x.fecha).slice(0, 7) === p3.mes).reduce((s, x) => s + x.neto, 0));
     const act = (await call('GET', '/api/finanzas/actividad', null, fin.t)).body.items.map((a) => a.action);
     for (const a of ['aporte_pagado', 'reporte_farmacia_pagado', 'finanzas_cuenta_vista', 'cuenta_banco_medico_registrada']) assert.ok(act.includes(a), a);
     const todos = (await call('GET', '/api/finanzas/actividad?todos=1', null, ger.t)).body.items;

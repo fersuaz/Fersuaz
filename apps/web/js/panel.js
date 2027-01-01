@@ -3505,6 +3505,173 @@ function buscadorPaciente(inTel, inNom, nota) {
   };
 }
 
+// ---------------------------------------------------------------- bandeja de WhatsApp (01/01/2027)
+// Fotos compartidas desde WhatsApp que esperan a cargarse como recetas: iPhone (Atajo "Cargar en FERSUAZ" en el menú
+// Compartir), Android (app instalada en el menú Compartir), el número de WhatsApp de FERSUAZ o fotos de la galería.
+const CP_DB = 'fz-compartir';
+const cpDB = () => new Promise((ok, ko) => { const r = indexedDB.open(CP_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('fotos', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+async function cpTomarTodas() {
+  try {
+    const db = await cpDB();
+    return await new Promise((ok, ko) => { const tx = db.transaction('fotos', 'readwrite'); const st = tx.objectStore('fotos'); const q = st.getAll(); tx.oncomplete = () => ok(q.result ?? []); tx.onerror = () => ko(tx.error); q.onsuccess = () => st.clear(); });
+  } catch { return []; }
+}
+const fotosBandeja = new Map();
+function fotoBandeja(id) {
+  if (!fotosBandeja.has(id)) fotosBandeja.set(id, fetch(`${API}/api/bandeja/${id}/foto`, { headers: { authorization: `Bearer ${token()}` } }).then(async (r) => { if (!r.ok) throw new Error(`Foto no disponible (${r.status}).`); return r.blob(); }).catch((e) => { fotosBandeja.delete(id); throw e; }));
+  return fotosBandeja.get(id);
+}
+
+V.bandeja = async () => {
+  const esAdmin = yo.role === 'administrador';
+  const puede = yo.role === 'medico' || yo.role === 'representante';
+  if (!puede && !esAdmin) return vista('Bandeja de WhatsApp', 'Es para médicos y representantes que cargan recetas.', h('div', { class: 'tarjeta vacio' }, h('strong', {}, 'No disponible para tu cuenta')));
+  if (!puede) return bandejaAdmin();
+  // Android: fotos que llegaron por el menú Compartir (el service worker las dejó en el teléfono).
+  const compartidas = await cpTomarTodas();
+  if (compartidas.length) {
+    const av = aviso(`Subiendo ${fmtN.format(compartidas.length)} foto(s) a tu bandeja…`);
+    let ok = 0;
+    for (const f of compartidas) { try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(new File([f.blob], f.nombre || 'receta.jpg', { type: f.tipo || f.blob.type })), origen: 'android' }); ok++; } catch { /* sigue con las demás */ } }
+    av?.remove?.(); aviso(`Listo: ${fmtN.format(ok)} de ${fmtN.format(compartidas.length)} foto(s) en tu bandeja.`);
+  }
+  const [b, cod] = await Promise.all([api('GET', '/api/bandeja'), api('GET', '/api/bandeja/codigo')]);
+  return vistaS('bandeja', ['fotos', 'conectar'], 'Bandeja de WhatsApp', 'Las fotos que compartes desde WhatsApp llegan aquí. Revisa, elige la fecha y cárgalas como recetas.',
+    S('fotos', `Fotos (${fmtN.format(b.items.length)})`, bandejaFotos(b)),
+    S('conectar', 'Cómo compartir', bandejaConectar(cod, b)));
+};
+
+function bandejaFotos(b) {
+  const sel = new Set(b.items.filter((x) => x.estado === 'pendiente').map((x) => x.id));
+  const res = h('div', { 'aria-live': 'polite' });
+  const subirIn = h('input', { id: 'bj-subir', type: 'file', accept: 'image/*,application/pdf', multiple: true, class: 'sr-only' });
+  subirIn.addEventListener('change', async () => {
+    const fs = [...subirIn.files]; if (!fs.length) return;
+    res.replaceChildren(h('p', { class: 'hint' }, `Subiendo ${fmtN.format(fs.length)} foto(s)…`));
+    let ok = 0; for (const f of fs) { try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(f) }); ok++; } catch (e) { res.append(h('div', { class: 'aviso error' }, `${f.name}: ${e.message}`)); } }
+    aviso(`${fmtN.format(ok)} foto(s) en tu bandeja.`); router();
+  });
+  const subir = h('label', { class: 'btn-sec', for: 'bj-subir', tabindex: 0, role: 'button' }, 'Agregar fotos de la galería');
+  subir.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); subirIn.click(); } });
+  if (!b.items.length) {
+    return h('div', { style: 'display:grid;gap:1rem' },
+      h('div', { class: 'tarjeta vacio bj-vacio' }, h('strong', {}, 'Tu bandeja está vacía'),
+        h('p', {}, 'En WhatsApp, selecciona las fotos de las recetas, toca Compartir y elige «Cargar en FERSUAZ». Llegan aquí.'),
+        b.cargadasHoy ? h('p', { class: 'hint' }, `Hoy cargaste ${fmtN.format(b.cargadasHoy)} receta(s) desde aquí.`) : null,
+        h('div', { class: 'acciones', style: 'justify-content:center' }, h('a', { class: 'btn', href: '#bandeja?sec=conectar' }, 'Ver cómo compartir'), subir, subirIn)), res);
+  }
+  const cuenta = h('strong', {});
+  const fecha = h('input', { id: 'bj-fecha', type: 'date', value: b.hoy, min: b.mesMinimo, max: b.hoy });
+  const cargarB = h('button', { class: 'btn', type: 'button' });
+  const quitarB = h('button', { class: 'btn-sec', type: 'button' }, 'Quitar de la bandeja');
+  const todas = h('input', { id: 'bj-todas', type: 'checkbox', checked: true });
+  const pintar = () => { const n = sel.size; cuenta.textContent = `${fmtN.format(n)} de ${fmtN.format(b.items.length)} elegida(s)`; cargarB.textContent = n ? `Cargar ${fmtN.format(n)} receta(s)` : 'Elige fotos'; cargarB.disabled = !n; quitarB.disabled = !n; todas.checked = n && n === b.items.filter((x) => x.estado === 'pendiente').length; };
+  const rejilla = h('ul', { class: 'bj-rejilla', role: 'list' }, ...b.items.map((x) => {
+    const img = h('img', { alt: `Foto ${x.nombre}`, loading: 'lazy' });
+    const chk = h('input', { type: 'checkbox', checked: sel.has(x.id), disabled: x.estado !== 'pendiente', 'aria-label': `Elegir ${x.nombre}` });
+    chk.addEventListener('change', () => { if (chk.checked) sel.add(x.id); else sel.delete(x.id); li.classList.toggle('bj-off', !chk.checked); pintar(); });
+    const li = h('li', { class: `bj-foto${x.estado === 'repetida' ? ' bj-rep' : ''}`, 'data-id': x.id },
+      h('label', {}, chk, h('span', { class: 'bj-img' }, x.tipo === 'application/pdf' ? h('span', { class: 'bj-pdf' }, 'PDF') : img),
+        x.estado === 'repetida' ? h('span', { class: 'bj-et' }, 'Ya cargada') : x.motivo ? h('span', { class: 'bj-et bj-et-mal', title: x.motivo }, 'Revisar') : null),
+      x.motivo ? h('small', { class: 'bj-mot' }, x.motivo) : null);
+    if (x.tipo !== 'application/pdf') fotoBandeja(x.id).then((bl) => { img.src = URL.createObjectURL(bl); }).catch(() => { img.alt = 'No se pudo mostrar la foto'; });
+    img.addEventListener('click', (e) => { e.preventDefault(); if (img.src) { const d = h('dialog', { class: 'bj-visor', 'aria-label': 'Foto de la receta' }, h('img', { src: img.src, alt: '' }), h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cerrar')); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); } });
+    return li;
+  }));
+  todas.addEventListener('change', () => { sel.clear(); if (todas.checked) b.items.filter((x) => x.estado === 'pendiente').forEach((x) => sel.add(x.id)); rejilla.querySelectorAll('li').forEach((li) => { const c = li.querySelector('input'); if (!c.disabled) { c.checked = todas.checked; li.classList.toggle('bj-off', !todas.checked); } }); pintar(); });
+  quitarB.addEventListener('click', async () => {
+    if (!(await confirmar('Quitar de la bandeja', `Se quitan ${fmtN.format(sel.size)} foto(s). No se cargan como recetas.`, { okTexto: 'Quitar' }))) return;
+    await api('POST', '/api/bandeja/quitar', { ids: [...sel] }); aviso('Listo.'); router();
+  });
+  cargarB.addEventListener('click', async () => {
+    const ids = [...sel]; cargarB.disabled = true; quitarB.disabled = true;
+    const barra = h('progress', { max: ids.length + 1, value: 0, 'aria-label': 'Preparando las fotos' });
+    res.replaceChildren(h('p', { class: 'hint' }, 'Preparando las fotos (revisando repetidas)…'), barra);
+    // Huella de parecido en el teléfono: la misma receta reenviada (recomprimida) se detecta como repetida.
+    const dhash = {};
+    for (const [i, id] of ids.entries()) { try { const bl = await fotoBandeja(id); const d = await dhashArchivo(new File([bl], 'f', { type: bl.type })); if (d) dhash[id] = d; } catch { /* sin huella de parecido */ } barra.value = i + 1; }
+    res.firstChild.textContent = 'Cargando las recetas…';
+    try {
+      const r = await api('POST', '/api/bandeja/cargar', { ids, fecha: fecha.value, dhash }, { tiempo: 240000 });
+      barra.value = barra.max;
+      aviso(`Listo: ${fmtN.format(r.cargadas)} receta(s) cargada(s)${r.repetidas ? `, ${fmtN.format(r.repetidas)} repetida(s)` : ''}${r.conError ? `, ${fmtN.format(r.conError)} con error` : ''}.`);
+      if (r.conError && r.detalle.find((d) => d.error)) { res.replaceChildren(h('div', { class: 'aviso error' }, r.detalle.find((d) => d.error).error)); cargarB.disabled = false; quitarB.disabled = false; return; }
+      router();
+    } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); cargarB.disabled = false; quitarB.disabled = false; }
+  });
+  pintar();
+  return h('div', { style: 'display:grid;gap:1rem' },
+    h('section', { class: 'tarjeta bj-barra' },
+      h('div', { class: 'field' }, h('label', { for: 'bj-fecha' }, 'Fecha de las recetas'), fecha, h('small', { class: 'hint' }, 'Solo del mes en curso.')),
+      h('label', { class: 'bj-todas' }, todas, ' Elegir todas'), cuenta,
+      b.repetidasHoy ? h('p', { class: 'hint', style: 'margin:0;grid-column:1/-1' }, `Hoy se apartaron ${fmtN.format(b.repetidasHoy)} foto(s) repetida(s): ya estaban cargadas como receta y no se cargan dos veces.`) : null,
+      b.esMedico ? null : h('p', { class: 'hint', style: 'margin:0;grid-column:1/-1' }, 'El médico, el lugar y los medicamentos los completas después en Mis recetas, como siempre.'),
+      h('div', { class: 'acciones', style: 'grid-column:1/-1;margin:0' }, cargarB, quitarB, subir, subirIn), res),
+    rejilla);
+}
+
+function bandejaConectar(cod, b) {
+  const codigoCaja = h('div', { 'aria-live': 'polite' });
+  const estado = () => h('p', { style: 'margin:0' }, cod.activo ? `Código activo desde el ${fecha(cod.creado)}${cod.ultimoUso ? `; usado por última vez el ${fecha(cod.ultimoUso)}` : ''}.` : 'Todavía no tienes código.');
+  const crear = h('button', { class: 'btn', type: 'button' }, cod.activo ? 'Crear un código nuevo' : 'Crear mi código');
+  const anular = h('button', { class: 'btn-sec', type: 'button', hidden: !cod.activo }, 'Anular código');
+  crear.addEventListener('click', async () => {
+    if (cod.activo && !(await confirmar('Crear un código nuevo', 'El código anterior deja de funcionar. Tendrás que pegar el nuevo en el Atajo.', { okTexto: 'Crear código nuevo' }))) return;
+    const r = await api('POST', '/api/bandeja/codigo', {});
+    cod = { ...cod, activo: true, creado: r.creado, ultimoUso: null };
+    const copiar = h('button', { class: 'btn-sec', type: 'button' }, 'Copiar código');
+    copiar.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.codigo); copiar.textContent = 'Copiado ✓'; } catch { copiar.textContent = 'Cópialo a mano'; } });
+    codigoCaja.replaceChildren(h('div', { class: 'bj-codigo' }, h('p', { style: 'margin:0' }, h('strong', {}, 'Tu código (solo se muestra esta vez):')), h('code', { tabindex: 0 }, r.codigo), copiar,
+      h('p', { class: 'hint', style: 'margin:0' }, 'Pégalo cuando el Atajo te lo pida. Es solo para subir fotos a tu bandeja: no abre tu cuenta. No lo compartas.')));
+    anular.hidden = false; crear.textContent = 'Crear un código nuevo';
+  });
+  anular.addEventListener('click', async () => {
+    if (!(await confirmar('Anular código', 'El Atajo dejará de subir fotos hasta que crees un código nuevo.', { okTexto: 'Anular' }))) return;
+    await api('POST', '/api/bandeja/codigo', { anular: true }); cod = { ...cod, activo: false }; codigoCaja.replaceChildren(h('p', {}, 'Código anulado.')); anular.hidden = true; crear.textContent = 'Crear mi código';
+  });
+  return h('div', { class: 'bj-conectar' },
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'iPhone: Atajo «Cargar en FERSUAZ»'),
+      h('ol', { class: 'bj-pasos' },
+        h('li', {}, 'Crea tu código aquí abajo y cópialo.'),
+        h('li', {}, cod.atajo ? ['Toca ', h('a', { href: cod.atajo, target: '_blank', rel: 'noopener' }, 'Instalar el Atajo'), ' y pega tu código cuando lo pida.'] : 'Instala el Atajo desde el enlace que te comparta FERSUAZ y pega tu código cuando lo pida.'),
+        h('li', {}, 'En WhatsApp, mantén presionada una foto, toca Seleccionar y marca todas las recetas.'),
+        h('li', {}, 'Toca Compartir y elige «Cargar en FERSUAZ». Al terminar se abre esta bandeja.')),
+      estado(), h('div', { class: 'acciones', style: 'margin:0' }, crear, anular), codigoCaja),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Android: app de FERSUAZ'),
+      h('ol', { class: 'bj-pasos' },
+        h('li', {}, 'Instala FERSUAZ en tu pantalla de inicio: en Chrome, menú ⋮ y «Instalar app» o «Agregar a la pantalla principal».'),
+        h('li', {}, 'En WhatsApp, selecciona las fotos, toca Compartir y elige FERSUAZ.'),
+        h('li', {}, 'Se abre esta bandeja con las fotos.'))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Número de WhatsApp de FERSUAZ'),
+      b.whatsapp?.activo
+        ? h('p', {}, `Reenvía las fotos al ${b.whatsapp.numero ?? 'número de FERSUAZ'} desde el celular registrado en tu cuenta. ${b.esMedico ? 'Se cargan solas como recetas' : 'Llegan a esta bandeja'} y te contestamos «Recibida ✓».`)
+        : h('p', { class: 'hint', style: 'margin:0' }, 'Próximamente: un número de WhatsApp para reenviar las fotos sin instalar nada. Revisa que tu celular esté bien escrito en Mi cuenta.')),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Sin Atajo ni app'),
+      h('p', { style: 'margin:0' }, 'En WhatsApp toca Compartir → «Guardar imágenes». Luego, en la pestaña Fotos, toca «Agregar fotos de la galería» y elígelas todas.')));
+}
+
+async function bandejaAdmin() {
+  const st = await api('GET', '/api/bandeja/atajo-url').catch(() => ({ atajo: null }));
+  const inp = h('input', { id: 'bj-atajo', type: 'url', value: st.atajo ?? '', placeholder: 'https://www.icloud.com/shortcuts/…', autocomplete: 'off' });
+  const res = h('div', { 'aria-live': 'polite' });
+  const guardar = h('button', { class: 'btn', type: 'button' }, 'Guardar enlace');
+  guardar.addEventListener('click', async () => { try { const r = await api('POST', '/api/bandeja/atajo-url', { url: inp.value }); res.replaceChildren(h('div', { class: 'aviso ok' }, r.atajo ? 'Listo: médicos y representantes ven el botón «Instalar el Atajo».' : 'Enlace quitado.')); } catch (e) { res.replaceChildren(h('div', { class: 'aviso error' }, e.message)); } });
+  const P = (t) => h('li', {}, t);
+  return vista('Atajo de WhatsApp', 'Configura una vez el Atajo del iPhone para que médicos y representantes compartan fotos desde WhatsApp a su bandeja.',
+    h('section', { class: 'tarjeta', style: 'display:grid;gap:.75rem' }, h('h2', { style: 'margin:0' }, 'Enlace del Atajo (iCloud)'),
+      h('div', { class: 'field' }, h('label', { for: 'bj-atajo' }, 'Enlace'), inp, h('small', { class: 'hint' }, 'Después de crear el Atajo: en Atajos, mantén presionado → Compartir → Copiar enlace de iCloud.')),
+      h('div', { class: 'acciones', style: 'margin:0' }, guardar), res),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Cómo crear el Atajo (una sola vez, en un iPhone)'),
+      h('ol', { class: 'bj-pasos' },
+        P('Abre la app Atajos → + (nuevo atajo). Nómbralo «Cargar en FERSUAZ».'),
+        P('Toca ⓘ y activa «Mostrar en la hoja para compartir». En tipos deja solo Imágenes y Archivos PDF.'),
+        P('Acción «Texto»: escribe CODIGO. Tócala → «Preguntar al importar» con la pregunta «Pega tu código de FERSUAZ».'),
+        P('Acción «Repetir con cada» sobre «Entrada del atajo». Dentro: «Convertir imagen» a JPEG → «Redimensionar imagen» a ancho 1600 → «Codificar con Base64» (saltos de línea: ninguno).'),
+        P(['Dentro del mismo Repetir: «Obtener contenido de URL» a ', h('code', {}, `${API}/api/bandeja/atajo`), '. Método POST. Encabezado Authorization = «Bearer » + la variable Texto. Cuerpo JSON: base64 = Texto codificado, tipo = image/jpeg, nombre = receta.jpg.']),
+        P('Después del Repetir: «Mostrar notificación» («Fotos enviadas a tu bandeja») y «Abrir URL» https://fersuaz.net/panel.html#bandeja.'),
+        P('Compártelo: mantén presionado el Atajo → Compartir → Copiar enlace de iCloud, y pégalo arriba.'))));
+}
+
 V.receta = async () => {
   if (yo.role === 'medico') return recetaMedico();
   const ops = await api('GET', '/api/operativos');
@@ -10062,6 +10229,7 @@ const ICONOS = {
   comision: '<path d="M5 19 19 5"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
   operativo: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
   receta: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M12 8.5v6M9 11.5h6"/>',
+  bandeja: '<path d="M4 13.5 6.5 5h11l2.5 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5Z"/><path d="M4 13.5h4.5l1.5 2.5h4l1.5-2.5H20"/><path d="M12 7.5v5m-2-2 2 2 2-2"/>',
   territorio: '<path d="M9 4.5 4 6.5v13l5-2 6 2 5-2v-13l-5 2-6-2Z"/><path d="M9 4.5v13M15 6.5v13"/>',
   tareas: '<path d="M9 6.5h10M9 12h10M9 17.5h10"/><path d="m4 6.5 1.2 1.2L7.5 5.4M4 12l1.2 1.2L7.5 10.9M4 17.5l1.2 1.2 2.3-2.3"/>',
   metas: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2"/>',
@@ -10856,7 +11024,7 @@ function menuCompleto(u) {
   if (u.role === 'medico') {
     const tipos = ['anual', 'mensual', 'rango'].filter((t) => (u.aportes ?? []).some((x) => x.tipo === t));
     // Cargar recetas: para todo médico, sea cual sea su aporte (cuentan para sus KPI y su aporte del mes).
-    return [[null, [['inicio', 'Inicio'], ['miApoyo', 'Mi apoyo'], ...tipos.map((t) => [MENU_APORTE[t], null]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
+    return [[null, [['inicio', 'Inicio'], ['miApoyo', 'Mi apoyo'], ...tipos.map((t) => [MENU_APORTE[t], null]), ['misAportes', null], ['miAporte', null], ['receta', 'Cargar recetas'], ['bandeja', 'Bandeja de WhatsApp'], ['misRecetas', 'Mis recetas'], ['miCloseUp', 'Mi Close Up'], ['miBancoMedico', 'Mi cuenta de banco'], ['miPerfilMedico', 'Mi perfil']]]];
   }
   // Finanzas: solo pagos (médicos y farmacias), lo de hoy, lo pendiente, el historial y su trazabilidad.
   if (u.role === 'finanzas') return [[null, [['inicio', 'Inicio'], ['finHoy', 'Pendiente hoy'], ['finPorPagar', 'Por pagar'], ['finReporte', 'Reporte de pagos'], ['cuentasImportar', null], ['finPendientes', 'Pendientes de pago'], ['finPagos', 'Todos los pagos'], ['finActividad', 'Mi actividad'], ['calendario', 'Calendario'], ['aporte', null], ['reportesFarmacia', null]]]];
@@ -10866,12 +11034,12 @@ function menuCompleto(u) {
   if (u.role === 'representante') {
     const s = [];
     if (u.position === 'Promotora') {
-      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
+      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['bandeja', 'Bandeja de WhatsApp'], ['jornadas', 'Mis jornadas'], ['metas', 'Mis metas']]]);
       s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios'], ['territorio', 'Movimiento de mi zona']]]);
       s.push(['Mi trabajo', [['misRecetas', 'Mis recetas'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['alertas', 'Alertas'], ['presupuesto', 'Mi presupuesto'], ['establecimientos', 'Establecimientos']]]);
       s.push(['Vouchers', [['voucher', 'Cargar vouchers'], ['misVouchers', 'Vouchers cargados']]]);
     } else {
-      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
+      s.push([null, [['inicio', 'Inicio'], ['miRuta', 'Mi ruta'], ['operativo', 'Operativo de hoy'], ['receta', 'Cargar recetas'], ['bandeja', 'Bandeja de WhatsApp'], ['jornadas', 'Mis jornadas'], ['presupuesto', 'Mi presupuesto'], ['metas', 'Mis metas']]]);
       s.push(['Recetas', [['misRecetas', 'Mis recetas']]]);
       s.push(['Desempeño', [['miDesempeno', 'Mi resumen comercial'], ...(['Visitador', 'PVC', 'Promotora', 'Vendedor'].includes(u.position) ? [['miMetaEtapa', 'Mi meta por etapas']] : []), ['desComparador', 'Comparación mensual'], ['misTerritorios', 'Mis territorios'], ['territorio', 'Movimiento de mi zona']]]);
       s.push(['Mi zona', [...(u.position === 'Vendedor' ? [['colocar', 'Colocar medicamentos'], ['factura', null], ['reposicion', 'Reposición y ventas']] : [['pasarInventario', 'Pasar inventario']]), ['contarFarmacia', null], ['invZona', 'Inventario de mi zona'], ['establecimientos', 'Establecimientos'], ...(u.position === 'Vendedor' ? [['catalogo', 'Farmacias'], ['inventario', 'Inventario']] : []), ]]);
@@ -10885,7 +11053,7 @@ function menuCompleto(u) {
     [null, [['inicio', 'Inicio'], ...(u.role !== 'finanzas' ? [['tareas', 'Tareas sugeridas']] : []), ['planRuta', 'Plan de ruta'], ['planRep', null], ['cronogramas', 'Cronogramas'], ['viaticos', 'Presupuestos'], ['revisionGlobal', 'Revisión global'], ['viatico', null], ['configurar', null]]],
     ['Territorio', [...(u.role !== 'finanzas' ? [['representantes', 'Representantes'], ...(['administrador', 'gerencia'].includes(u.role) ? [['personal', 'Personal de FERSUAZ']] : []), ['vacacionesEquipo', 'Vacaciones del equipo']] : []), ['establecimientos', 'Establecimientos'], ['hoteles', 'Hoteles'], ['catalogo', 'Catálogo'], ['metas', 'Metas']]],
     ['Desempeño comercial', [['desPanel', 'Dashboard general'], ['desComparador', 'Comparador mensual'], ['desMetas', 'Configuración de metas'], ...(['administrador', 'gerencia'].includes(u.role) ? [['metasEtapas', 'Metas por etapas'], ['miMetaEtapa', null]] : []), ['desReportes', 'Carga de reportes'], ['desReporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['bannerVentas', 'Banner de ventas']] : []), ['desArticulos', 'Ventas por artículo'], ['desArticulo', null], ['desTerritorios', 'Territorios y equipos'], ['desTerritorio', null]]],
-    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos'], ['cuentasImportar', null]] : []), ['closeUp', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
+    ['Ventas y recetas', [['kpis', 'KPI por lugar y médico'], ['aportesCloseUp', 'Aportes y Close Up'], ['aportes', null], ['aporte', null], ...(['administrador', 'gerencia'].includes(u.role) ? [['finReporte', 'Reporte de pagos'], ['cuentasImportar', null]] : []), ['closeUp', null], ...(u.role === 'administrador' ? [['bandeja', 'Atajo de WhatsApp']] : []), ...(['administrador', 'gerencia'].includes(u.role) ? [['closeUpCarga', null]] : []), ...(['administrador', 'gerencia', 'supervisor', 'finanzas'].includes(u.role) ? [['prescriptores', 'Médicos prescriptores'], ['prescriptor', null], ['instituciones', 'Instituciones'], ['institucion', null]] : []), ['territorio', 'Movimiento por territorio'], ['comisiones', 'Comisiones'], ['reportes', 'Reporte de recetas'], ['misRecetas', 'Recetas'], ['alertas', 'Alertas'], ['inventario', 'Inventario'], ['invZona', 'Inventario por zona'], ['pasarInventario', 'Pasar inventario'], ['contarFarmacia', null], ['reposicion', 'Reposición y ventas'], ['colocar', 'Colocar medicamentos'], ['factura', null]]],
     ['Comunicación', [['calendario', 'Calendario corporativo'], ...(['administrador', 'gerencia'].includes(u.role) ? [['cronogramasTrabajo', 'Cronogramas de trabajo'], ['cronogramaTrabajo', null], ['cumpleanos', 'Cumpleaños']] : []), ['cronogramasEquipo', 'Cronogramas del equipo']]],
     ...(['administrador', 'gerencia'].includes(u.role) ? [['Marketing', [['marketing', 'Marketing']]]] : []),
     ['Viáticos', [['perfiles', 'Perfiles de viático'], ['precios', 'Precios de combustible']]],
@@ -10916,7 +11084,7 @@ const CENTROS_GESTION = [
 const CENTROS_REP = [
   ['Inicio', [['inicio', 'Inicio']]],
   ['Mi día', [['miRuta', 'Mi ruta'], ['operativo', 'Operativo'], ['jornadas', 'Jornadas']]],
-  ['Cargar', [['receta', 'Receta'], ['voucher', 'Voucher']]],
+  ['Cargar', [['receta', 'Receta'], ['bandeja', 'WhatsApp'], ['voucher', 'Voucher']]],
   ['Lo que cargué', [['misRecetas', 'Recetas'], ['misVouchers', 'Vouchers']]],
   ['Mis metas', [['metas', 'Metas'], ['miMetaEtapa', 'Por etapas']]],
   ['Mi desempeño', [['miDesempeno', 'Resumen'], ['desComparador', 'Comparar'], ['misTerritorios', 'Territorios'], ['territorio', 'Movimiento']]],

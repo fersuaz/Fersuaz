@@ -36,6 +36,17 @@
   ],
   "shortcuts": [
     {
+      "name": "Bandeja de WhatsApp",
+      "short_name": "WhatsApp",
+      "url": "./panel.html#bandeja",
+      "icons": [
+        {
+          "src": "assets/app/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Cargar vouchers",
       "short_name": "Vouchers",
       "url": "./panel.html#voucher",
@@ -99,5 +110,23 @@
       "form_factor": "narrow",
       "label": "Cargar vouchers desde el celular"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "./compartir",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "titulo",
+      "text": "texto",
+      "files": [
+        {
+          "name": "fotos",
+          "accept": [
+            "image/*",
+            "application/pdf"
+          ]
+        }
+      ]
+    }
+  }
 }

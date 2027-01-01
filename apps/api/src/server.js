@@ -70,6 +70,7 @@ import { createReporteLote } from './reporte-lote.js';
 import { createDosFactores } from './dos-factores.js';
 import { createLlaves, rpDe } from './llaves.js';
 import { createCuentasPrueba } from './cuentas-prueba.js';
+import { createBandeja } from './bandeja.js';
 import { createMiProgreso, aporteSinMontos } from './mi-progreso.js';
 import { createCloseUp } from './closeup.js';
 import { createCloseUpCarga } from './closeup-carga.js';
@@ -81,6 +82,16 @@ import { errorCorreo, sugerirCorreo } from './correo-forma.js';
 
 const MAX_BODY = 32 * 1024;
 const MAX_BODY_ADJUNTO = 8 * 1024 * 1024; // receta con foto de hasta 5 MB en base64
+
+async function readRaw(req, limit = MAX_BODY) {
+  let size = 0; const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new AuthError(413, 'La solicitud es demasiado grande.');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
 
 async function readJson(req, limit = MAX_BODY) {
   let size = 0; const chunks = [];
@@ -95,7 +106,7 @@ async function readJson(req, limit = MAX_BODY) {
 
 const publico = ({ passwordHash, ...u }) => u;
 
-export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio() }) {
+export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio(), whatsappEnv = process.env, whatsappFetch = fetch }) {
   // Todos los correos con la marca de FERSUAZ (27/12/2026): frase de Correos seguros de quien recibe y redes sociales.
   correo = conMarca(correo, {
     sitio,
@@ -127,6 +138,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     pruebaCorreo: { revisar: (email, input) => verifCorreo.registroPrueba(email, { sinCodigo: input?.sinCodigo === true }), usada: (p, id) => verifCorreo.registroUsado(p, id) },
     registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok, c) => medicos.alDecidirCuenta(u, ok, c) } });
   const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now, lectorFecha });
+  const bandeja = createBandeja({ data, store, files, comercial: c.promotoras, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), env: whatsappEnv, fetchWA: whatsappFetch });
   const hoteles = createHoteles({ data, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
   const fotosL = createFotosLugares({ data, lugares, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
   const v = createViaticos({ data, users: store, files, mapas, hoteles, notificar: n.notificar, notificarRoles: n.notificarRoles, audit: (e) => store.addAudit(e), now });
@@ -576,6 +588,27 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
   // Panel de inicio por rol
   ruta('GET', '/api/inicio', async ({ me, q }) => recordar(claveDe(me, 'inicio', q), () => inicio.resumen(me, q.get('mes'))));
   ruta('GET', '/api/usuarios/dependientes', async ({ me }) => ({ items: await inicio.dependientes(me) }));
+  // Bandeja de recetas: fotos compartidas desde WhatsApp (Atajo del iPhone, app de Android o número de WhatsApp).
+  ruta('GET', '/api/bandeja', async ({ me }) => bandeja.listar(me));
+  ruta('POST', '/api/bandeja', async ({ me, body }) => [201, await bandeja.subir(me, body?.adjunto, { origen: body?.origen === 'android' ? 'android' : 'web' })], { limite: MAX_BODY_ADJUNTO });
+  ruta('GET', /^\/api\/bandeja\/([0-9a-f-]{36})\/foto$/, async ({ me, p }) => bandeja.foto(me, p[1]));
+  ruta('POST', '/api/bandeja/quitar', async ({ me, body }) => bandeja.descartar(me, Array.isArray(body?.ids) ? body.ids : []));
+  ruta('POST', '/api/bandeja/cargar', async ({ me, body }) => bandeja.cargar(me, body ?? {}), { limite: 256 * 1024 });
+  ruta('GET', '/api/bandeja/codigo', async ({ me }) => bandeja.estadoCodigo(me));
+  ruta('POST', '/api/bandeja/codigo', async ({ me, body }) => (body?.anular === true ? bandeja.revocarCodigo(me) : bandeja.crearCodigo(me)));
+  ruta('GET', '/api/bandeja/atajo-url', async ({ me }) => bandeja.verAtajo(me));
+  ruta('POST', '/api/bandeja/atajo-url', async ({ me, body }) => bandeja.ponerAtajo(me, body?.url));
+  // Atajo del iPhone: entra con el código personal (Authorization: Bearer fzc_…), nunca con la contraseña.
+  ruta('POST', '/api/bandeja/atajo', async ({ headers, body }) => {
+    const u = await bandeja.usuarioDeCodigo(headers.authorization);
+    if (!u) throw new AuthError(401, 'El código para compartir no es válido o fue anulado. Crea uno nuevo en fersuaz.net → Bandeja de recetas.');
+    const adj = body?.adjunto ?? (body?.base64 ? { base64: body.base64, tipo: body.tipo || 'image/jpeg', nombre: body.nombre } : null);
+    const r = await bandeja.subir(u, adj, { origen: 'atajo' });
+    return [201, { ok: true, repetida: r.repetida, estado: r.item.estado }];
+  }, { auth: false, limite: MAX_BODY_ADJUNTO });
+  // Número de WhatsApp de FERSUAZ (API oficial de Meta). Apagado hasta configurar WHATSAPP_* en el servidor.
+  ruta('GET', '/api/whatsapp/webhook', async ({ q }) => bandeja.waVerificar(q), { auth: false });
+  ruta('POST', '/api/whatsapp/webhook', async ({ crudo, headers }) => bandeja.waRecibir(crudo, headers), { auth: false, crudo: true, limite: 1024 * 1024 });
   ruta('GET', '/api/modo-trabajo', async ({ me }) => { const [c] = await data.list('configuracion', { clave: `modo_trabajo:${me.id}` }); return { puede: puedeModoTrabajo(me), activo: Boolean(c?.valor?.jti), hasta: c?.valor?.hasta ?? null }; });
   ruta('POST', '/api/modo-trabajo', async ({ me, body }) => modoTrabajo(me, body?.activo === true));
   ruta('POST', '/api/mi-cargo/encargado', async ({ me }) => ({ item: await inicio.hacermeEncargado(me, { audit: (e) => store.addAudit(e), notificarRoles: (r, m) => n.notificarRoles(r, m) }) }));
@@ -1317,9 +1350,10 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
         // Un fallo al crear la ficha nunca bloquea al médico.
         else await asegurarFichaMedico(me).catch((e) => console.error('Ficha automática:', e.message));
       }
-      const body = req.method === 'POST' ? await readJson(req, o.limite ?? MAX_BODY) : {};
+      const crudo = req.method === 'POST' && o.crudo ? await readRaw(req, o.limite ?? MAX_BODY) : null;
+      const body = req.method === 'POST' && !o.crudo ? await readJson(req, o.limite ?? MAX_BODY) : {};
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || null;
-      const out = await h({ me, body, q: url.searchParams, p: url.pathname.match(re), ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) });
+      const out = await h({ me, body, crudo, headers: req.headers, q: url.searchParams, p: url.pathname.match(re), ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) });
       if (out && out.raw) return send(res, 200, null, origin, out.raw);
       const [status, payload] = Array.isArray(out) ? out : [200, out];
       return send(res, status, payload, origin);

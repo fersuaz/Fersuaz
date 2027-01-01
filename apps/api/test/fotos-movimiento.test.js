@@ -44,7 +44,7 @@ test('vouchers y recetas por foto: sin número, sin fotos repetidas; promotora c
     const v1 = await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: foto(1), items: [item] }, tok.dep);
     assert.equal(v1.status, 201, JSON.stringify(v1.body)); assert.equal(v1.body.item.referencia, null); assert.ok(v1.body.item.foto.clave);
     const rep = await call('POST', '/api/vouchers', { fecha: '2026-11-19', foto: foto(1), items: [item] }, tok.dep);
-    assert.equal(rep.status, 409); assert.match(rep.body.error, /^Ya cargaste esta foto el \d+ de \w+ de 2026 \(voucher con fecha 19 de noviembre de 2026\)/);
+    assert.equal(rep.status, 409); assert.match(rep.body.error, /^Ya cargaste esta foto el \d+ de \w+ de \d{4} \(voucher con fecha 19 de noviembre de 2026\)/);
     assert.equal((await call('POST', '/api/vouchers', { fecha: '2026-11-19', items: [item] }, tok.dep)).status, 422, 'sin foto ni número no');
     // Promotora: a nombre de la dependiente de una farmacia de su zona
     const deps = (await call('GET', '/api/vouchers/dependientes', null, tok.pro)).body.items;
