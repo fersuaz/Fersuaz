@@ -62,6 +62,20 @@ const HERRAMIENTA_MEDICOS = {
   },
 };
 
+const HERRAMIENTA_RECETA = {
+  name: 'clasificar_foto',
+  description: 'Dice si la foto es una receta médica (prescripción escrita por un médico) o no.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      esReceta: { type: 'boolean', description: 'true si la foto muestra una receta o prescripción médica (papel, recetario, formulario o foto de una receta en pantalla).' },
+      confianza: { type: 'string', enum: ['alta', 'media', 'baja'], description: 'Qué tan seguro estás.' },
+      que: { type: 'string', description: 'Qué muestra la foto en pocas palabras, sin datos personales (ej. "persona", "paisaje", "captura de chat", "receta").' },
+    },
+    required: ['esReceta', 'confianza', 'que'],
+  },
+};
+
 const HERRAMIENTA_FECHA = {
   name: 'registrar_fecha',
   description: 'Registra la fecha de compra impresa en el voucher o factura de farmacia.',
@@ -81,7 +95,7 @@ export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({
-          model: modelo, max_tokens: herramienta === HERRAMIENTA_FECHA ? 300 : 16000, tools: [herramienta], tool_choice: { type: 'tool', name: herramienta.name },
+          model: modelo, max_tokens: herramienta === HERRAMIENTA_FECHA || herramienta === HERRAMIENTA_RECETA ? 300 : 16000, tools: [herramienta], tool_choice: { type: 'tool', name: herramienta.name },
           messages: [{ role: 'user', content: [archivo, { type: 'text', text: instruccion }] }],
         }),
       });
@@ -149,6 +163,19 @@ export function createLectorIA({ apiKey, fetchImpl = globalThis.fetch, modelo = 
       const uso = await llamar(archivo, HERRAMIENTA_FECHA, instruccion, 'No se pudo leer la fecha.');
       const f = String(uso.input?.fecha ?? '').trim();
       return { fecha: /^\d{4}-\d{2}-\d{2}$/.test(f) && !Number.isNaN(Date.parse(`${f}T12:00:00Z`)) ? f : null, nota: uso.input?.nota ? String(uso.input.nota).slice(0, 200) : null };
+    },
+    /**
+     * ¿La foto es una receta médica? Solo la clasificación: no se guarda nada de lo escrito. Devuelve { esReceta, confianza, que }.
+     */
+    async esRecetaMedica({ tipo, base64 }) {
+      const archivo = contenido({ tipo, base64 });
+      const instruccion = [
+        'Revisa si esta foto es una receta médica (prescripción) de República Dominicana: papel o recetario con medicamentos e indicaciones escritas por un médico, a mano o impresa, aunque esté torcida, borrosa o con sellos.',
+        'NO es receta: fotos de personas, selfies, paisajes, objetos, animales, comida, memes, capturas de chats o redes sociales, documentos que no son prescripciones (facturas, vouchers, cédulas, anuncios).',
+        'Usa confianza "alta" solo si estás seguro. Si dudas, confianza "media" o "baja". No transcribas nada de la receta.',
+      ].join('\n');
+      const uso = await llamar(archivo, HERRAMIENTA_RECETA, instruccion, 'No se pudo clasificar la foto.');
+      return { esReceta: uso.input?.esReceta !== false, confianza: ['alta', 'media', 'baja'].includes(uso.input?.confianza) ? uso.input.confianza : 'baja', que: String(uso.input?.que ?? '').slice(0, 80) };
     },
     /** Lista de médicos (directorio, hoja de visitas, foto de una lista): nombre, especialidad, centro, teléfono, redes. */
     async leerMedicos({ tipo, base64, texto, establecimientos = [] }) {
