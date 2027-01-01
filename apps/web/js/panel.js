@@ -498,6 +498,51 @@ async function mtOp(modo, fn) { const db = await mtDB(); return new Promise((ok,
 const mtTodas = async () => ((await mtOp('readonly', (st) => st.getAll())) ?? []).filter((x) => x.usuario === yo.id);
 function guardarToken(t) { try { localStorage.setItem('fersuaz.token', t); sessionStorage.removeItem('fersuaz.token'); } catch { /* sin almacenamiento */ } }
 /** Tarjeta del modo trabajo. tipo: 'receta' | 'voucher'. enviar(file, fecha) sube una foto. normal: lo que se oculta con el modo encendido. */
+// ---------------------------------------------------------------- cámara para varias fotos seguidas (01/01/2027)
+// La cámara se queda abierta dentro de la página: se toman varias fotos una tras otra sin volver a abrirla.
+// alFoto(file) recibe cada foto al momento (el modo trabajo la envía sola); al cerrar devuelve todas las tomadas.
+// Sin permiso de cámara o en un navegador sin soporte, se usa la cámara del teléfono (una foto a la vez).
+const camaraDisponible = () => Boolean(navigator.mediaDevices?.getUserMedia) && window.isSecureContext;
+async function camaraVarias({ titulo = 'Tomar fotos', alFoto = null } = {}) {
+  let flujo;
+  try { flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false }); }
+  catch (e) { aviso(e?.name === 'NotAllowedError' ? 'Permite el uso de la cámara para tomar varias fotos seguidas (o usa «Elegir de la galería»).' : 'No pudimos abrir la cámara. Usa «Elegir de la galería».', 'error'); return null; }
+  return new Promise((listo) => {
+    const fotos = [];
+    const video = h('video', { class: 'cv-video', autoplay: true, muted: true, playsinline: true });
+    video.srcObject = flujo;
+    const cuenta = h('span', { class: 'cv-cuenta', 'aria-live': 'polite' }, 'Sin fotos');
+    const mini = h('span', { class: 'cv-mini', 'aria-hidden': 'true' });
+    const flash = h('div', { class: 'cv-flash', 'aria-hidden': 'true' });
+    const disparar = h('button', { class: 'cv-disparo', type: 'button', 'aria-label': 'Tomar foto' });
+    const terminar = h('button', { class: 'btn cv-listo', type: 'button' }, 'Listo');
+    const d = h('dialog', { class: 'cv', 'aria-label': titulo },
+      h('div', { class: 'cv-arriba' }, h('strong', {}, titulo), h('button', { class: 'cv-cerrar', type: 'button', 'aria-label': 'Cerrar la cámara', onclick: () => cerrar() }, '×')),
+      h('div', { class: 'cv-vista' }, video, flash),
+      h('div', { class: 'cv-abajo' }, h('div', { class: 'cv-info' }, mini, cuenta), disparar, terminar));
+    const cerrar = () => { flujo.getTracks().forEach((t) => t.stop()); if (d.open) d.close(); d.remove(); listo(fotos); };
+    disparar.addEventListener('click', async () => {
+      if (!video.videoWidth) return;
+      const k = Math.min(1, 1800 / Math.max(video.videoWidth, video.videoHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) { flash.classList.remove('on'); void flash.offsetWidth; flash.classList.add('on'); }
+      navigator.vibrate?.(30);
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+      if (!blob) return;
+      const file = new File([blob], `foto-${fotos.length + 1}-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      fotos.push(file);
+      mini.style.backgroundImage = `url(${c.toDataURL('image/jpeg', 0.5)})`;
+      cuenta.textContent = `${fmtN.format(fotos.length)} foto(s)${alFoto ? ' · se envían solas' : ''}`;
+      terminar.textContent = `Listo (${fmtN.format(fotos.length)})`;
+      if (alFoto) alFoto(file);
+    });
+    terminar.addEventListener('click', () => cerrar());
+    d.addEventListener('cancel', (e) => { e.preventDefault(); cerrar(); });
+    document.body.append(d); d.showModal(); disparar.focus();
+  });
+}
+
 async function modoTrabajoUI({ tipo, enviar, normal }) {
   let estado = { puede: false, activo: false };
   try { estado = await api('GET', '/api/modo-trabajo'); } catch { /* sin modo trabajo */ }
@@ -507,12 +552,25 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
   const txt = h('small', {});
   const red = h('p', { class: 'mt-red' });
   const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true, id: 'mt-foto', class: 'sr-only' });
+  const galeria = h('input', { type: 'file', accept: 'image/*', multiple: true, id: 'mt-galeria', class: 'sr-only' });
+  const btnGaleria = h('label', { class: 'btn-sec mt-galeria', for: 'mt-galeria', tabindex: 0, role: 'button' }, 'Elegir varias de la galería');
+  btnGaleria.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); galeria.click(); } });
+  const lote = { total: 0, hechos: 0 };
+  const progTxt = h('span', {}); const progBar = h('progress', { max: 1, value: 0 });
+  const progreso = h('div', { class: 'cm-progreso', hidden: true, role: 'status', 'aria-live': 'polite' }, progTxt, progBar);
   const cam = h('label', { class: 'mt-camara', for: 'mt-foto', tabindex: 0 }, h('span', { class: 'mt-cam-ico', 'aria-hidden': 'true' }), h('strong', {}, `Tomar foto ${tipo === 'receta' ? 'de la receta' : 'del voucher'}`), h('span', {}, 'Se envía sola, sin tocar «Enviar»'), input);
   cam.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  // Con cámara en la página: se abre y se toman varias seguidas; cada una se envía al momento.
+  cam.addEventListener('click', async (e) => {
+    if (!camaraDisponible()) return; // sin soporte: la cámara del teléfono (una a la vez)
+    e.preventDefault();
+    const r = await camaraVarias({ titulo: tipo === 'receta' ? 'Fotos de recetas' : 'Fotos de vouchers', alFoto: (f) => encolar([f]) });
+    if (r === null) input.click();
+  });
   const cHoy = h('b', {}, '0'); const cOk = h('b', {}, '0'); const cCola = h('b', {}, '0');
   const lista = h('ul', { class: 'mt-lista', 'aria-live': 'polite' });
   const vistos = []; let enviadas = 0; let ocupado = false;
-  const trabajo = h('div', { class: 'mt-trabajo' }, red, cam,
+  const trabajo = h('div', { class: 'mt-trabajo' }, red, cam, btnGaleria, galeria, progreso,
     h('div', { class: 'mt-cuenta' }, h('div', {}, h('small', {}, 'Hoy'), cHoy), h('div', {}, h('small', {}, 'Enviadas'), cOk), h('div', {}, h('small', {}, 'En cola'), cCola)),
     h('h3', { class: 'mt-sub' }, 'Últimas fotos'), lista);
   const caja = h('section', { class: 'mt' }, h('div', { class: 'mt-fila' }, h('strong', {}, 'Modo trabajo'), sw), txt, trabajo);
@@ -527,6 +585,10 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
     red.textContent = navigator.onLine ? 'Conectado. Cada foto se envía al momento.' : 'Sin señal. Las fotos se guardan en el teléfono y se envían solas al volver la conexión.';
     const cola = await mtTodas().catch(() => []);
     cHoy.textContent = fmtN.format(enviadas + cola.length); cOk.textContent = fmtN.format(enviadas); cCola.textContent = fmtN.format(cola.length);
+    if (lote.total > 1) {
+      progreso.hidden = false; progBar.max = lote.total; progBar.value = lote.hechos;
+      progTxt.textContent = lote.hechos >= lote.total ? `Listo: ${fmtN.format(lote.total)} foto(s) enviadas.` : navigator.onLine ? `Enviando ${fmtN.format(lote.hechos)} de ${fmtN.format(lote.total)}…` : `Sin señal: ${fmtN.format(lote.total - lote.hechos)} en cola, se envían al volver la conexión.`;
+    } else progreso.hidden = true;
     const filas = [...cola.map((x) => ({ k: `c${x.id}`, n: x.nombre, t: x.creada, st: ocupado ? 'env' : 'cola' })), ...vistos].slice(0, 6);
     lista.replaceChildren(...filas.map((f) => h('li', {}, h('span', { class: 'mt-mini', 'aria-hidden': 'true' }),
       h('span', { class: 'mt-txt' }, h('b', {}, `${Nom} de las ${hora(f.t)}`), f.err ? h('small', { class: 'mt-err' }, f.err) : h('small', {}, f.n)),
@@ -539,21 +601,30 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
       for (const x of await mtTodas()) {
         try {
           await sinAviso(() => enviar(new File([x.blob], x.nombre, { type: x.blob.type || 'image/jpeg' }), x.fecha));
-          enviadas++; vistos.unshift({ k: `ok${x.id}`, n: x.nombre, t: x.creada, st: 'ok' });
+          enviadas++; lote.hechos++; vistos.unshift({ k: `ok${x.id}`, n: x.nombre, t: x.creada, st: 'ok' });
           await mtOp('readwrite', (st) => st.delete(x.id));
         } catch (e) {
           if (!e.status) break; // sin conexión: queda en cola
-          vistos.unshift({ k: `mal${x.id}`, n: x.nombre, t: x.creada, st: 'mal', err: e.fields ? Object.values(e.fields).join(' ') : e.message });
+          lote.hechos++; vistos.unshift({ k: `mal${x.id}`, n: x.nombre, t: x.creada, st: 'mal', err: e.fields ? Object.values(e.fields).join(' ') : e.message });
           await mtOp('readwrite', (st) => st.delete(x.id));
         }
         pintar();
       }
-    } finally { ocupado = false; pintar(); }
+    } finally {
+      ocupado = false;
+      // Llegaron más mientras se enviaba (cámara seguida): se siguen enviando.
+      if (navigator.onLine && (await mtTodas().catch(() => [])).length) queueMicrotask(procesar);
+      else if (lote.hechos >= lote.total) setTimeout(() => { if (lote.hechos >= lote.total) { lote.total = 0; lote.hechos = 0; pintar(); } }, 6000);
+      pintar();
+    }
   }
-  input.addEventListener('change', async () => {
-    for (const f of [...input.files]) await mtOp('readwrite', (st) => st.add({ usuario: yo.id, tipo, blob: f, nombre: f.name || `${nom}.jpg`, fecha: hoy(), creada: new Date().toISOString() }));
-    input.value = ''; procesar();
-  });
+  async function encolar(files) {
+    const fs = files.filter((f) => /^image\//.test(f.type));
+    for (const f of fs) await mtOp('readwrite', (st) => st.add({ usuario: yo.id, tipo, blob: f, nombre: f.name || `${nom}.jpg`, fecha: hoy(), creada: new Date().toISOString() }));
+    lote.total += fs.length; procesar();
+  }
+  input.addEventListener('change', async () => { const fs = [...input.files]; input.value = ''; await encolar(fs); });
+  galeria.addEventListener('change', async () => { const fs = [...galeria.files]; galeria.value = ''; await encolar(fs); });
   sw.addEventListener('click', async () => {
     const on = sw.getAttribute('aria-checked') !== 'true'; sw.disabled = true;
     try {
@@ -641,6 +712,8 @@ function cargaMasiva(cfg) {
   ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, () => zona.classList.remove('activa')));
   zona.addEventListener('drop', (e) => { e.preventDefault(); agregarArchivos([...e.dataTransfer.files]); });
   input.addEventListener('change', () => { agregarArchivos([...input.files]); input.value = ''; });
+  const seguidas = camaraDisponible() ? h('button', { class: 'btn-sec cm-seguidas', type: 'button' }, 'Tomar varias fotos seguidas') : null;
+  seguidas?.addEventListener('click', async () => { const fs = await camaraVarias({ titulo: cfg.nombre === 'receta' ? 'Fotos de recetas' : 'Fotos de vouchers' }); if (fs?.length) agregarArchivos(fs); });
   // Fecha común: lo primero es decir de qué día son los vouchers; se pone a todos y la carga de fotos se abre después.
   // Si uno es de otro día, se cambia en ese voucher y ya no lo toca la fecha común.
   let pasoFecha = null; let fechaComun = null;
@@ -858,7 +931,7 @@ function cargaMasiva(cfg) {
   });
   const notaOpc = cfg.medsOpcional && cfg.notaOpcional !== false ? h('p', { class: 'hint cm-opcional' }, cfg.notaOpcional ? cfg.notaOpcional : cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
   pintarPasos();
-  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasosEl, pasoFecha, notaOpc, zona, progreso, avisoDup, rechazos, lista, barra), recalcular };
+  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasosEl, pasoFecha, notaOpc, zona, seguidas, progreso, avisoDup, rechazos, lista, barra), recalcular };
 }
 
 // ---------------------------------------------------------------- reportes de ventas de farmacia
