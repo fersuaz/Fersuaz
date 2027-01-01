@@ -69,7 +69,7 @@ export function telefonoRD(v) {
 export const telefonoVisible = (d) => (d ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : '');
 const telefonoOculto = (d) => (d ? `···-···-${d.slice(6)}` : '');
 
-export function createComercial({ data, users, files, audit, now = () => new Date(), lectorFecha = null, enSegundoPlano = (fn) => { fn().catch((e) => console.error('Fecha del voucher:', e.message)); } }) {
+export function createComercial({ data, users, files, audit, now = () => new Date(), lectorFecha = null, lectorReceta = null, enSegundoPlano = (fn) => { fn().catch((e) => console.error('Fecha del voucher:', e.message)); } }) {
   const compartirAlertas = memoriaCompartida({ data }); // datos del mes compartidos entre usuarios (solo lectura)
   const hoy = () => hoyRD(now());
   /** Mes (AAAA-MM) en hora de Santo Domingo de una fecha ISO. */
@@ -924,6 +924,20 @@ export function createComercial({ data, users, files, audit, now = () => new Dat
         items: lineas, adjunto, pacienteId: paciente?.id ?? null, fotoHuella: huella, fotoDhash: dhash, estado: 'pendiente',
       });
       await audit({ actorId: actor.id, action: 'receta_registrada', entity: 'receta', entityId: r.id, after: { items: lineas.length, pacienteNuevo, por: promotora ? 'promotora' : 'medico', faltan: promotora ? faltanDatosReceta(r) : [] } });
+      // Filtro con IA (si está activo): una foto que claramente no es una receta (persona, objeto, captura de chat)
+      // se declina sola después de guardar, con el motivo a la vista. Si hay duda, queda para la revisión de siempre.
+      if (lectorReceta?.activo && input.adjunto && ['image/jpeg', 'image/png', 'image/webp'].includes(input.adjunto.tipo)) {
+        const foto64 = String(input.adjunto.base64 ?? ''); const tipoFoto = input.adjunto.tipo;
+        enSegundoPlano(async () => {
+          const c = await lectorReceta.esRecetaMedica({ tipo: tipoFoto, base64: foto64 });
+          if (c.esReceta || c.confianza !== 'alta') return;
+          const actual = await data.get('recetas', r.id);
+          if (!actual || actual.estado !== 'pendiente') return; // ya la revisó una persona
+          const motivo = `La foto no es una receta${c.que ? ` (se ve: ${c.que})` : ''}. Declinada automáticamente.`;
+          await data.update('recetas', r.id, { estado: 'rechazada', decididoPor: null, decididoAt: now().toISOString(), motivo, nota: 'Revisión automática' });
+          await audit({ actorId: null, action: 'receta_rechazada_auto', entity: 'receta', entityId: r.id, before: { estado: 'pendiente' }, after: { estado: 'rechazada', motivo } });
+        });
+      }
       const alertas = promotora && lineas.length && r.municipio !== 'Por confirmar' ? await promotoras.alertasZona(r.provincia, r.municipio, String(r.fecha).slice(0, 7), lineas.map((l) => l.medicamentoId)) : [];
       return { receta: r, alertas, paciente: paciente ? { id: paciente.id, nombre: paciente.nombre, nuevo: pacienteNuevo } : null };
     },

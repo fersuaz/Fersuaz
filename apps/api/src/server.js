@@ -106,7 +106,7 @@ async function readJson(req, limit = MAX_BODY) {
 
 const publico = ({ passwordHash, ...u }) => u;
 
-export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio(), whatsappEnv = process.env, whatsappFetch = fetch }) {
+export function createApp({ store, data = new MemoryData(), files = new MemoryFiles(), mapas = new SinMapas(), lugares = new SinLugares(), correo = new SinCorreo(), sitio = 'https://fersuaz.net', micmFetch = fetch, vehiculosFetch = fetch, enlaceFetch = fetch, barridoPausa, sessionSecret, allowedOrigins = [], now, lectorIA = null, lectorFecha = null, lectorReceta = null, webauthnRpId = process.env.WEBAUTHN_RP_ID || null, dominios = new SinRevisionDominio(), whatsappEnv = process.env, whatsappFetch = fetch }) {
   // Todos los correos con la marca de FERSUAZ (27/12/2026): frase de Correos seguros de quien recibe y redes sociales.
   correo = conMarca(correo, {
     sitio,
@@ -137,7 +137,7 @@ export function createApp({ store, data = new MemoryData(), files = new MemoryFi
     revisarCorreo: (email, input) => revisarCorreo(email, dominios, { confirmado: input?.correoConfirmado === true }),
     pruebaCorreo: { revisar: (email, input) => verifCorreo.registroPrueba(email, { sinCodigo: input?.sinCodigo === true }), usada: (p, id) => verifCorreo.registroUsado(p, id) },
     registroMedico: { validar: (i) => medicos.validarRegistro(i), crear: (u, d) => medicos.crearDesdeRegistro(u, d), alDecidir: (u, ok, c) => medicos.alDecidirCuenta(u, ok, c) } });
-  const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now, lectorFecha });
+  const c = createComercial({ data, users: store, files, audit: (e) => store.addAudit(e), now, lectorFecha, lectorReceta });
   const bandeja = createBandeja({ data, store, files, comercial: c.promotoras, audit: (e) => store.addAudit(e), hoy: () => hoyRD(now ? now() : new Date()), env: whatsappEnv, fetchWA: whatsappFetch });
   const hoteles = createHoteles({ data, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
   const fotosL = createFotosLugares({ data, lugares, audit: (e) => store.addAudit(e), now: now ?? (() => new Date()) });
@@ -1378,7 +1378,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   else { store = new MemoryStore(); data = new MemoryData(); console.warn('⚠ Sin DATABASE_URL: usando memoria (solo desarrollo, los datos se pierden).'); }
   const secret = SESSION_SECRET ?? (NODE_ENV === 'production' ? null : 'dev-only-secret-change-me-0123456789abcdef');
   if (!secret) { console.error('SESSION_SECRET es obligatorio.'); process.exit(1); }
-  const app = createApp({ store, data, dominios: crearRevisorDominios(), files: crearArchivos(process.env, UPLOAD_DIR), mapas: crearMapas(), lugares: crearLugares(), correo: crearCorreo(), lectorIA: createLectorIA({ apiKey: process.env.IA_LECTURA === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO || undefined }), lectorFecha: createLectorIA({ apiKey: process.env.IA_FECHA_VOUCHER === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO_FECHA || 'claude-haiku-5-5' }), sitio: process.env.SITIO_URL || 'https://fersuaz-web.pages.dev', sessionSecret: secret, allowedOrigins: ALLOWED_ORIGINS.split(',').filter(Boolean) });
+  const app = createApp({ store, data, dominios: crearRevisorDominios(), files: crearArchivos(process.env, UPLOAD_DIR), mapas: crearMapas(), lugares: crearLugares(), correo: crearCorreo(), lectorIA: createLectorIA({ apiKey: process.env.IA_LECTURA === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO || undefined }), lectorFecha: createLectorIA({ apiKey: process.env.IA_FECHA_VOUCHER === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO_FECHA || 'claude-haiku-5-5' }), lectorReceta: createLectorIA({ apiKey: process.env.IA_FILTRO_RECETAS === 'activa' ? process.env.ANTHROPIC_API_KEY : undefined, modelo: process.env.ANTHROPIC_MODELO_RECETA || 'claude-haiku-5-5' }), sitio: process.env.SITIO_URL || 'https://fersuaz-web.pages.dev', sessionSecret: secret, allowedOrigins: ALLOWED_ORIGINS.split(',').filter(Boolean) });
   createServer(app).listen(PORT, () => console.log(`API FERSUAZ en :${PORT}`));
   // Tareas automáticas: con varios servidores, solo las corre el que tiene el candado (ver lider.js).
   const lider = crearLider(DATABASE_URL ? store.pool : null);
