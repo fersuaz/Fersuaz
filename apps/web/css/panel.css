@@ -3591,3 +3591,25 @@ input[type="email"][aria-invalid="true"] { border-color: #C0462C; }
 .cm-progreso { display: grid; gap: .4rem; padding: .75rem .9rem; border-radius: 12px; background: var(--panel); border: 1px solid var(--linea); font-weight: 600; color: var(--tinta, #0F2A44); }
 .cm-progreso progress { width: 100%; height: 12px; accent-color: var(--marino); }
 .cm-progreso[hidden] { display: none; }
+
+/* Cámara para varias fotos seguidas (modo trabajo y carga normal) */
+.cv { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0F2A44; color: #fff; }
+.cv[open] { display: grid; grid-template-rows: auto 1fr auto; }
+.cv::backdrop { background: #0F2A44; }
+.cv-arriba { display: flex; justify-content: space-between; align-items: center; padding: max(.8rem, env(safe-area-inset-top)) 1rem .6rem; }
+.cv-arriba strong { font: 600 1.05rem Poppins, sans-serif; }
+.cv-cerrar { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14); color: #fff; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+.cv-vista { position: relative; overflow: hidden; background: #000; }
+.cv-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cv-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.cv-flash.on { animation: cv-flash .25s ease-out; }
+@keyframes cv-flash { from { opacity: .7; } to { opacity: 0; } }
+.cv-abajo { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); }
+.cv-info { display: flex; align-items: center; gap: .6rem; min-width: 0; font-size: .9rem; }
+.cv-mini { width: 44px; height: 44px; flex: none; border-radius: 10px; background: rgba(255,255,255,.14) center / cover no-repeat; border: 2px solid rgba(255,255,255,.5); }
+.cv-disparo { width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff; background: #3085AC; cursor: pointer; box-shadow: 0 0 0 4px rgba(255,255,255,.25); }
+.cv-disparo:active { transform: scale(.94); }
+.cv-disparo:focus-visible, .cv-cerrar:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.cv-listo { justify-self: end; background: #fff; color: var(--marino); }
+.mt-galeria, .cm-seguidas { justify-self: stretch; width: 100%; text-align: center; justify-content: center; }
+.cm-seguidas { margin-top: .6rem; }
