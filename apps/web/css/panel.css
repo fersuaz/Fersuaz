@@ -3586,3 +3586,8 @@ input[type="email"][aria-invalid="true"] { border-color: #C0462C; }
 .lt-op small { color: var(--texto-2); }
 .lt-otro { display: grid; gap: .6rem; }
 @media (max-width: 560px) { .mp-lugares li { flex-wrap: wrap; } .mp-lugar-acc { width: 100%; justify-content: flex-start; } }
+
+/* Barra de progreso al revisar, subir y enviar muchas fotos */
+.cm-progreso { display: grid; gap: .4rem; padding: .75rem .9rem; border-radius: 12px; background: var(--panel); border: 1px solid var(--linea); font-weight: 600; color: var(--tinta, #0F2A44); }
+.cm-progreso progress { width: 100%; height: 12px; accent-color: var(--marino); }
+.cm-progreso[hidden] { display: none; }

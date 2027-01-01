@@ -661,6 +661,10 @@ function cargaMasiva(cfg) {
     aplicar();
   }
   const avisoDup = h('p', { class: 'hint', 'aria-live': 'polite' });
+  // Barra de progreso (01/01/2027): al elegir muchas fotos se ve cómo va la revisión y el envío; nada se congela.
+  const progTxt = h('span', {}); const progBar = h('progress', { max: 1, value: 0 });
+  const progreso = h('div', { class: 'cm-progreso', hidden: true, role: 'status', 'aria-live': 'polite' }, progTxt, progBar);
+  const avanzar = (txt, v, max) => { progreso.hidden = false; progTxt.textContent = txt; progBar.max = Math.max(1, max); progBar.value = v; progBar.setAttribute('aria-label', txt); };
   const totalEl = h('strong', {}); const comEl = h('strong', {}); const cuenta = h('span', {});
   const enviarBtn = h('button', { class: 'btn', type: 'button' });
   const barra = h('div', { class: 'cm-barra', hidden: true }, h('div', { class: 'cm-cifras' }, cuenta, cfg.conPrecio ? h('span', {}, 'Total ', totalEl) : null, cfg.conPrecio && cfg.porcentaje ? h('span', {}, 'Comisión estimada ', comEl) : null), enviarBtn);
@@ -733,14 +737,26 @@ function cargaMasiva(cfg) {
   async function agregarArchivos(archivos) {
     const validos = archivos.filter((a) => /^image\//.test(a.type) || a.type === 'application/pdf');
     let grandes = 0; const nuevos = []; const rechazadas = [];
-    avisoDup.textContent = `Revisando ${fmtN.format(validos.length)} foto(s)…`;
-    for (const file of validos) {
-      if (file.size > 25 * 1024 * 1024) { grandes++; continue; }
-      const [huella, dhash] = await Promise.all([huellaArchivo(file), dhashArchivo(file)]);
+    avisoDup.textContent = '';
+    // Huellas de 3 fotos a la vez, avisando el avance; el orden de la lista se mantiene.
+    const huellas = new Array(validos.length); let hechas = 0; let k = 0;
+    avanzar(`Revisando 0 de ${fmtN.format(validos.length)} foto(s)…`, 0, validos.length);
+    const revisar = async () => {
+      while (k < validos.length) {
+        const j = k++; const file = validos[j];
+        huellas[j] = file.size > 25 * 1024 * 1024 ? null : await Promise.all([huellaArchivo(file), dhashArchivo(file)]);
+        hechas++; avanzar(`Revisando ${fmtN.format(hechas)} de ${fmtN.format(validos.length)} foto(s)…`, hechas, validos.length);
+      }
+    };
+    await Promise.all([revisar(), revisar(), revisar()]);
+    for (const [j, file] of validos.entries()) {
+      if (!huellas[j]) { grandes++; continue; }
+      const [huella, dhash] = huellas[j];
       const enLista = [...filas, ...nuevos].find((x) => (huella && x.huella === huella) || (dhash && x.dhash && bitsDistintos(dhash, x.dhash) <= 24));
       if (enLista) { rechazadas.push({ nombre: file.name, texto: `Es la misma foto que ${enLista.file.name}, ya está en esta lista.` }); continue; }
       nuevos.push({ file, huella, dhash });
     }
+    avanzar('Comprobando que no estén ya cargadas y armando la lista…', validos.length, validos.length);
     if (nuevos.length) {
       try {
         const { repetidas } = await api('POST', '/api/fotos/verificar', { tipo: cfg.nombre, fotos: nuevos.map((x) => ({ huella: x.huella, dhash: x.dhash })) });
@@ -785,6 +801,8 @@ function cargaMasiva(cfg) {
     avisoDup.textContent = partes.length ? `${partes.join('; ')}.` : '';
     rechazos.replaceChildren(...rechazadas.map((r) => h('li', {}, h('strong', {}, r.nombre), `: ${r.texto} No se agregó.`)));
     if (rechazadas.length) aviso(`${fmtN.format(rechazadas.length)} foto(s) rechazada(s) por repetida(s). No se agregaron.`, 'error');
+    // Médico: al elegir las fotos se envían solas (FERSUAZ registra los medicamentos en la revisión).
+    if (cfg.autoEnviar && nuevos.length && !enviarBtn.disabled) enviarBtn.click(); else progreso.hidden = true;
   }
   function validar(f) {
     const errs = [];
@@ -808,6 +826,8 @@ function cargaMasiva(cfg) {
     if (cfg.antes && !(await cfg.antes(pend.length))) return;
     enviarBtn.disabled = true;
     let ok = 0; let mal = 0; let i = 0;
+    const paso = () => avanzar(`Enviando ${fmtN.format(ok + mal)} de ${fmtN.format(pend.length)}${mal ? ` (${fmtN.format(mal)} con error)` : ''}…`, ok + mal, pend.length);
+    paso();
     const trabajar = async () => {
       while (i < pend.length) {
         const f = pend[i++];
@@ -817,11 +837,11 @@ function cargaMasiva(cfg) {
           const items = f.lineas.filter((l) => l.sel.value).map((l) => ({ medicamentoId: l.sel.value, forma: l.forma.valor(), ...(cfg.conPrecio ? { cantidad: Number(l.cant.value), precio: l.prec.value } : { unidades: Number(l.cant.value) }) }));
           const foto = await prepararFoto(f.file);
           await cfg.enviar({ items, foto, huella: f.huella, dhash: f.dhash, fecha: f.fecha?.value, extras: f.extras?.valores?.() ?? {} });
-          f.estado = 'ok'; ok++;
+          f.estado = 'ok'; ok++; paso();
           f.el.classList.remove('enviando', 'con-error'); f.el.classList.add('enviada'); f.msg.textContent = cfg.nombre === 'receta' ? 'Guardada.' : 'Enviado a revisión.';
           f.el.querySelectorAll('select, input, button:not(.cm-foto)').forEach((x) => { x.disabled = true; });
         } catch (err) {
-          f.estado = 'error'; mal++;
+          f.estado = 'error'; mal++; paso();
           f.el.classList.remove('enviando'); f.el.classList.add('con-error');
           f.msg.textContent = err.fields ? Object.values(err.fields).join(' ') + (err.message && !Object.values(err.fields).includes(err.message) ? ` ${err.message}` : '') : err.message;
         }
@@ -829,6 +849,7 @@ function cargaMasiva(cfg) {
     };
     avisosEnPausa = true;
     try { await Promise.all([trabajar(), trabajar(), trabajar()]); } finally { avisosEnPausa = false; } // tres a la vez
+    avanzar(`Listo: ${fmtN.format(ok)} de ${fmtN.format(pend.length)} ${cfg.nombre === 'receta' ? 'receta(s)' : 'voucher(s)'} enviada(s)${mal ? `, ${fmtN.format(mal)} con error` : ''}.`, pend.length, pend.length);
     recalcular(); if (ok && !mal) { enviadoOk = true; pintarPasos(); }
     aviso(mal ? `Listo: ${ok} enviado(s). ${mal} con error: revisa las filas en rojo.` : `Listo: ${ok} ${cfg.nombre === 'receta' ? 'receta(s) guardada(s)' : 'voucher(s) enviado(s) a revisión'}.`, mal ? 'error' : 'ok');
     if (ok && cfg.despues) cfg.despues({ ok, mal });
@@ -837,7 +858,7 @@ function cargaMasiva(cfg) {
   });
   const notaOpc = cfg.medsOpcional && cfg.notaOpcional !== false ? h('p', { class: 'hint cm-opcional' }, cfg.notaOpcional ? cfg.notaOpcional : cfg.extras ? 'Medicamentos, médico y establecimiento son opcionales: puedes enviar solo la foto. Si los pones, la revisión es más rápida.' : 'Los medicamentos son opcionales: puedes enviar solo la foto y agregarlos después en Mis vouchers. Si los pones, la revisión es más rápida.') : null;
   pintarPasos();
-  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasosEl, pasoFecha, notaOpc, zona, avisoDup, rechazos, lista, barra), recalcular };
+  return { el: h('div', { class: 'cm' }, cfg.arriba ?? null, pasosEl, pasoFecha, notaOpc, zona, progreso, avisoDup, rechazos, lista, barra), recalcular };
 }
 
 // ---------------------------------------------------------------- reportes de ventas de farmacia
@@ -3547,9 +3568,14 @@ function bandejaFotos(b) {
   const subirIn = h('input', { id: 'bj-subir', type: 'file', accept: 'image/*,application/pdf', multiple: true, class: 'sr-only' });
   subirIn.addEventListener('change', async () => {
     const fs = [...subirIn.files]; if (!fs.length) return;
-    res.replaceChildren(h('p', { class: 'hint' }, `Subiendo ${fmtN.format(fs.length)} foto(s)…`));
-    let ok = 0; for (const f of fs) { try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(f) }); ok++; } catch (e) { res.append(h('div', { class: 'aviso error' }, `${f.name}: ${e.message}`)); } }
-    aviso(`${fmtN.format(ok)} foto(s) en tu bandeja.`); router();
+    const txt = h('span', {}); const barra = h('progress', { max: fs.length, value: 0 }); const errs = h('div', {});
+    res.replaceChildren(h('div', { class: 'cm-progreso', role: 'status' }, txt, barra), errs);
+    let ok = 0; let mal = 0; let k = 0;
+    const paso = () => { txt.textContent = `Subiendo ${fmtN.format(ok + mal)} de ${fmtN.format(fs.length)} foto(s)…`; barra.value = ok + mal; };
+    paso();
+    const subirUna = async () => { while (k < fs.length) { const f = fs[k++]; try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(f) }); ok++; } catch (e) { mal++; errs.append(h('div', { class: 'aviso error' }, `${f.name}: ${e.message}`)); } paso(); } };
+    await Promise.all([subirUna(), subirUna(), subirUna()]); // tres a la vez
+    aviso(`${fmtN.format(ok)} foto(s) en tu bandeja${mal ? `; ${fmtN.format(mal)} no se pudieron subir` : ''}.`, mal ? 'error' : 'ok'); if (!mal) router();
   });
   const subir = h('label', { class: 'btn-sec', for: 'bj-subir', tabindex: 0, role: 'button' }, 'Agregar fotos de la galería');
   subir.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); subirIn.click(); } });
@@ -3758,7 +3784,7 @@ async function recetaMedico() {
     };
   };
   const cm = cargaMasiva({
-    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true,
+    nombre: 'receta', meds, conPrecio: false, etiquetaCant: 'Cantidad indicada', extras, fechaReceta: true, medsOpcional: true, sinMeds: true, autoEnviar: true,
     fechaMin: `${hoy().slice(0, 7)}-01`, // el mes que ya cerró no recibe recetas
     notaOpcional: false,
     // Centro (su primer lugar, se puede cambiar) y médico (él) ya puestos; las reglas, plegadas.
