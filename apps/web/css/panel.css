@@ -3626,3 +3626,6 @@ input[type="email"][aria-invalid="true"] { border-color: #C0462C; }
 .ct-ayuda summary { cursor: pointer; font-weight: 600; color: #246C8E; min-height: 44px; display: flex; align-items: center; }
 .ct-ayuda ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; line-height: 1.5; }
 .ct-ayuda li + li { margin-top: .3rem; }
+
+/* Foto negra o de un solo color en la cámara seguida (02/01/2027) */
+.cv-cuenta.cv-mal { color: #FFD9CF; font-weight: 600; }
