@@ -506,7 +506,7 @@ const camaraDisponible = () => Boolean(navigator.mediaDevices?.getUserMedia) && 
 async function camaraVarias({ titulo = 'Tomar fotos', alFoto = null } = {}) {
   let flujo;
   try { flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false }); }
-  catch (e) { aviso(e?.name === 'NotAllowedError' ? 'Permite el uso de la cámara para tomar varias fotos seguidas (o usa «Elegir de la galería»).' : 'No pudimos abrir la cámara. Usa «Elegir de la galería».', 'error'); return null; }
+  catch (e) { return camaraTelefono({ titulo, alFoto, motivo: e?.name === 'NotReadableError' || e?.name === 'AbortError' ? 'ocupada' : (e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'permiso' : 'otro') }); }
   return new Promise((listo) => {
     const fotos = [];
     const video = h('video', { class: 'cv-video', autoplay: true, muted: true, playsinline: true });
@@ -543,6 +543,61 @@ async function camaraVarias({ titulo = 'Tomar fotos', alFoto = null } = {}) {
   });
 }
 
+// Sin permiso de la cámara dentro de la página (01/01/2027): no se queda en un error. Se abre la cámara del
+// teléfono una foto a la vez y, tras cada foto, «Tomar otra» la vuelve a abrir (cada toque es del usuario,
+// así el navegador la deja abrir). Debajo, los pasos para permitir la cámara y tomarlas más rápido la próxima vez.
+// Navegador de dentro de una app (WhatsApp, Facebook, Instagram…): ahí la cámara de la página suele estar bloqueada
+// aunque el teléfono tenga la cámara permitida.
+const enOtraApp = () => /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|; wv\)/i.test(navigator.userAgent);
+const esIphone = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function pasosPermisoCamara(app = false) {
+  const pasos = app
+    ? [esIphone() ? 'Toca los tres puntos o el ícono de compartir y elige «Abrir en Safari».' : 'Toca los tres puntos (⋮) arriba a la derecha y elige «Abrir en Chrome».', 'Entra a fersuaz.net con tu usuario.', 'Cuando pregunte por la cámara, toca «Permitir».']
+    : esIphone()
+    ? ['En Safari, toca «aA» (o el ícono junto a la dirección) arriba o abajo.', 'Toca «Configuración del sitio web».', 'En «Cámara», elige «Permitir».', 'Vuelve a tocar «Tomar varias fotos seguidas».']
+    : ['Toca el candado (o el ícono de ajustes) junto a la dirección fersuaz.net, arriba.', 'Toca «Permisos» y luego «Cámara».', 'Elige «Permitir».', 'Vuelve a tocar «Tomar varias fotos seguidas».'];
+  return h('details', { class: 'ct-ayuda', open: app || null }, h('summary', {}, app ? 'Cómo abrirlo en el navegador' : 'Cómo permitir la cámara para ir más rápido'),
+    h('ol', {}, ...pasos.map((t) => h('li', {}, t))),
+    app ? null : h('p', { class: 'hint' }, 'Si abriste fersuaz.net desde un enlace de WhatsApp, ábrelo mejor directamente en Chrome o Safari.'));
+}
+function camaraTelefono({ titulo = 'Tomar fotos', alFoto = null, motivo = 'otro' } = {}) {
+  const app = enOtraApp();
+  const porQue = app
+    ? 'Abriste fersuaz.net dentro de otra app (por ejemplo, WhatsApp). Ahí la página no puede usar la cámara, aunque el teléfono la tenga permitida.'
+    : motivo === 'ocupada' ? 'Otra app está usando la cámara en este momento. Ciérrala y vuelve a intentarlo.'
+    : motivo === 'permiso' ? 'El navegador no dio permiso a fersuaz.net para usar la cámara. Este permiso es aparte del permiso de la cámara del teléfono.'
+    : 'Este teléfono no deja abrir la cámara dentro de la página.';
+  return new Promise((listo) => {
+    const fotos = [];
+    const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', id: 'ct-foto', class: 'sr-only' });
+    const cuenta = h('p', { class: 'ct-cuenta', 'aria-live': 'polite' }, 'Todavía no has tomado fotos.');
+    const abrir = h('label', { class: 'btn ct-abrir', for: 'ct-foto', tabindex: 0, role: 'button' }, 'Abrir la cámara');
+    abrir.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    const terminar = h('button', { class: 'btn-sec', type: 'button' }, 'Listo');
+    const d = h('dialog', { class: 'ct', 'aria-labelledby': 'ct-titulo' },
+      h('h2', { id: 'ct-titulo' }, titulo),
+      h('p', {}, porQue),
+      h('p', {}, 'Mientras tanto, sigue con la cámara del teléfono: toma una foto, toca «Tomar otra» y repite.'),
+      cuenta, input, h('div', { class: 'ct-acciones' }, abrir, terminar), (app || motivo === 'permiso') ? pasosPermisoCamara(app) : null);
+    const cerrar = () => { if (d.open) d.close(); d.remove(); listo(fotos); };
+    input.addEventListener('change', () => {
+      const f = input.files?.[0]; input.value = '';
+      if (!f) return;
+      fotos.push(f);
+      cuenta.textContent = `${fmtN.format(fotos.length)} foto(s) tomada(s)${alFoto ? '. Se envían solas.' : '.'}`;
+      abrir.textContent = 'Tomar otra';
+      terminar.textContent = `Listo (${fmtN.format(fotos.length)})`;
+      terminar.className = 'btn';
+      abrir.className = 'btn-sec ct-abrir';
+      if (alFoto) alFoto(f);
+      abrir.focus();
+    });
+    terminar.addEventListener('click', () => cerrar());
+    d.addEventListener('cancel', (e) => { e.preventDefault(); cerrar(); });
+    document.body.append(d); d.showModal(); abrir.focus();
+  });
+}
+
 async function modoTrabajoUI({ tipo, enviar, normal }) {
   let estado = { puede: false, activo: false };
   try { estado = await api('GET', '/api/modo-trabajo'); } catch { /* sin modo trabajo */ }
@@ -564,8 +619,7 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
   cam.addEventListener('click', async (e) => {
     if (!camaraDisponible()) return; // sin soporte: la cámara del teléfono (una a la vez)
     e.preventDefault();
-    const r = await camaraVarias({ titulo: tipo === 'receta' ? 'Fotos de recetas' : 'Fotos de vouchers', alFoto: (f) => encolar([f]) });
-    if (r === null) input.click();
+    await camaraVarias({ titulo: tipo === 'receta' ? 'Fotos de recetas' : 'Fotos de vouchers', alFoto: (f) => encolar([f]) });
   });
   const cHoy = h('b', {}, '0'); const cOk = h('b', {}, '0'); const cCola = h('b', {}, '0');
   const lista = h('ul', { class: 'mt-lista', 'aria-live': 'polite' });

@@ -3613,3 +3613,16 @@ input[type="email"][aria-invalid="true"] { border-color: #C0462C; }
 .cv-listo { justify-self: end; background: #fff; color: var(--marino); }
 .mt-galeria, .cm-seguidas { justify-self: stretch; width: 100%; text-align: center; justify-content: center; }
 .cm-seguidas { margin-top: .6rem; }
+
+/* Cámara del teléfono cuando no hay permiso para la cámara en la página (01/01/2027) */
+.ct { width: min(30rem, calc(100vw - 2rem)); border: 0; border-radius: 18px; padding: 1.4rem 1.3rem 1.2rem; color: #0F2A44; background: #fff; box-shadow: 0 20px 50px rgba(15, 42, 68, .3); }
+.ct::backdrop { background: rgba(15, 42, 68, .55); }
+.ct h2 { margin: 0 0 .5rem; font: 600 1.2rem Poppins, sans-serif; color: #003463; }
+.ct p { margin: 0 0 .8rem; line-height: 1.5; }
+.ct-cuenta { font-weight: 600; color: #246C8E; }
+.ct-acciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: .6rem; margin: .4rem 0 .9rem; }
+.ct-acciones > * { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.ct-ayuda { border-top: 1px solid #C7D6E3; padding-top: .8rem; }
+.ct-ayuda summary { cursor: pointer; font-weight: 600; color: #246C8E; min-height: 44px; display: flex; align-items: center; }
+.ct-ayuda ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; line-height: 1.5; }
+.ct-ayuda li + li { margin-top: .3rem; }
