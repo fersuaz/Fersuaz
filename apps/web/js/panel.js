@@ -8,6 +8,7 @@ import { verImagen, verGaleria } from './visor.js';
 import { descargarXlsx, imprimirPdf, imprimirDocumento, escaparHtml } from './exportar.js';
 import { instalarApp, instalada } from './pwa.js';
 import { pasosTour, VERSION_TOUR } from './tour-pasos.js';
+import { LADO as LADO_VACIA, medirGris, esFotoVacia, textoFotoVacia } from './foto-vacia.js';
 
 // ---------------------------------------------------------------- utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -476,6 +477,18 @@ async function dhashArchivo(file) {
   } catch { return null; }
 }
 const bitsDistintos = (a, b) => { if (a.length !== b.length) return Infinity; let n = 0; for (let i = 0; i < a.length; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { n += v & 1; v >>= 1; } } return n; };
+/** Mide una foto para saber si está vacía (negra o de un solo color). null si no se puede leer (PDF, formato raro). */
+async function medirFoto(file) {
+  if (!/^image\//.test(file?.type ?? '')) return null;
+  try {
+    const bmp = await createImageBitmap(file, { resizeWidth: LADO_VACIA, resizeHeight: LADO_VACIA, resizeQuality: 'medium' });
+    const c = document.createElement('canvas'); c.width = LADO_VACIA; c.height = LADO_VACIA;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, LADO_VACIA, LADO_VACIA); bmp.close?.();
+    return medirGris(x.getImageData(0, 0, LADO_VACIA, LADO_VACIA).data, LADO_VACIA, LADO_VACIA);
+  } catch { return null; }
+}
+/** Texto del motivo si la foto está vacía; null si se puede cargar. */
+async function fotoVaciaTexto(file, que) { const m = await medirFoto(file); return esFotoVacia(m) ? textoFotoVacia(m, que) : null; }
 /** Fotos grandes de celular → JPEG de 1,800 px máximo (rápido de subir y se lee igual de bien). */
 async function prepararFoto(file) {
   if (file.type === 'application/pdf') return { tipo: 'application/pdf', nombre: file.name, base64: await archivoB64(file) };
@@ -526,6 +539,12 @@ async function camaraVarias({ titulo = 'Tomar fotos', alFoto = null } = {}) {
       const k = Math.min(1, 1800 / Math.max(video.videoWidth, video.videoHeight));
       const c = document.createElement('canvas'); c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
       c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      // Foto negra o de un solo color (lente tapado, sin luz): no se guarda y se avisa en la misma cámara.
+      const p = document.createElement('canvas'); p.width = LADO_VACIA; p.height = LADO_VACIA;
+      const px = p.getContext('2d', { willReadFrequently: true }); px.drawImage(c, 0, 0, LADO_VACIA, LADO_VACIA);
+      const med = medirGris(px.getImageData(0, 0, LADO_VACIA, LADO_VACIA).data, LADO_VACIA, LADO_VACIA);
+      if (esFotoVacia(med)) { cuenta.textContent = textoFotoVacia(med, /voucher/i.test(titulo) ? 'voucher' : 'receta'); cuenta.classList.add('cv-mal'); navigator.vibrate?.([60, 60, 60]); return; }
+      cuenta.classList.remove('cv-mal');
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) { flash.classList.remove('on'); void flash.offsetWidth; flash.classList.add('on'); }
       navigator.vibrate?.(30);
       const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
@@ -673,7 +692,13 @@ async function modoTrabajoUI({ tipo, enviar, normal }) {
     }
   }
   async function encolar(files) {
-    const fs = files.filter((f) => /^image\//.test(f.type));
+    const fs = [];
+    for (const f of files.filter((x) => /^image\//.test(x.type))) {
+      const vacia = await fotoVaciaTexto(f, nom);
+      if (vacia) { vistos.unshift({ k: `vac${Date.now()}${Math.random()}`, n: f.name || `${nom}.jpg`, t: new Date().toISOString(), st: 'mal', err: vacia }); aviso(vacia, 'error'); continue; }
+      fs.push(f);
+    }
+    pintar();
     for (const f of fs) await mtOp('readwrite', (st) => st.add({ usuario: yo.id, tipo, blob: f, nombre: f.name || `${nom}.jpg`, fecha: hoy(), creada: new Date().toISOString() }));
     lote.total += fs.length; procesar();
   }
@@ -871,14 +896,15 @@ function cargaMasiva(cfg) {
     const revisar = async () => {
       while (k < validos.length) {
         const j = k++; const file = validos[j];
-        huellas[j] = file.size > 25 * 1024 * 1024 ? null : await Promise.all([huellaArchivo(file), dhashArchivo(file)]);
+        huellas[j] = file.size > 25 * 1024 * 1024 ? null : await Promise.all([huellaArchivo(file), dhashArchivo(file), fotoVaciaTexto(file, cfg.nombre)]);
         hechas++; avanzar(`Revisando ${fmtN.format(hechas)} de ${fmtN.format(validos.length)} foto(s)…`, hechas, validos.length);
       }
     };
     await Promise.all([revisar(), revisar(), revisar()]);
     for (const [j, file] of validos.entries()) {
       if (!huellas[j]) { grandes++; continue; }
-      const [huella, dhash] = huellas[j];
+      const [huella, dhash, vacia] = huellas[j];
+      if (vacia) { rechazadas.push({ nombre: file.name, texto: vacia, vacia: true }); continue; }
       const enLista = [...filas, ...nuevos].find((x) => (huella && x.huella === huella) || (dhash && x.dhash && bitsDistintos(dhash, x.dhash) <= 24));
       if (enLista) { rechazadas.push({ nombre: file.name, texto: `Es la misma foto que ${enLista.file.name}, ya está en esta lista.` }); continue; }
       nuevos.push({ file, huella, dhash });
@@ -922,12 +948,14 @@ function cargaMasiva(cfg) {
     numerar(); recalcular();
     const partes = [];
     if (nuevos.length) partes.push(`${fmtN.format(nuevos.length)} foto(s) agregada(s)`);
-    if (rechazadas.length) partes.push(`${fmtN.format(rechazadas.length)} rechazada(s) por repetida(s)`);
+    const nVacias = rechazadas.filter((r) => r.vacia).length; const nRep = rechazadas.length - nVacias;
+    if (nRep) partes.push(`${fmtN.format(nRep)} rechazada(s) por repetida(s)`);
+    if (nVacias) partes.push(`${fmtN.format(nVacias)} rechazada(s) porque no se ve ${cfg.nombre === 'voucher' ? 'el voucher' : 'la receta'} (negra o de un solo color)`);
     if (grandes) partes.push(`${grandes} archivo(s) pasan de 25 MB`);
     if (validos.length < archivos.length) partes.push(`${archivos.length - validos.length} archivo(s) no son fotos ni PDF`);
     avisoDup.textContent = partes.length ? `${partes.join('; ')}.` : '';
     rechazos.replaceChildren(...rechazadas.map((r) => h('li', {}, h('strong', {}, r.nombre), `: ${r.texto} No se agregó.`)));
-    if (rechazadas.length) aviso(`${fmtN.format(rechazadas.length)} foto(s) rechazada(s) por repetida(s). No se agregaron.`, 'error');
+    if (rechazadas.length) aviso(`${[nRep ? `${fmtN.format(nRep)} repetida(s)` : '', nVacias ? `${fmtN.format(nVacias)} negra(s) o de un solo color` : ''].filter(Boolean).join(' y ')}: no se agregaron.`, 'error');
     // Médico: al elegir las fotos se envían solas (FERSUAZ registra los medicamentos en la revisión).
     if (cfg.autoEnviar && nuevos.length && !enviarBtn.disabled) enviarBtn.click(); else progreso.hidden = true;
   }
@@ -3680,7 +3708,7 @@ V.bandeja = async () => {
   if (compartidas.length) {
     const av = aviso(`Subiendo ${fmtN.format(compartidas.length)} foto(s) a tu bandeja…`);
     let ok = 0;
-    for (const f of compartidas) { try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(new File([f.blob], f.nombre || 'receta.jpg', { type: f.tipo || f.blob.type })), origen: 'android' }); ok++; } catch { /* sigue con las demás */ } }
+    for (const f of compartidas) { try { if (await fotoVaciaTexto(new File([f.blob], 'f', { type: f.tipo || f.blob.type }), 'receta')) continue; await api('POST', '/api/bandeja', { adjunto: await prepararFoto(new File([f.blob], f.nombre || 'receta.jpg', { type: f.tipo || f.blob.type })), origen: 'android' }); ok++; } catch { /* sigue con las demás */ } }
     av?.remove?.(); aviso(`Listo: ${fmtN.format(ok)} de ${fmtN.format(compartidas.length)} foto(s) en tu bandeja.`);
   }
   const [b, cod] = await Promise.all([api('GET', '/api/bandeja'), api('GET', '/api/bandeja/codigo')]);
@@ -3700,7 +3728,7 @@ function bandejaFotos(b) {
     let ok = 0; let mal = 0; let k = 0;
     const paso = () => { txt.textContent = `Subiendo ${fmtN.format(ok + mal)} de ${fmtN.format(fs.length)} foto(s)…`; barra.value = ok + mal; };
     paso();
-    const subirUna = async () => { while (k < fs.length) { const f = fs[k++]; try { await api('POST', '/api/bandeja', { adjunto: await prepararFoto(f) }); ok++; } catch (e) { mal++; errs.append(h('div', { class: 'aviso error' }, `${f.name}: ${e.message}`)); } paso(); } };
+    const subirUna = async () => { while (k < fs.length) { const f = fs[k++]; try { const vacia = await fotoVaciaTexto(f, 'receta'); if (vacia) throw new Error(vacia); await api('POST', '/api/bandeja', { adjunto: await prepararFoto(f) }); ok++; } catch (e) { mal++; errs.append(h('div', { class: 'aviso error' }, `${f.name}: ${e.message}`)); } paso(); } };
     await Promise.all([subirUna(), subirUna(), subirUna()]); // tres a la vez
     aviso(`${fmtN.format(ok)} foto(s) en tu bandeja${mal ? `; ${fmtN.format(mal)} no se pudieron subir` : ''}.`, mal ? 'error' : 'ok'); if (!mal) router();
   });
